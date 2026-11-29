@@ -161,7 +161,7 @@
   background: var(--settings-card); box-shadow: 0 8px 24px var(--shadow);
 }
 .settings-mobile .settings-title { margin: 0 0 10px; font-size: 36px; line-height: 1.15; }
-.settings-mobile .settings-title:focus { outline: none; }
+.settings-title:focus { outline: none; }
 .settings-mobile .settings-pages {
   min-height: 0; padding: 6px var(--settings-inset) max(20px, var(--safe-area-bottom));
   overscroll-behavior: contain;

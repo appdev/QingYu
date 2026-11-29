@@ -16,7 +16,8 @@
   background: var(--paper);
 }
 :is(#rich-editor, #note-history-editor) > .cm-editor { color: var(--render-text); font: var(--preview-size, 13px)/var(--editor-leading) var(--preview-font, system-ui); }
-:is(#rich-editor, #note-history-editor) > .cm-editor.cm-focused { outline: none; }
+:is(#rich-editor, #note-history-editor) > .cm-editor.cm-focused,
+:is(#rich-editor, #note-history-editor) :is(.cm-scroller, .cm-content):focus { outline: none; }
 :is(#rich-editor, #note-history-editor) .cm-scroller { font: inherit; letter-spacing: .02em; text-autospace: normal; overflow: auto; overscroll-behavior: contain; }
 :is(#rich-editor, #note-history-editor) .cm-content {
   box-sizing: border-box; width: 100%; max-width: var(--preview-width, 1000px);

@@ -94,7 +94,7 @@ body[data-sync-busy='true']:not(:has(#app-shell[data-mac-sidebar-foot][data-side
   font: 12px/16px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
 }
 body[data-sync-busy='true'] .statusbar #word-count { display: none; }
-.format-menu { position: fixed; z-index: 10; top: calc(57px + var(--safe-area-top)); right: 108px; width: 192px; max-height: calc(100dvh - 72px); overflow: auto; padding: 8px; border: 1px solid var(--line); border-radius: 22px; background: var(--list); box-shadow: 0 8px 28px var(--shadow-raised); }
+.format-menu { position: fixed; z-index: 10; top: calc(57px + var(--safe-area-top)); right: 108px; width: 192px; max-height: calc(100dvh - 72px); overflow: auto; padding: 8px; border: 1px solid var(--line); border-radius: 22px; background: var(--list); box-shadow: 0 8px 28px var(--shadow-raised); outline: none; }
 .format-inline { display: flex; align-items: center; border-bottom: 1px solid var(--line); padding-bottom: 6px; margin-bottom: 4px; }
 .format-menu [data-format=title] { height: 32px; font-size: 20px; font-weight: 800; }
 .format-menu [data-format=heading] { height: 29px; font-size: 16.5px; font-weight: 700; }
@@ -120,7 +120,7 @@ body[data-sync-busy='true'] .statusbar #word-count { display: none; }
 .format-menu button:not(:disabled):hover, .format-menu button:focus-visible { background: var(--sand); }
 .format-menu kbd { font: 12px var(--font); color: var(--muted); }
 .cm-editor { height: 100%; color: var(--editor-ink); background: var(--paper); font-size: var(--preview-size, 16px); }
-.cm-editor.cm-focused { outline: none; }
+.cm-editor.cm-focused, .cm-editor :is(.cm-scroller, .cm-content):focus { outline: none; }
 .cm-editor .cm-scroller { font-family: var(--preview-font, var(--font)); line-height: var(--editor-leading); letter-spacing: .02em; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .cm-editor .cm-content { padding: 3px 0 96px; min-height: 100%; caret-color: var(--editor-ink); }
 /* shortcut: WebKit rounds soft-wrap line heights; min-height aligns hard lines with TextKit until its fractional-line-height bug is fixed. */
@@ -284,7 +284,7 @@ body.keyboard-open .mobile-tools { padding-bottom: 5px; }
 }
 .alert-dialog::backdrop { background: var(--overlay); }
 .alert-dialog.glisse-alert { --web-glass-fill: var(--card); }
-.alert-dialog:focus-visible { outline: none; }
+.alert-dialog:focus { outline: none; }
 .alert-dialog h2 { margin: 0 5px 8px; font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
 .alert-dialog p { margin: 0 5px; }
 .alert-dialog .alert-actions { margin-top: 20px; }
