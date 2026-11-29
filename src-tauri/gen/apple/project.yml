@@ -12,9 +12,11 @@ settingGroups:
     base:
       PRODUCT_NAME: 轻羽
       PRODUCT_BUNDLE_IDENTIFIER: com.apkdv.qingyu.editor
+      APP_GROUP_ID: group.com.apkdv.qingyu.editor
     configs:
       debug:
         PRODUCT_BUNDLE_IDENTIFIER: com.apkdv.qingyu.editor.debug
+        APP_GROUP_ID: group.com.apkdv.qingyu.editor.debug
 targetTemplates:
   app:
     type: application
@@ -51,6 +53,7 @@ targets:
       properties:
         LSRequiresIPhoneOS: true
         NSMicrophoneUsageDescription: 在随记中录制音频附件。
+        QingYuAppGroupIdentifier: $(APP_GROUP_ID)
         UILaunchStoryboardName: LaunchScreen
         UIRequiredDeviceCapabilities: [arm64, metal]
         UISupportedInterfaceOrientations:
@@ -90,6 +93,8 @@ targets:
       - sdk: Security.framework
       - sdk: UIKit.framework
       - sdk: WebKit.framework
+      - target: qingyu_ShareExtension
+        embed: true
     preBuildScripts:
       - script: |
           npm run -- tauri ios xcode-script -v --platform "${PLATFORM_DISPLAY_NAME:?}" --sdk-root "${SDKROOT:?}" --framework-search-paths "${FRAMEWORK_SEARCH_PATHS:?}" --header-search-paths "${HEADER_SEARCH_PATHS:?}" --gcc-preprocessor-definitions "${GCC_PREPROCESSOR_DEFINITIONS:-}" --configuration "${CONFIGURATION:?}" ${FORCE_COLOR} ${ARCHS:?}
@@ -98,3 +103,36 @@ targets:
         outputFiles:
           - $(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a
           - $(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a
+  qingyu_ShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: qingyu_ShareExtension
+        excludes: ["Info.plist", "*.entitlements"]
+    info:
+      path: qingyu_ShareExtension/Info.plist
+    entitlements:
+      path: qingyu_ShareExtension/qingyu_ShareExtension.entitlements
+    settings:
+      base:
+        PRODUCT_NAME: 轻羽
+        PRODUCT_MODULE_NAME: QingYuShareExtension
+        PRODUCT_BUNDLE_IDENTIFIER: com.apkdv.qingyu.editor.share
+        APP_GROUP_ID: group.com.apkdv.qingyu.editor
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: true
+        SKIP_INSTALL: true
+        MARKETING_VERSION: 0.1.7
+        CURRENT_PROJECT_VERSION: 0.1.7
+        ENABLE_BITCODE: false
+        ARCHS: [arm64]
+        VALID_ARCHS: arm64
+        EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64
+      configs:
+        debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.apkdv.qingyu.editor.debug.share
+          APP_GROUP_ID: group.com.apkdv.qingyu.editor.debug
+    dependencies:
+      - sdk: UIKit.framework
+      - sdk: UniformTypeIdentifiers.framework

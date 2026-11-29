@@ -321,6 +321,14 @@ export class Notebook {
     await this.commit({ ...this.data, notes: [{ id, folderId, source, createdAt: now, updatedAt: now, ...(title ? { title } : {}) }, ...this.data.notes], activeId }, 'create');
   }
   createNote(folderId: string, title = '') { return this.run(() => this.insertNote(folderId, title, '')); }
+  createSharedNote(folderId: string, title: string, source: string, now = new Date()) { const root = this.root; return this.run(async () => {
+    if (this.external || this.noteWindow) throw new Error(uiText('memoReturnToLibrary'));
+    if (this.loadError) throw new Error(uiText('memoLoadError'));
+    if (root !== this.root) throw new Error('笔记库位置已更改，旧的延迟保存已取消');
+    const id = crypto.randomUUID();
+    await this.insertNote(folderId, title, source, id, now.getTime(), this.data.activeId || id);
+    return id;
+  }); }
   createMemo(source: string, now = new Date()) { const root = this.root; return this.run(async () => {
     if (this.external || this.noteWindow) throw new Error(uiText('memoReturnToLibrary'));
     if (this.loadError) throw new Error(uiText('memoLoadError'));
@@ -396,6 +404,7 @@ export class Notebook {
     if (this.disk) {
       const before = new Set(this.data.folders.map(folder => folder.id));
       this.adopt(await invoke('library_folder_action', { action: 'create', folderId: parentId, value: name, revision: this.disk.revision }));
+      this.onLocalChange?.();
       return this.data.folders.find(folder => !before.has(folder.id))!.id;
     }
     const path = [parent.path ?? (parent.id === 'default' ? '' : parent.name), name].filter(Boolean).join('/');

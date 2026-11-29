@@ -11,4 +11,14 @@
         <item name="android:windowSplashScreenBrandingImage" tools:targetApi="31">@drawable/splash_branding</item>
         <item name="postSplashScreenTheme">@style/Theme.miaoyan_editor</item>
     </style>
+    <style name="Theme.miaoyan_editor.Share" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="colorPrimary">@color/editor_accent</item>
+        <item name="colorAccent">@color/editor_accent</item>
+        <item name="colorControlActivated">@color/editor_accent</item>
+    </style>
 </resources>

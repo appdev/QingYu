@@ -408,6 +408,11 @@ html[data-mobile] .folder-row input { -webkit-user-select: text; user-select: te
     border-radius: 50%; background: var(--brand); color: var(--avatar-ink); font-size: 11.2px;
     box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--ink) 10%, transparent);
   }
+  #sidebar-account:not([data-signed-in]) .sidebar-account-avatar {
+    background: transparent; color: var(--muted); box-shadow: none;
+  }
+  #sidebar-account:not([data-signed-in]):hover .sidebar-account-avatar { color: var(--ink); }
+  #sidebar-account:not([data-signed-in]) .sidebar-account-avatar svg { width: 18px; height: 18px; }
   .sidebar-account-avatar img { width: 100%; height: 100%; object-fit: cover; }
   .sidebar-account-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .sidebar-account-spinner {
@@ -506,9 +511,17 @@ html[data-mobile] .folder-row input { -webkit-user-select: text; user-select: te
 #app-shell[data-mobile-page] .folder-toolbar #new-folder-button svg { width: 28px; height: 24px; }
 #app-shell[data-mobile-page] .folder-toolbar #edit-folders { width: auto; min-width: 44px; padding-inline: 16px; border-radius: 999px; font-size: 17px; }
 #app-shell[data-mobile-page] [data-editing-folders] .folder-toolbar #edit-folders { width: 44px; padding: 0; }
-#app-shell[data-mobile-page] .folder-toolbar #sidebar-account { padding: 0; background: var(--avatar-fill); color: var(--avatar-ink); box-shadow: none; }
+#app-shell[data-mobile-page] .folder-toolbar #sidebar-account { padding: 0; }
+#app-shell[data-mobile-page] .folder-toolbar #sidebar-account[data-signed-in] { background: var(--avatar-fill); color: var(--avatar-ink); box-shadow: none; }
+#app-shell[data-mobile-page] .folder-toolbar #sidebar-account:not([data-signed-in]) { color: var(--ink); }
 #app-shell[data-mobile-page] .folder-toolbar .sidebar-account-avatar {
   display: grid; place-items: center; width: 100%; height: 100%; overflow: hidden; border-radius: inherit; font-size: 17px; font-weight: 600;
+}
+#app-shell[data-mobile-page] .folder-toolbar #sidebar-account:not([data-signed-in]) .sidebar-account-avatar {
+  background: transparent; color: currentColor; box-shadow: none;
+}
+#app-shell[data-mobile-page] .folder-toolbar #sidebar-account:not([data-signed-in]) .sidebar-account-avatar svg {
+  width: 21px; height: 21px;
 }
 #app-shell[data-mobile-page] .folder-toolbar .sidebar-account-avatar img { width: 100%; height: 100%; object-fit: cover; }
 #app-shell[data-mobile-page] .folder-toolbar :is(.sidebar-account-name, .sidebar-account-status, .sidebar-account-spinner) { display: none; }
@@ -688,6 +701,8 @@ label.mobile-library-search > svg { width: 18px; height: 18px; flex: none; strok
     &:is(:hover, :focus-visible, [data-scrolling]) { --scroll-thumb: color-mix(in srgb, var(--ink) 40%, transparent); }
     &::-webkit-scrollbar-thumb { background-color: var(--scroll-thumb); }
   }
+  /* 同编辑区：设回 auto，WebKit 才会读下面的 margin-top，滚动条从工具栏下方开始。 */
+  #app-shell:not([data-mobile-page]) #notes-pane #notes-list { scrollbar-width: auto; scrollbar-color: auto; }
   #app-shell:not([data-mobile-page]) #notes-list::-webkit-scrollbar-track:vertical { margin-top: var(--notes-top); }
   html:is([data-platform=macos], [data-web]) #app-shell:not([data-mobile-page]) #notes-list { scroll-padding-top: calc(var(--notes-top) + 50px); }
   html:is([data-platform=macos], [data-web]) #app-shell:not([data-mobile-page]) #notes-list:has(.notes-year) { padding-top: calc(var(--notes-top) + 10px); }
@@ -706,7 +721,8 @@ label.mobile-library-search > svg { width: 18px; height: 18px; flex: none; strok
 
 #app-shell {
   --editor-scrollbar-mode: auto;
-  & #rich-editor .cm-scroller { scrollbar-width: var(--editor-scrollbar-mode, inherit); scrollbar-color: var(--editor-scrollbar-mode, inherit); }
+  /* 要压过上面三栏共用的细滚动条规则：WebKit 只有在这两项为 auto 时才读 ::-webkit-scrollbar-track 的 margin-top，滚动条才会从工具栏下方开始。 */
+  & #document-column #rich-editor .cm-scroller { scrollbar-width: var(--editor-scrollbar-mode, inherit); scrollbar-color: var(--editor-scrollbar-mode, inherit); }
   @media (max-width: 900px) {
     &:not([data-note-window], [data-mobile-page]) {
       --editor-scroll-inset: 0px;

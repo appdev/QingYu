@@ -184,6 +184,9 @@ pub fn run() {
             file_library::folders::library_folder_action,
             settings::open_settings,
             settings::apply_preferences,
+            share_inbox::share_inbox_list,
+            share_inbox::share_inbox_ack,
+            share_inbox::share_inbox_sync_folders,
             #[cfg(target_os = "macos")]
             settings::editor_menu_state,
             library_finish_exit,
@@ -267,6 +270,8 @@ mod note_picture;
 mod note_ui;
 #[cfg(feature = "app")]
 mod settings;
+#[cfg(feature = "app")]
+mod share_inbox;
 #[cfg(feature = "app")]
 mod sync_http;
 #[cfg(any(feature = "app", feature = "server"))]

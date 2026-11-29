@@ -82,10 +82,18 @@ export function showMoveFolderSheet(rows: { name: string; depth: number; current
   grabber.onclick = () => setExpanded(!dialog.hasAttribute('data-expanded'));
   dialog.querySelector<HTMLButtonElement>('header button')!.onclick = () => dismiss();
   dialog.addEventListener('cancel', event => { event.preventDefault(); dismiss(); });
-  dialog.addEventListener('click', event => {
-    if (event.target !== dialog) return;
+  // 只响应在弹窗打开后、从遮罩层按下开始的点击，避免弹出菜单在 pointerup 打开本弹窗后被紧随其后的合成 click 误关。
+  let backdropDown = false;
+  const outsideSheet = (event: MouseEvent) => {
+    if (event.target !== dialog) return false;
     const bounds = dialog.getBoundingClientRect();
-    if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dismiss();
+    return event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom;
+  };
+  dialog.addEventListener('pointerdown', event => { backdropDown = outsideSheet(event); });
+  dialog.addEventListener('click', event => {
+    const close = backdropDown && outsideSheet(event);
+    backdropDown = false;
+    if (close) dismiss();
   });
   const list = dialog.querySelector('ul')!;
   for (const { name, depth, current, preferred, disabled, run } of rows) {

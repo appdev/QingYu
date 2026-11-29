@@ -46,6 +46,7 @@ import { usesGlisse } from './web-glass-mount';
 import { describeNoteLink, noteHeadingOffset, noteLinkChoices, noteLinkHeadingChoices, noteLinkMarkdown, resolveNoteLink, retargetNoteLinks } from './note-links';
 import { createNoteRelationsFooter } from './editor-note-relations';
 import { hostMenuBar } from './menu-bar-host';
+import { connectShareInbox } from './share-inbox';
 import { isLocalAsset } from './server-assets';
 import type { PictureRange, PictureRequest } from './note-picture';
 import { translatedLabel, bindLabels, localizeStatus, localizeSyncError, uiText, workflowText, type WorkflowMessage } from './ui-language';
@@ -1291,7 +1292,10 @@ if ((mobile || !native || document.documentElement.dataset.platform === 'macos')
   if (!native && mobile) {
     account.title = account.ariaLabel = uiText('settings.title');
   }
-  account.onclick = () => { void showSettings(!mobile && (native || serverLibrary) ? 'account' : undefined).catch(() => setStatus('无法打开设置', true)); };
+  account.onclick = () => {
+    const section = !mobile && (native || serverLibrary) && account.hasAttribute('data-signed-in') ? 'account' : undefined;
+    void showSettings(section).catch(() => setStatus('无法打开设置', true));
+  };
   if (native || serverLibrary) {
     const refreshAccount = sidebarAccount(account);
     window.addEventListener('focus', refreshAccount);
@@ -1499,6 +1503,24 @@ if ('__TAURI_INTERNALS__' in window) {
     await connectCloudAutoSync(syncSession, preferences, async () => { await autoSync?.sync(); }, message => setStatus(message, true)).catch(() => setStatus('无法监听账号同步状态', true));
     autoSync = startAutoSync(syncSession, () => document.body.inert || notebook.loadError || document.body.dataset.libraryBusy === 'true', message => setStatus(message, true), mobile, preferences);
     notebook.onLocalChange = autoSync.changed;
+    if (mobile) {
+      const shareInbox = connectShareInbox({
+        notebook,
+        ready: () => !notebook.loadError && !notebook.external && document.body.dataset.libraryBusy !== 'true',
+        onImported(count) {
+          sidebar?.refresh();
+          memoView.refresh();
+          richEditor.refreshNoteLinks();
+          setStatus(shareInbox.importedStatus(count));
+        },
+        onError: message => setStatus(message, true),
+      });
+      const prevLocalChange = notebook.onLocalChange;
+      notebook.onLocalChange = () => {
+        prevLocalChange?.();
+        void shareInbox.syncFolders();
+      };
+    }
   }
 }
 window.addEventListener('preferences-applied', richEditor.requestMeasure);

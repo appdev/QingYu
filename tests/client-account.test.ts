@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
-import { mountClientAccount, sidebarAccount } from '../src/client-account';
+import { guestAccountIcon, mountClientAccount, sidebarAccount } from '../src/client-account';
 import { parsePreferences } from '../src/preferences';
 
 vi.hoisted(() => { vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {} })); });
@@ -29,20 +29,22 @@ function accountPages() {
   return { root, pages };
 }
 
-it('uses the sidebar guest icon for every signed-out settings avatar', async () => {
+it('shows the settings icon in the signed-out sidebar and the guest icon for every signed-out settings avatar', async () => {
   vi.mocked(invoke).mockResolvedValue(null);
   const markup = new DOMParser().parseFromString(readFileSync('index.html', 'utf8'), 'text/html');
   const sidebar = markup.querySelector<HTMLButtonElement>('#sidebar-account')!;
+  const settings = markup.querySelector<HTMLButtonElement>('#settings-button')!;
   const { root, pages } = accountPages();
   const tab = root.appendChild(document.createElement('button'));
   tab.innerHTML = '<span class="settings-avatar">Q</span><strong>本地账户</strong>';
   const controller = mountClientAccount(pages, tab, vi.fn());
   try {
     await vi.waitFor(() => expect(pages.account.querySelector<HTMLButtonElement>('.client-sign-in-entry')?.hidden).toBe(false));
-    const expected = sidebar.querySelector('svg')!.outerHTML;
+    expect(sidebar.querySelector('svg path')?.getAttribute('d')).toBe(settings.querySelector('svg path')?.getAttribute('d'));
+    const guest = new DOMParser().parseFromString(guestAccountIcon, 'text/html').body.innerHTML;
     const avatars = root.querySelectorAll('.settings-avatar');
     expect(avatars).toHaveLength(3);
-    for (const avatar of avatars) expect(avatar.innerHTML).toBe(expected);
+    for (const avatar of avatars) expect(avatar.innerHTML).toBe(guest);
   } finally { controller.destroy(); root.remove(); }
 });
 
@@ -277,7 +279,12 @@ it('shows the email prefix in the sidebar, keeps it during a failed refresh and 
   const refresh = sidebarAccount(button);
   const avatar = button.querySelector('.sidebar-account-avatar')!;
 
+  expect(button.hasAttribute('data-signed-in')).toBe(false);
+  expect(button.ariaLabel).toBe('设置');
+  expect(button.querySelector('.sidebar-account-name')?.textContent).toBe('设置');
+
   await refresh();
+  expect(button.hasAttribute('data-signed-in')).toBe(true);
   expect(button.ariaLabel).toBe('mira.fox+notes，设置');
   expect(button.querySelector('.sidebar-account-name')?.textContent).toBe('mira.fox+notes');
   expect(avatar.textContent).toBe('MF');
@@ -286,7 +293,9 @@ it('shows the email prefix in the sidebar, keeps it during a failed refresh and 
   await refresh();
   expect(avatar.querySelector('img')?.getAttribute('src')).toBe(photo);
   await refresh();
-  expect(button.ariaLabel).toBe('本地账户，设置');
+  expect(button.hasAttribute('data-signed-in')).toBe(false);
+  expect(button.ariaLabel).toBe('设置');
+  expect(button.querySelector('.sidebar-account-name')?.textContent).toBe('设置');
   expect(avatar.firstElementChild?.localName).toBe('svg');
 });
 

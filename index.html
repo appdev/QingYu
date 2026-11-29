@@ -7,9 +7,6 @@
     <meta name="theme-color" content="#FFFFFF" />
     <title data-i18n="轻羽">轻羽</title>
     <link rel="icon" type="image/png" href="/brand/qingyu-app.png" />
-    <style>
-      #app-shell[data-starting], #app-shell[data-starting] + .statusbar { visibility: hidden; }
-    </style>
   </head>
   <body>
     <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -34,9 +31,9 @@
           <div class="sidebar-brand"><span id="sidebar-brand-icon" class="sidebar-icon" aria-hidden="true"></span><span data-i18n="folders">文件夹</span><button id="new-folder-button" class="icon-button" title="新建文件夹（⌘⇧N）" aria-label="新建文件夹" data-i18n-aria-label="app.newMarkdownFolder" data-i18n-title="app.newMarkdownFolder" data-i18n-title-suffix="（⌘⇧N）"></button></div>
           <nav id="folder-list" aria-label="笔记文件夹" data-i18n-aria-label="笔记文件夹"></nav>
           <div class="sidebar-services">
-            <button id="sidebar-account" class="sidebar-mac-action" aria-haspopup="dialog" aria-label="本地账户，设置" data-i18n-aria-label="本地账户，设置">
-              <span class="sidebar-account-avatar" aria-hidden="true"><svg viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="4.4" r="2.8"/><path d="M1.9 13.5c0-2.7 2.7-4.6 6.1-4.6s6.1 1.9 6.1 4.6c0 .7-.5 1.1-1.2 1.1H3.1c-.7 0-1.2-.4-1.2-1.1Z"/></svg></span>
-              <span class="sidebar-account-name" data-i18n="本地账户">本地账户</span>
+            <button id="sidebar-account" class="sidebar-mac-action" aria-haspopup="dialog" aria-label="设置" data-i18n-aria-label="settings.title">
+              <span class="sidebar-account-avatar" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M10 3h4l.7 2.5 2 .9 2.4-.9 2 3.5-1.7 1.8v2.4l1.7 1.8-2 3.5-2.4-.9-2 .9L14 21h-4l-.7-2.5-2-.9-2.4.9-2-3.5 1.7-1.8v-2.4L2.9 9l2-3.5 2.4.9 2-.9Z"/><circle cx="12" cy="12" r="3.1"/></svg></span>
+              <span class="sidebar-account-name" data-i18n="settings.title">设置</span>
               <span class="sidebar-account-status" aria-hidden="true"></span>
               <span class="sidebar-account-spinner" aria-hidden="true"></span>
             </button>

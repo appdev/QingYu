@@ -38,6 +38,8 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; }
 body { display: flex; flex-direction: column; height: 100dvh; background: var(--paper); }
+/* 别写回 index.html 的内联 <style>：Tauri 打包时会给它加 nonce，CSP 里的 'unsafe-inline' 随之失效，CodeMirror 运行时插入的样式会被拦掉。 */
+#app-shell[data-starting], #app-shell[data-starting] + .statusbar { visibility: hidden; }
 /* Keep WebKit's keyboard focus scrolling inside the editor. */
 :root[data-mobile] body { position: fixed; inset: 0 0 auto; }
 button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent; }

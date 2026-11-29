@@ -34,13 +34,18 @@ function accountPhoto(profile: AccountInfo['profile'] | undefined) {
 
 export function sidebarAccount(button: HTMLButtonElement) {
   const avatar = button.querySelector('.sidebar-account-avatar')!;
-  const person = avatar.firstElementChild!;
+  const settingsIcon = avatar.firstElementChild!;
   const label = button.querySelector('.sidebar-account-name')!;
   let loading = false, refreshAgain = false;
   let signedIn = false, displayName: string | undefined;
   function refreshLanguage() {
-    label.textContent = displayName || workflowText(signedIn ? '轻羽账户' : '本地账户');
-    button.ariaLabel = [label.textContent, uiText('settings.title')].join(document.documentElement.lang === 'zh-CN' ? '，' : ', ');
+    if (signedIn) {
+      label.textContent = displayName || workflowText('轻羽账户');
+      button.ariaLabel = [label.textContent, uiText('settings.title')].join(document.documentElement.lang === 'zh-CN' ? '，' : ', ');
+    } else {
+      label.textContent = uiText('settings.title');
+      button.ariaLabel = uiText('settings.title');
+    }
   }
   async function refresh() {
     if (loading) { refreshAgain = true; return; }
@@ -55,8 +60,16 @@ export function sidebarAccount(button: HTMLButtonElement) {
       const initials = (first + last).toUpperCase();
       signedIn = Boolean(profile);
       displayName = name;
+      button.toggleAttribute('data-signed-in', signedIn);
       refreshLanguage();
-      avatar.replaceChildren(accountPhoto(profile) ?? (initials || person));
+      if (signedIn) {
+        const photo = accountPhoto(profile);
+        if (photo) avatar.replaceChildren(photo);
+        else if (initials) avatar.replaceChildren(initials);
+        else avatar.innerHTML = guestAccountIcon;
+      } else {
+        avatar.replaceChildren(settingsIcon);
+      }
     } catch { /* Keep the last displayed identity until account status can be read. */ }
     finally {
       loading = false;

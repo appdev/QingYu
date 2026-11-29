@@ -143,6 +143,17 @@ private final class EditorMenuPlugin: Plugin {
             invoke.reject("\(name)未打开")
         }
     }
+    @objc func appGroupContainer(_ invoke: Invoke) {
+        let groupId = (Bundle.main.object(forInfoDictionaryKey: "QingYuAppGroupIdentifier") as? String)
+            .flatMap { $0.isEmpty ? nil : $0 }
+            ?? Bundle.main.bundleIdentifier.map { "group.\($0)" }
+        guard let groupId = groupId,
+              let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupId) else {
+            invoke.resolve([:])
+            return
+        }
+        invoke.resolve(["path": url.path])
+    }
 }
 
 @_cdecl("init_plugin_editor_menu")

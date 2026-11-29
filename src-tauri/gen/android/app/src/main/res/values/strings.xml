@@ -3,4 +3,20 @@
     <string name="shortcut_memo">Jot</string>
     <string name="shortcut_voice">Voice Jot</string>
     <string name="shortcut_note">New Note</string>
+    <string name="share_sheet_title">Save to QingYu</string>
+    <string name="share_cancel">Cancel</string>
+    <string name="share_save">Save</string>
+    <string name="share_target_memo">Jot</string>
+    <string name="share_target_note">Note</string>
+    <string name="share_folder_label">Folder</string>
+    <string name="share_default_folder">Library Root</string>
+    <string name="share_pick_folder">Choose Folder</string>
+    <string name="share_save_to_memo">Save to Jots</string>
+    <string name="share_save_to_note">Save to Notes</string>
+    <string name="share_title_hint">Title (optional)</string>
+    <string name="share_body_hint">Add a thought or note…</string>
+    <string name="share_saved_memo">Saved to Jots</string>
+    <string name="share_saved_note">Saved to Notes</string>
+    <string name="share_empty_error">No shareable text or link found</string>
+    <string name="share_save_failed">Could not save shared content</string>
 </resources>
