@@ -9,19 +9,19 @@ import { retargetNoteLinks } from './note-links';
 import { findMemoFolder, isInsideMemoFolder, isMemo, isMemoFolderName, memoFileTitle, memoFolderName } from './memo';
 import { rebaseMarkdownLocalLinks } from './vendor/markra/markdown/links';
 
-export const libraryKey = 'miaoyan-editor.notebook.v1';
-export const legacyDraftKey = 'miaoyan-editor.draft.v1';
+export const libraryKey = 'qingyu.notebook.v1';
+export const legacyDraftKey = 'qingyu.draft.v1';
 export type Folder = { id: string; name: string; path?: string };
 // 分享状态只记在元数据里；没有 share 等同于未分享。
 export type NoteShare = { status: 'shared' | 'unshared'; url?: string };
 // followTitle records the last confirmed filename stem before collision suffixes.
 export type Note = { id: string; folderId: string; source: string; createdAt: number; updatedAt: number; conflictOf?: string; title?: string; pinned?: boolean; trashed?: boolean; path?: string; filename?: string; readOnly?: boolean; share?: NoteShare; followTitle?: string };
 
-/** 还没写过一个字的新笔记：正文完全为空、不在废纸篓、可以编辑。对应 Pinto 的 ListCompose.isOff。 */
+/** 还没写过一个字的新笔记：正文完全为空、不在废纸篓、可以编辑。 */
 export function isBlankNote(note: Note | undefined, source = note?.source ?? '') {
   return Boolean(note) && !note!.trashed && !note!.readOnly && source === '';
 }
-// 和 Pinto 一样，废纸篓里的笔记不显示分享标记。
+// 废纸篓里的笔记不显示分享标记。
 export const isShared = (note: Pick<Note, 'share' | 'trashed'>) => note.share?.status === 'shared' && !note.trashed;
 export function validShare(share: unknown): share is NoteShare {
   if (!share || typeof share !== 'object') return false;
@@ -150,6 +150,14 @@ export class Notebook {
     if (this.remote) return this.remote.importAttachment(id, upload);
     if (!this.disk) throw new Error('请先打开本地笔记库');
     return invoke('attachment_import', { id, upload });
+  }); }
+  importRemoteImage(id: string, url: string): Promise<{ name: string; path: string; image: boolean }> { const root = this.root; return this.run(async () => {
+    if (root !== this.root) throw new Error('笔记库位置已更改，未下载图片');
+    const note = this.data.notes.find(note => note.id === id);
+    if (!note || note.readOnly || note.trashed) throw new Error('此笔记不可添加附件');
+    if (this.remote) return this.remote.importRemoteImage(id, url);
+    if (!this.disk) throw new Error('请先打开本地笔记库');
+    return invoke('attachment_import_remote', { id, url });
   }); }
   async openServer() { this.remote = new ServerLibrary(); this.adoptServer(await this.remote.load()); }
   private adoptServer(snapshot: ServerSnapshot, activeId = this.data.activeId) {
@@ -530,7 +538,7 @@ export class Notebook {
     const note = this.data.notes.find(note => note.id === id);
     if (!note) throw new Error('笔记不存在');
     if (note.readOnly) throw new Error('文件不可读，无法复制');
-    // MiaoYan getDupeName uses " Copy", then " Copy 2", without changing the body.
+    // Duplicated names use " Copy", then " Copy 2", without changing the body.
     const base = (note.filename ? note.filename.replace(/\.[^.]+$/, '') : noteTitle(note)).replace(/ Copy(?: \d+)?$/, '').slice(0, 145);
     let title = `${base} Copy`, number = 2;
     while (this.data.notes.some(other => other.folderId === note.folderId && (other.title ?? noteTitle(other)) === title)) title = `${base} Copy ${number++}`;

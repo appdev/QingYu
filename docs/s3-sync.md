@@ -17,13 +17,13 @@ S3 支持 Timeout（1–300 秒，默认 45）、Addressing（Path-style / Virtu
 - 首次两端已有数据时合并；没有共同祖先时保留双方，不按时间戳覆盖。相同内容会建立共同基线，避免下一次修改被误判为首次冲突。
 - 仅原子条件写发布索引：初次 `If-None-Match: *`，更新 `If-Match: <ETag>`。412/409 重新比较和合并，最多 6 轮；没有 ETag 就停止，不降级为无条件覆盖。
 - 下载与合并先在隔离文件映射中进行，校验完整性后再发布；原生端的正文、附件、元数据和同步基线在同一个文件事务中提交。网络/本机保存失败不会先替换当前内存库；同步期间笔记或附件发生变化则拒绝覆盖。不可读或损坏的笔记会阻止整库同步。
-- 递归同步所选笔记库根目录内的图片和附件，包括没有被 Markdown 引用的文件及 `.attachments` 等隐藏资源目录，保留相对路径和二进制字节。排除 Markdown 笔记本体、`.miaoyan`、`.miaoyan-conflicts`、`.git` 以及符号链接；不访问根目录外的资源。附件不进行文本合并，同路径冲突保存稳定命名的双方副本；远端删除的本地附件移到 `.miaoyan/asset-trash/<uuid>/`，不永久删除。
+- 递归同步所选笔记库根目录内的图片和附件，包括没有被 Markdown 引用的文件及 `.attachments` 等隐藏资源目录，保留相对路径和二进制字节。排除 Markdown 笔记本体、`.qingyu`、`.qingyu-conflicts`、`.git` 以及符号链接；不访问根目录外的资源。附件不进行文本合并，同路径冲突保存稳定命名的双方副本；远端删除的本地附件移到 `.qingyu/asset-trash/<uuid>/`，不永久删除。
 
 ## 存储与边界
 
 这是针对当前笔记库模型的 MDSync 集成，不与原版 Obsidian 插件的远端目录直接混用。请使用独立前缀。逻辑文件为 `notes/<base64url-id>.md`、`library/notes/<id>.json`、`library/folders/<id>.json`、`assets/<base64url-relative-path>.bin`，云端由 MDSync 加密为内容对象、索引和历史。所有设备须升级到支持附件路径的版本；旧版遇到新路径会停止同步，避免误删。
 
-原生 App 在「存储与同步 → 同步密码」设置或输入密码。自定义 S3 请指定一个新的独立前缀。App 的轻羽云在账号凭据授权范围内使用 `repo/qingyu/v1/vault-v2`。新库直接创建 v2 `miaoyan-key.json`，使用 PBKDF2-HMAC-SHA256 派生的密钥和 AES-256-GCM 包装随机数据密钥；远端只保存包装后的密钥和解锁参数。已有索引但密钥丢失时停止，旧前缀无需迁移。
+原生 App 在「存储与同步 → 同步密码」设置或输入密码。自定义 S3 请指定一个新的独立前缀。App 的轻羽云在账号凭据授权范围内使用 `repo/qingyu/v1/vault-v2`。新库直接创建 v2 `qingyu-key.json`，使用 PBKDF2-HMAC-SHA256 派生的密钥和 AES-256-GCM 包装随机数据密钥；远端只保存包装后的密钥和解锁参数。已有索引但密钥丢失时停止，旧前缀无需迁移。
 
 每台 App 首次解锁后，将数据密钥保存在应用私有配置目录的 `sync-keys/` 中，供自动同步及按需附件共用。缺少缓存时后台暂停，手动设置或解锁后恢复。已有缓存的设备可重设密码，只更新密钥文件，其他已解锁设备继续同步。如果忘记密码且所有设备均失去缓存，将无法解锁。退出轻羽账号或清空自定义 S3 的两项访问凭证时，会清除对应的本机密钥缓存。网页部署端继续使用 Bucket 权限保护，请给 Web 部署设置独立前缀。
 
@@ -41,6 +41,6 @@ Tauri 原生 HTTP 默认校验证书，TLS Verify 选择 Skip 后仅对此次配
 
 MDSync 生成包在 `src/vendor/mdsync/`，包含 MIT 和依赖许可证。`node tools/mdsync/build.mjs /path/to/pinned-mdsync` 可复现提取，要求干净的固定版本 checkout；构建时只替换 manifest 发布处，加入强制条件写。`tools/mdsync/host.ts` 替换网络宿主，未引入 Obsidian UI。
 
-本地回归：`npx vitest run --exclude '**/artifacts/**' tests/`，排除验收目录里的旧源码快照，避免重复执行旧测试。真实服务测试需显式设置 `MIAOYAN_S3_CONFIG`，指向仓库外权限为 0600 的私有 JSON；字段为界面对应的 endpoint、region、bucket、prefix、accessKeyId、secretAccessKey。不要提交此文件或将值写入报告。
+本地回归：`npx vitest run --exclude '**/artifacts/**' tests/`，排除验收目录里的旧源码快照，避免重复执行旧测试。真实服务测试需显式设置 `QINGYU_S3_CONFIG`，指向仓库外权限为 0600 的私有 JSON；字段为界面对应的 endpoint、region、bucket、prefix、accessKeyId、secretAccessKey。不要提交此文件或将值写入报告。
 
 `tests/sync-cloud.test.ts` 使用合成笔记，在指定测试前缀和其 `-cas` 前缀下创建、读取、条件更新、删除对象；完成后清理这些前缀。它另外准备 `-native` 前缀及私有 `native-probe.json`，用于 Rust 原生 HTTP 实测，然后由验证者清理。仅对明确可丢弃的测试空间执行。

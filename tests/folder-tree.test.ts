@@ -78,7 +78,7 @@ it('keeps a folder’s date grouping separate from All Notes and its subfolders'
   expect(headings()).toEqual([]);
 });
 
-it('creates an untitled folder under the right-clicked parent, selects it and names it in place, as Pinto does', async () => {
+it('creates an untitled folder under the right-clicked parent, selects it and names it in place', async () => {
   const { book, row, sidebar, error } = fixture();
   row('parent').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
   await vi.waitFor(() => expect(document.querySelector('[role=menuitem][aria-label="新建文件夹"]')).not.toBeNull());
@@ -139,7 +139,7 @@ it('puts a ••• button in place of the count that opens the folder’s own 
   const entry = row('peer').closest('.folder-entry')!;
   const more = entry.querySelector<HTMLButtonElement>('.folder-row-more')!;
   expect(more).not.toBeNull();
-  // 和 Pinto 一样不进入键盘焦点顺序，读屏走右键菜单。
+  // 不进入键盘焦点顺序，读屏走右键菜单。
   expect([more.tabIndex, more.ariaHidden, more.title]).toEqual([-1, 'true', '文件夹选项']);
   expect(row('').closest('.folder-entry')).toBeNull();
   more.click();

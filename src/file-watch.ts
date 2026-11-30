@@ -20,7 +20,7 @@ export async function setupFileWatch(book: Notebook, actions: {
     if (stopped || !root) return;
     pendingRoot = undefined;
     if (root !== book.root) return;
-    // MiaoYan keeps one 1.6s deferred recheck while a save/composition is pending.
+    // Keep one 1.6s deferred recheck while a save/composition is pending.
     if (document.body.inert || document.body.dataset.libraryBusy === 'true' || document.body.dataset.syncBusy === 'true' || actions.pending()) { schedule(root, 1600); return; }
     running = true;
     document.body.dataset.libraryBusy = 'true';

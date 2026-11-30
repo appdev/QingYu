@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) const FOLDER_JOURNAL: &str = ".miaoyan/folder-transaction.json";
+pub(super) const FOLDER_JOURNAL: &str = ".qingyu/folder-transaction.json";
 pub(super) const FOLDER_TRASH: &str = "Trash/.folders";
 
 #[derive(Serialize, Deserialize)]
@@ -100,8 +100,8 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
         let entry = entry.map_err(error)?;
         let name = entry.file_name();
         if [
-            ".miaoyan",
-            ".miaoyan-conflicts",
+            ".qingyu",
+            ".qingyu-conflicts",
             ".git",
             "s3-connection.json",
         ]
@@ -139,7 +139,7 @@ impl FolderTransaction {
         } else if self.creating {
             let token = self
                 .from
-                .strip_prefix(".miaoyan/folder-")
+                .strip_prefix(".qingyu/folder-")
                 .ok_or("文件夹事务暂存路径无效")?;
             Uuid::parse_str(token).map_err(error)?;
             checked(root, &self.from)?
@@ -257,7 +257,7 @@ impl DiskLibrary {
         let lock = fs::OpenOptions::new()
             .read(true)
             .write(true)
-            .open(checked(&self.root, ".miaoyan/write.lock")?)
+            .open(checked(&self.root, ".qingyu/write.lock")?)
             .map_err(error)?;
         let _lock = try_lock(lock).map_err(|_| "笔记库正在被其他操作写入")?;
         if !self.index_is_current(&checked(&self.root, INDEX)?)?
@@ -339,7 +339,7 @@ impl DiskLibrary {
                 if checked(&self.root, &to)?.exists() {
                     return Err("已有同名文件夹或文件，未覆盖".into());
                 }
-                let from = format!(".miaoyan/folder-{}", id());
+                let from = format!(".qingyu/folder-{}", id());
                 fs::create_dir(checked(&self.root, &from)?).map_err(error)?;
                 next.folders.push(Folder {
                     id: id(),
@@ -390,7 +390,7 @@ impl DiskLibrary {
                         path,
                     });
                 }
-                let from = format!(".miaoyan/folder-{}", id());
+                let from = format!(".qingyu/folder-{}", id());
                 let staging = visible_path(&self.root, &folder.path)?;
                 let target = checked(&self.root, &from)?;
                 fs::create_dir(&target).map_err(error)?;

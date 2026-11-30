@@ -69,6 +69,7 @@ pub async fn open_settings(app: tauri::AppHandle, section: Option<String>) -> Re
         let select_section = section.is_some();
         let section = match section.as_deref() {
             Some("account") => "account",
+            Some("general") => "general",
             Some("shortcuts") => "shortcuts",
             Some("ai") => "ai",
             Some("today") => "today",
@@ -78,7 +79,7 @@ pub async fn open_settings(app: tauri::AppHandle, section: Option<String>) -> Re
             Some("signIn") => "signIn",
             Some("appearance") => "appearance",
             Some("sync") => "sync",
-            _ => "general",
+            _ => "account",
         };
         let (window, created) = crate::feature_window::FeatureWindow {
             label: "settings",

@@ -79,7 +79,7 @@ describe('legacy markdown-it comparison baseline (not the runtime preview)', () 
   it('does not interpret currency as a formula', () => {
     expect(renderMarkdown('价格 $5 和 $10').html).not.toContain('math-source');
   });
-  it('keeps CJK emphasis upright like MiaoYan, including mixed and nested text', () => {
+  it('keeps CJK emphasis upright, including mixed and nested text', () => {
     const { html } = renderMarkdown('*中文 Markdown*、*かな*、*한글*、*English*、***婴宁***、*𠀀*');
     expect(html).toContain('<em lang="zh">中文 Markdown</em>');
     expect(html).toContain('<em lang="ja">かな</em>');
@@ -89,7 +89,7 @@ describe('legacy markdown-it comparison baseline (not the runtime preview)', () 
     expect(html).toContain('<em lang="zh">𠀀</em>');
     expect(renderMarkdown('```html\n<em>中文</em>\n```').html).not.toContain('<em lang=');
   });
-  it('matches MiaoYan alert containers and icons while balancing nested quotes', () => {
+  it('renders alert containers and icons while balancing nested quotes', () => {
     const { html } = renderMarkdown('> [!NOTE]\n> 提示\n>\n> > [!TIP]\n> > 建议\n\n> 普通引用\n\n> [!WARNING]: 不是提示\n\n```md\n> [!CAUTION]\n```');
     expect(html).toContain('class="markdown-alert markdown-alert-note"');
     expect(html).toContain('class="markdown-alert markdown-alert-tip"');
@@ -116,7 +116,7 @@ describe('legacy markdown-it comparison baseline (not the runtime preview)', () 
     expect(html).toContain('<img src="cover.png" alt="山景" title="备注" data-standalone-image="">');
     expect(html).toContain('<img src="inline.png" alt="行内|small">');
   });
-  it('matches MiaoYan footnote numbering without adding a separator', () => {
+  it('keeps footnote numbering consistent without adding a separator', () => {
     const { html } = renderMarkdown('第一处[^one]，再次[^one]，第二条[^two]。\n\n[^one]: 第一段\n\n    第二段\n\n[^two]: 第二条\n');
     const captions = [...html.matchAll(/<sup class="footnote-ref"><a[^>]*>(.*?)<\/a><\/sup>/g)].map(match => match[1]);
     expect(captions).toEqual(['1', '1', '2']);

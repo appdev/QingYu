@@ -257,7 +257,7 @@ it('opens an anchored checked menu, saves a selection and keeps settings open on
   expect(history.state.settingsSection).toBe('appearance');
   expect(document.activeElement).toBe(trigger);
   expect(preferences.value.previewFont).toBe('ui-serif');
-  expect(JSON.parse(localStorage.getItem('miaoyan-editor.preferences.v1')!).previewFont).toBe('ui-serif');
+  expect(JSON.parse(localStorage.getItem('qingyu.preferences.v1')!).previewFont).toBe('ui-serif');
   trigger.click(); history.back();
   await vi.waitFor(() => expect(root.querySelector('.settings-select-popup')).toBeNull());
   expect(root.open).toBe(true); expect(preferences.value.previewFont).toBe('ui-serif');

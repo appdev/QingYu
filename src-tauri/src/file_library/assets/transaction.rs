@@ -1,7 +1,7 @@
 use super::*;
 use std::io::Read;
 
-const STAGE_PREFIX: &str = ".miaoyan/asset-stage-";
+const STAGE_PREFIX: &str = ".qingyu/asset-stage-";
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct StagedAsset {
@@ -122,7 +122,7 @@ pub(in crate::file_library) fn stage_lock(root: &Path) -> Result<fs::File> {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(checked(root, ".miaoyan/asset-stage.lock")?)
+        .open(checked(root, ".qingyu/asset-stage.lock")?)
         .map_err(error)
 }
 

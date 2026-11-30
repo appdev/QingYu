@@ -50,4 +50,4 @@ npm run tauri dev
 
 ## Licença
 
-[GPL-3.0](../../LICENSE) · Os componentes de terceiros mantêm suas respectivas licenças. [MiaoYan](../../public/miaoyan/LICENSE) · [Markra](../../src/vendor/markra/LICENSE) · [MDSync](../../src/vendor/mdsync/LICENSE)
+[GPL-3.0](../../LICENSE) · Os componentes de terceiros mantêm suas respectivas licenças. [MiaoYan](../../public/preview/LICENSE) · [Markra](../../src/vendor/markra/LICENSE) · [MDSync](../../src/vendor/mdsync/LICENSE)

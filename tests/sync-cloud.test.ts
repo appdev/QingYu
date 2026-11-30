@@ -60,8 +60,8 @@ it('rotates cloud credentials during sync and re-signs concurrent and conditiona
   } finally { time.mockRestore(); }
 });
 
-it.skipIf(!process.env.MIAOYAN_S3_CONFIG)('syncs v2 through a fresh S3 prefix over HTTP', async () => {
-  const settings = JSON.parse(await readFile(process.env.MIAOYAN_S3_CONFIG!, 'utf8')) as S3Settings;
+it.skipIf(!process.env.QINGYU_S3_CONFIG)('syncs v2 through a fresh S3 prefix over HTTP', async () => {
+  const settings = JSON.parse(await readFile(process.env.QINGYU_S3_CONFIG!, 'utf8')) as S3Settings;
   const config = normalizeSettings({ ...settings, prefix: `${settings.prefix}/test-v2-${crypto.randomUUID()}` });
   core.setRequestHandler(async request => {
     const response = await fetch(request.url, { method: request.method, headers: request.headers, body: request.body,
@@ -101,9 +101,9 @@ it.skipIf(!process.env.MIAOYAN_S3_CONFIG)('syncs v2 through a fresh S3 prefix ov
   }
 }, 30_000);
 
-describe.skipIf(!process.env.MIAOYAN_S3_CONFIG)('real S3 integration (explicit private config only)', () => {
+describe.skipIf(!process.env.QINGYU_S3_CONFIG)('real S3 integration (explicit private config only)', () => {
   it('validates atomic writes, full libraries, conflicts, concurrent writers, durable retries and native transport preparation', async () => {
-    const settings = JSON.parse(await readFile(process.env.MIAOYAN_S3_CONFIG!, 'utf8')) as S3Settings;
+    const settings = JSON.parse(await readFile(process.env.QINGYU_S3_CONFIG!, 'utf8')) as S3Settings;
     const config = normalizeSettings(settings), root = config.prefix;
     const calls = { count: 0, rejectedWrites: 0 };
     let arrivals = 0, release!: () => void, barrier: Promise<void> | undefined;
@@ -203,7 +203,7 @@ describe.skipIf(!process.env.MIAOYAN_S3_CONFIG)('real S3 integration (explicit p
         const signed = await sign({ method, key: `${native.prefix}/native-probe`, headers: headers as Record<string, string>, body });
         nativeCases.push({ request: { ...signed, method, body: body ? [...body] : null }, expected });
       }
-      await writeFile(path.join(path.dirname(process.env.MIAOYAN_S3_CONFIG!), 'native-probe.json'),
+      await writeFile(path.join(path.dirname(process.env.QINGYU_S3_CONFIG!), 'native-probe.json'),
         JSON.stringify({ endpoint: native.endpoint, bucket: native.bucket, prefix: native.prefix, cases: nativeCases }), { mode: 0o600 });
       done('prepared signed cases for the actual Rust HTTP transport');
       report.success = true;
@@ -216,7 +216,7 @@ describe.skipIf(!process.env.MIAOYAN_S3_CONFIG)('real S3 integration (explicit p
         cleanup.push((await store.list('')).length);
       }
       report.cleanupRemainingObjects = cleanup;
-      await writeFile(process.env.MIAOYAN_S3_REPORT ?? 'artifacts/mdsync-spike/live-results.json', JSON.stringify(report, null, 2) + '\n');
+      await writeFile(process.env.QINGYU_S3_REPORT ?? 'artifacts/mdsync-spike/live-results.json', JSON.stringify(report, null, 2) + '\n');
       expect(cleanup).toEqual([0, 0]);
     }
   }, 180000);

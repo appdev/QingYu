@@ -24,6 +24,10 @@ pub(super) fn router(state: Arc<Service>) -> Router<Arc<Service>> {
                 .post(upload)
                 .layer(DefaultBodyLimit::max(assets::MAX_FILE * 4 + 65536)),
         )
+        .route(
+            "/web/assets/{id}/remote",
+            axum::routing::post(upload_remote).layer(DefaultBodyLimit::max(12 * 1024)),
+        )
         .merge(account::routes())
         .merge(server_sync::routes())
         .layer(DefaultBodyLimit::max(MAX_BODY))
@@ -628,6 +632,52 @@ async fn upload(
         attachments::import(store, &id, request.upload)
             .map(Json)
             .map_err(|_| ApiError::bad_request("Invalid attachment name or file exceeds 64 MiB"))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemoteImageUpload {
+    version: String,
+    url: String,
+}
+async fn upload_remote(
+    State(state): State<Arc<Service>>,
+    RoutePath(id): RoutePath<String>,
+    body: std::result::Result<Json<RemoteImageUpload>, JsonRejection>,
+) -> ApiResult<Json<attachments::ImportedAttachment>> {
+    let request = payload(body)?;
+    let check_id = id.clone();
+    let check_version = request.version.clone();
+    with_store(Arc::clone(&state), move |store| {
+        versioned_note(store, &check_id, &check_version)?;
+        let note = store
+            .data
+            .notes
+            .iter()
+            .find(|note| note.id == check_id)
+            .ok_or_else(ApiError::not_found)?;
+        if note.read_only || note.trashed {
+            return Err(ApiError::bad_request("Note is read-only or trashed"));
+        }
+        Ok(())
+    })
+    .await?;
+    let downloaded = crate::file_library::remote_image::fetch(&request.url, false)
+        .await
+        .map_err(|message| ApiError(StatusCode::BAD_REQUEST, "remote_image_failed", message.into()))?;
+    with_store(state, move |store| {
+        versioned_note(store, &id, &request.version)?;
+        attachments::import_flat(
+            store,
+            &id,
+            &downloaded.preferred_name,
+            &downloaded.ext,
+            &downloaded.bytes,
+        )
+        .map(Json)
+        .map_err(|message| ApiError(StatusCode::BAD_REQUEST, "remote_image_failed", message.into()))
     })
     .await
 }

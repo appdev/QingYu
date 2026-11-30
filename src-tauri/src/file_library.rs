@@ -39,9 +39,9 @@ impl From<NoteSaveError> for String {
     }
 }
 
-const META: &str = ".miaoyan";
-const INDEX: &str = ".miaoyan/library.json";
-const JOURNAL: &str = ".miaoyan/transaction.json";
+const META: &str = ".qingyu";
+const INDEX: &str = ".qingyu/library.json";
+const JOURNAL: &str = ".qingyu/transaction.json";
 #[cfg(any(feature = "server", all(feature = "app", desktop)))]
 pub mod api;
 pub(crate) mod assets;
@@ -49,6 +49,8 @@ pub(crate) mod attachments;
 pub(crate) mod external;
 pub(crate) mod folders;
 pub(crate) mod history;
+#[cfg(any(feature = "app", feature = "server"))]
+pub(crate) mod remote_image;
 pub(crate) mod storage_usage;
 #[cfg(feature = "app")]
 pub(crate) mod workspace;
@@ -444,7 +446,7 @@ fn copy_metadata(from: &Path, to: &Path) -> Result<()> {
         }
         let from = std::ffi::CString::new(from.as_os_str().as_bytes()).map_err(error)?;
         let to = std::ffi::CString::new(to.as_os_str().as_bytes()).map_err(error)?;
-        // Same COPYFILE_METADATA flags as MiaoYan Note.writeReplacingExistingFile.
+        // Preserve file metadata (COPYFILE_METADATA) when replacing an existing file.
         if unsafe { copyfile(from.as_ptr(), to.as_ptr(), std::ptr::null_mut(), 7) } != 0 {
             return Err(error(io::Error::last_os_error()));
         }
@@ -689,7 +691,7 @@ fn unique(
                 format!("{raw} Copy {number}")
             };
         } else {
-            // MiaoYan passes String.count as an NSRange length, in UTF-16 units.
+            // Measure length in UTF-16 units for compatibility with platform range offsets.
             let limit = current.graphemes(true).count();
             let mut units = 0;
             let prefix: String = current
@@ -909,7 +911,7 @@ impl DiskLibrary {
             .write(true)
             .create(true)
             .truncate(false)
-            .open(checked(&root, ".miaoyan/write.lock")?)
+            .open(checked(&root, ".qingyu/write.lock")?)
             .map_err(error)?;
         let scan_lock =
             try_lock(scan_lock).map_err(|_| "笔记库正在被另一实例写入，请稍后重试".to_string())?;
@@ -960,7 +962,7 @@ impl DiskLibrary {
                     Operation::Create { path, staged, .. } => {
                         note_path(path)?;
                         let token = staged
-                            .strip_prefix(".miaoyan/staged-")
+                            .strip_prefix(".qingyu/staged-")
                             .ok_or("恢复日志中的暂存路径无效")?;
                         if Uuid::parse_str(token).is_err() {
                             return Err("恢复日志中的暂存文件无效".into());
@@ -977,7 +979,7 @@ impl DiskLibrary {
                         }
                         checked(&root, from)?;
                         let token = staged
-                            .strip_prefix(".miaoyan/staged-")
+                            .strip_prefix(".qingyu/staged-")
                             .ok_or("永久删除暂存路径无效")?;
                         Uuid::parse_str(token).map_err(error)?;
                         checked(&root, staged)?;
@@ -1027,7 +1029,7 @@ impl DiskLibrary {
         store.scan()?;
         if store.revision == 0 {
             if let Some(seed) = seed {
-                let backup = checked(&store.root, ".miaoyan/localStorage-backup.json")?;
+                let backup = checked(&store.root, ".qingyu/localStorage-backup.json")?;
                 if !backup.exists() {
                     atomic(
                         &backup,
@@ -1261,7 +1263,7 @@ impl DiskLibrary {
             .write(true)
             .create(true)
             .truncate(false)
-            .open(checked(&self.root, ".miaoyan/write.lock")?)
+            .open(checked(&self.root, ".qingyu/write.lock")?)
             .map_err(error)?;
         let _lock = try_lock(lock).map_err(|_| "另一个窗口正在写入此笔记库，请稍后重试".to_string())?;
         let index_path = checked(&self.root, INDEX)?;
@@ -1538,7 +1540,7 @@ impl DiskLibrary {
         imports: &HashMap<String, Imported>,
         assets: Option<&assets::AssetSync>,
     ) -> Result<()> {
-        let lock_path = checked(&self.root, ".miaoyan/write.lock")?;
+        let lock_path = checked(&self.root, ".qingyu/write.lock")?;
         let lock = fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -1798,7 +1800,7 @@ impl DiskLibrary {
                 operations.push(Operation::Create {
                     path: note.path.clone(),
                     bytes,
-                    staged: format!(".miaoyan/staged-{}", id()),
+                    staged: format!(".qingyu/staged-{}", id()),
                     modified: note.updated_at,
                     identity: None,
                 });
@@ -1849,7 +1851,7 @@ impl DiskLibrary {
                     .ok_or("笔记文件不可读，请重新打开笔记库后再试")?;
                 operations.push(Operation::Purge {
                     from: old.path.clone(),
-                    staged: format!(".miaoyan/staged-{}", id()),
+                    staged: format!(".qingyu/staged-{}", id()),
                     bytes: bytes.clone(),
                 });
                 operations.extend(history::purge_operations(&self.root, &old.id)?);
@@ -2150,13 +2152,7 @@ pub fn collect_imports(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
 
 #[cfg(any(desktop, test))]
 fn default_library_directory(documents: PathBuf) -> PathBuf {
-    let current = documents.join("QingYu");
-    let legacy = documents.join("MiaoYan Editor");
-    if !current.exists() && legacy.is_dir() {
-        legacy
-    } else {
-        current
-    }
+    documents.join("QingYu")
 }
 
 #[cfg(feature = "app")]

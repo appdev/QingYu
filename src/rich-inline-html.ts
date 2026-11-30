@@ -1,4 +1,4 @@
-// Only paired, attribute-free inline tags are promoted; other HTML stays in Vditor's source model.
+// Only paired, attribute-free inline tags are promoted; other HTML stays in the editor source model.
 const tag = /^<(\/?)(mark|sub|sup|u|kbd)\s*>$/i;
 const ignored = 'pre, [data-type="html-block"]';
 

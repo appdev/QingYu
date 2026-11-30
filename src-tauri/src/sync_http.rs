@@ -366,22 +366,22 @@ mod tests {
     }
     #[test]
     fn limits_requests_to_the_configured_namespace() {
-        let target = Target::new("https://s3.example.test", "test", "miaoyan/v1", true).unwrap();
+        let target = Target::new("https://s3.example.test", "test", "qingyu/v1", true).unwrap();
         let allowed = |url, method| target.allows(&Url::parse(url).unwrap(), &method);
         assert!(allowed(
-            "https://s3.example.test/test/miaoyan/v1/objects/abc",
+            "https://s3.example.test/test/qingyu/v1/objects/abc",
             Method::PUT
         ));
         assert!(allowed(
-            "https://s3.example.test/test?list-type=2&prefix=miaoyan%2Fv1%2F",
+            "https://s3.example.test/test?list-type=2&prefix=qingyu%2Fv1%2F",
             Method::GET
         ));
         assert!(!allowed(
-            "https://other.example.test/test/miaoyan/v1/a",
+            "https://other.example.test/test/qingyu/v1/a",
             Method::GET
         ));
         assert!(!allowed(
-            "https://s3.example.test/test/miaoyan/v10/a",
+            "https://s3.example.test/test/qingyu/v10/a",
             Method::DELETE
         ));
         assert!(!allowed(
@@ -393,26 +393,26 @@ mod tests {
             Method::GET
         ));
         assert!(!allowed(
-            "https://s3.example.test/test?prefix=miaoyan%2Fv1%2F&prefix=other",
+            "https://s3.example.test/test?prefix=qingyu%2Fv1%2F&prefix=other",
             Method::GET
         ));
         assert!(!allowed("https://s3.example.test/test", Method::DELETE));
         assert!(!allowed(
-            "https://s3.example.test/test/miaoyan/v1/%2e%2e/outside",
+            "https://s3.example.test/test/qingyu/v1/%2e%2e/outside",
             Method::GET
         ));
         assert!(!allowed(
-            "https://s3.example.test/test/miaoyan/v1/objects/%2e%2e%2f%2e%2e%2foutside",
+            "https://s3.example.test/test/qingyu/v1/objects/%2e%2e%2f%2e%2e%2foutside",
             Method::GET
         ));
     }
     #[test]
     fn rejects_unscoped_or_insecure_targets() {
-        assert!(Target::new("http://s3.example.test", "test", "miaoyan/v1", true).is_err());
+        assert!(Target::new("http://s3.example.test", "test", "qingyu/v1", true).is_err());
         assert!(Target::new(
             "https://user:pass@s3.example.test",
             "test",
-            "miaoyan/v1",
+            "qingyu/v1",
             true
         )
         .is_err());
@@ -445,7 +445,7 @@ mod tests {
                 true,
             ),
             ("/repo/qingyu/v1/objects/test", Method::PUT, true),
-            ("/repo/miaoyan/v1/objects/test", Method::PUT, false),
+            ("/repo/other/v1/objects/test", Method::PUT, false),
             ("/repo/qingyu/v10/objects/test", Method::DELETE, false),
         ] {
             let url = Url::parse(&format!("https://test.s3.example.test{path}")).unwrap();
@@ -454,7 +454,7 @@ mod tests {
     }
     #[test]
     fn live_s3_native_transport_when_configured() {
-        let Ok(path) = std::env::var("MIAOYAN_S3_PROBE") else {
+        let Ok(path) = std::env::var("QINGYU_S3_PROBE") else {
             return;
         };
         #[derive(Deserialize)]

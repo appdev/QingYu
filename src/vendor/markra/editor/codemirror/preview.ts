@@ -105,7 +105,7 @@ const INLINE_WRAPPERS = new Set([
   "Strikethrough",
   "StrongEmphasis",
 ]);
-// 无序列表的符号按层级换，和妙言预览（浏览器默认的 disc、circle、square）一致。
+// 无序列表的符号按层级换，与浏览器默认的 disc、circle、square 一致。
 const BULLET_MARKERS = ["•", "◦", "▪"];
 const LIST_ITEM_PATTERN = /^([\t ]*)([-+*]|\d+[.)])[\t ]+(\[[ xX]\](?:[\t ]+|$))?/u;
 const EMPTY_TASK_ITEM_PATTERN =
@@ -407,10 +407,6 @@ function buildDecorations(
         (selection) => selection.empty && selection.head === typedBoundary,
       )
     );
-  const linkRevealFrom = (node: MarkraSyntaxNode) =>
-    node.name === "Link" && node.getChild("URL")
-      ? node.getChildren("LinkMark")[1]?.from ?? node.from
-      : node.from;
   // 列表项里折到下一行的正文（续行）和 HTML 里的 <li> 段落一样排：缩进到列表文字的左缘，
   // 行首用来表示归属的空格不显示。嵌套子项、代码块等不是本项段落的行各管各的。
   const decorateListContinuations = (
@@ -500,7 +496,7 @@ function buildDecorations(
         }
         for (let lineNumber = firstLine; lineNumber <= lastLine; lineNumber += 1) {
           const line = state.doc.line(lineNumber);
-          // Pinto styles only explicit quote lines, even after a Markdown lazy continuation.
+          // Style only explicit quote lines, even after a Markdown lazy continuation.
           if (node.name === "Blockquote" && !/^[\t ]*>/u.test(line.text)) continue;
           const key = `${blockClass}:${line.from}`;
           if (!decoratedBlockLines.has(key)) {
@@ -736,7 +732,7 @@ function buildDecorations(
       const linkRevealed = linkLike && isRevealed({
         view,
         state,
-        from: linkRevealFrom(node.node),
+        from: node.from,
         to: node.to,
         nodeName: node.name,
         scope: "node-boundary",
@@ -777,7 +773,7 @@ function buildDecorations(
         ranges.push(
           Decoration.mark({
             // 中日韩字体没有真正的斜体，浏览器只能把字形硬压斜。含这类文字的强调
-            // 另加一个 class，样式里改用加粗（和妙言预览一样）。
+            // 另加一个 class，样式里改用加粗（与预览一致）。
             class: node.name === "Emphasis" && CJK_TEXT.test(state.sliceDoc(node.from, node.to))
               ? `${inlineClass} cm-markra-emphasis-cjk`
               : inlineClass,
@@ -848,7 +844,7 @@ function buildDecorations(
         parent?.name === "Link" ||
         parent?.name === "Image"
       ) {
-        revealFrom = linkRevealFrom(parent);
+        revealFrom = parent.from;
         revealTo = parent.to;
         revealScope = "node-boundary";
       }

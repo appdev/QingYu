@@ -492,7 +492,7 @@ async fn attachment_paths_are_relative_to_notes_and_cannot_expose_metadata_or_sy
         .any(|v| v.to_str().unwrap().contains("sandbox")));
     for path in [
         "../../outside.txt",
-        "../.miaoyan/library.json",
+        "../.qingyu/library.json",
         "笔记.md",
         "../images/escape.bin",
         "/etc/passwd",

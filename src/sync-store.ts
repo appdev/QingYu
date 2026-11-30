@@ -142,7 +142,7 @@ export function withCloudCredentials(grant: S3Grant, refresh: (rejectedKey?: str
 
 async function cloudObjectKey(config: S3Config, key: string) {
   if (!config.cloud || !key) return key;
-  if (key === `${config.prefix}/miaoyan-key.json`) return `${config.cloud.prefix}miaoyan-key.json`;
+  if (key === `${config.prefix}/qingyu-key.json`) return `${config.cloud.prefix}qingyu-key.json`;
   const history = `${config.prefix}/history/`;
   if (key.startsWith(history) && key.slice(history.length).includes('/')) {
     return history + await core.sha256Hex(new TextEncoder().encode(key.slice(history.length))) + '.json.enc';
@@ -198,7 +198,7 @@ export async function importSyncKey(raw: Uint8Array) {
 }
 export function syncChunkIds(key: CryptoKey) { return chunkKeys.get(key); }
 export async function openKey(store: core.Storage) {
-  const path = 'miaoyan-key.json';
+  const path = 'qingyu-key.json';
   let bytes = await store.get(path);
   if (!bytes) {
     if (await store.get(core.REMOTE_MANIFEST_KEY)) throw new Error('远端同步密钥缺失，已停止以保护已有笔记');

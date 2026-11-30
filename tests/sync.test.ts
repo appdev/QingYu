@@ -18,7 +18,7 @@ vi.hoisted(() => {
   if (typeof navigator !== 'undefined') Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
 });
 const encoder = new TextEncoder();
-const config = { endpoint: 'https://unit.invalid', bucket: 'test', prefix: 'miaoyan/test', region: 'us-east-1', accessKeyId: 'test-only', secretAccessKey: 'test-only' };
+const config = { endpoint: 'https://unit.invalid', bucket: 'test', prefix: 'qingyu/test', region: 'us-east-1', accessKeyId: 'test-only', secretAccessKey: 'test-only' };
 const original: Library = { version: 1, activeId: 'note-a', folders: [{ id: 'default', name: '备忘录' }, { id: 'empty/中文', name: '空文件夹' }],
   notes: [{ id: 'note-a', folderId: 'default', createdAt: 1000, updatedAt: 1000, source: '# 标题\r\n\r\n第一段\r\n\r\n第二段\r\n\r\n第三段🙂\r\n' },
     { id: 'note-b', folderId: 'default', createdAt: 2000, updatedAt: 2000, source: '另一篇笔记' }] };
@@ -102,7 +102,7 @@ it('syncs a shared cloud prefix across devices with STS reads, conditional write
     expect(configVersion).toBe(7);
     expect(key.startsWith(prefix)).toBe(true);
     const path = key.slice(prefix.length);
-    if (path === 'miaoyan-key.json') {
+    if (path === 'qingyu-key.json') {
       expect(ifNoneMatch).toBe('*');
       expect(bytes.byteLength).toBeLessThanOrEqual(4096);
     } else if (path === 'vault-v2/manifest.json.enc') {
@@ -168,7 +168,7 @@ it('syncs a shared cloud prefix across devices with STS reads, conditional write
   expect(b.book.data.notes.some(note => note.id === localId)).toBe(true);
 
   const newPrefix = 'users/bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee/';
-  server.objects.set(newPrefix + 'miaoyan-key.json', server.objects.get(prefix + 'miaoyan-key.json')!);
+  server.objects.set(newPrefix + 'qingyu-key.json', server.objects.get(prefix + 'qingyu-key.json')!);
   const noUpload = vi.fn(async () => { throw new Error('The previous sync binding must not write to the new directory'); });
   const moved = withCloudCredentials({ ...grant, prefix: newPrefix, configVersion: 8 },
     async () => { throw new Error('unexpected refresh'); }, { upload: noUpload, delete: remove });
@@ -222,7 +222,7 @@ it('uses a fresh v2 prefix with two devices, conditionally resets its password a
   const run = (book: Notebook, cache: KeyCache) => syncNotebook(book, target, undefined, undefined, storage => openProtectedKey(storage, cache));
   const password = 'e\u0301', newPassword = '钥'.repeat(350);
   await expect(run(a.book, cacheA)).rejects.toThrow('需要输入数据仓库密钥');
-  expect(await store.get('miaoyan-key.json')).toBeNull();
+  expect(await store.get('qingyu-key.json')).toBeNull();
   const setup = await manageSyncPassword(target, cacheA);
   expect(setup.state).toBe('new');
   await expect(manageSyncPassword(target, cacheA, { ...setup, password: '' })).rejects.toThrow('请输入数据仓库密钥');
@@ -232,7 +232,7 @@ it('uses a fresh v2 prefix with two devices, conditionally resets its password a
   ]);
   expect(creations.filter(result => result.status === 'fulfilled')).toHaveLength(1);
   const [unlocked, locked] = creations[0]!.status === 'fulfilled' ? [cacheA, cacheB] : [cacheB, cacheA];
-  const envelope = () => server.objects.get(`${target.prefix}/miaoyan-key.json`)!;
+  const envelope = () => server.objects.get(`${target.prefix}/qingyu-key.json`)!;
   const keyInfo = () => JSON.parse(new TextDecoder().decode(envelope().bytes));
   expect(keyInfo()).toMatchObject({ version: 2, protection: 'password', kdf: { name: 'PBKDF2-SHA256', iterations: 600000, normalization: 'NFC' } });
   expect(keyInfo()).not.toHaveProperty('key');
@@ -254,14 +254,14 @@ it('uses a fresh v2 prefix with two devices, conditionally resets its password a
   expect(keyInfo()).toMatchObject({ keyId: before.keyId });
   expect(keyInfo().kdf.salt).not.toBe(before.kdf.salt);
   expect(keyInfo().nonce).not.toBe(before.nonce);
-  for (const [name, before] of changes) if (name !== `${target.prefix}/miaoyan-key.json`) expect(server.objects.get(name)).toBe(before);
+  for (const [name, before] of changes) if (name !== `${target.prefix}/qingyu-key.json`) expect(server.objects.get(name)).toBe(before);
   await expect(manageSyncPassword(target, locked, { ...reset, password })).rejects.toThrow('状态已变更');
   await run(b.book, locked);
   const after = await manageSyncPassword(target, cacheC);
   await expect(manageSyncPassword(target, cacheC, { ...after, password })).rejects.toThrow('密钥错误或密钥文件已损坏');
   await manageSyncPassword(target, cacheC, { ...after, password: newPassword });
   const other = { ...target, prefix: `${target.prefix}-other` };
-  server.objects.set(`${other.prefix}/miaoyan-key.json`, envelope());
+  server.objects.set(`${other.prefix}/qingyu-key.json`, envelope());
   await expect(openProtectedKey(createStore(other), cacheC)).rejects.toThrow('需要输入数据仓库密钥');
   const foreign = await manageSyncPassword(other, cacheC);
   await expect(manageSyncPassword(other, cacheC, { ...foreign, password: newPassword })).rejects.toThrow('密钥错误或密钥文件已损坏');
@@ -279,9 +279,9 @@ it('still unlocks v2 key files written before the NFC marker', async () => {
   const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600_000 },
     material, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
   const wrapped = await crypto.subtle.encrypt({
-    name: 'AES-GCM', iv: nonce, additionalData: encoder.encode(JSON.stringify(['miaoyan-key.json', 2, target.prefix, keyId])),
+    name: 'AES-GCM', iv: nonce, additionalData: encoder.encode(JSON.stringify(['qingyu-key.json', 2, target.prefix, keyId])),
   }, key, raw);
-  await createStore(target).putIfAbsent('miaoyan-key.json', encoder.encode(JSON.stringify({
+  await createStore(target).putIfAbsent('qingyu-key.json', encoder.encode(JSON.stringify({
     version: 2, protection: 'password', keyId,
     kdf: { name: 'PBKDF2-SHA256', iterations: 600_000, salt: Buffer.from(salt).toString('base64') },
     nonce: Buffer.from(nonce).toString('base64'), wrapped: Buffer.from(wrapped).toString('base64'),
@@ -630,7 +630,7 @@ describe('MDSync application synchronization', () => {
     expect(a.assets()).toEqual(b.assets()); expect(a.assets()[0]?.bytes).toEqual([9, 254]);
   });
   it('rejects traversal, internal paths and non-canonical asset keys before accessing files', () => {
-    for (const path of ['../outside.pdf', '/outside.pdf', '.miaoyan/library.json', '.git/config', 'notes/x.md', 'a/../b.webp', 'a\\b.webp', 'app-config/s3-connection.json']) {
+    for (const path of ['../outside.pdf', '/outside.pdf', '.qingyu/library.json', '.git/config', 'notes/x.md', 'a/../b.webp', 'a\\b.webp', 'app-config/s3-connection.json']) {
       expect(() => assetRelative(assetPath(path))).toThrow();
     }
     expect(assetRelative(assetPath('子目录/图片.webp'))).toBe('子目录/图片.webp');
@@ -803,7 +803,7 @@ describe('MDSync application synchronization', () => {
     await expect(sync(a.book)).rejects.toThrow(); expect(JSON.stringify(a.book.data)).toBe(before);
   });
   it('requires an existing key for a remote with a manifest', async () => {
-    const [a] = await paired(); server.objects.delete(`${config.prefix}/miaoyan-key.json`);
+    const [a] = await paired(); server.objects.delete(`${config.prefix}/qingyu-key.json`);
     await expect(sync(a.book)).rejects.toThrow('密钥缺失');
   });
   it('records an initial equal-content baseline so later single-side edits are not false conflicts', async () => {

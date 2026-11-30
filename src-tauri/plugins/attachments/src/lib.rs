@@ -11,7 +11,7 @@ pub fn init() -> TauriPlugin<tauri::Wry> {
         .setup(|_app, _api| {
             #[cfg(target_os = "android")]
             _app.manage(AttachmentHandle(_api.register_android_plugin(
-                "app.miaoyan.attachments",
+                "app.qingyu.attachments",
                 "AttachmentsPlugin",
             )?));
             #[cfg(target_os = "ios")]

@@ -47,7 +47,7 @@ impl UsageTarget {
             }
             Ok(())
         })?;
-        let deleted = checked(&root, ".miaoyan/asset-trash")?;
+        let deleted = checked(&root, ".qingyu/asset-trash")?;
         let entries = match fs::read_dir(deleted) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(usage),
@@ -113,7 +113,7 @@ mod tests {
         let file = fs::File::create(root.join("large.bin")).unwrap();
         file.set_len((assets::MAX_FILE + 1) as u64).unwrap();
         let store = DiskLibrary::open(root.into(), None).unwrap();
-        let deleted = root.join(".miaoyan/asset-trash").join(id());
+        let deleted = root.join(".qingyu/asset-trash").join(id());
         fs::create_dir_all(&deleted).unwrap();
         fs::write(deleted.join("old-image.png"), [0; 6]).unwrap();
         #[cfg(unix)]

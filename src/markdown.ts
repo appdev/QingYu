@@ -13,7 +13,7 @@ const md = new MarkdownIt({ html: true, breaks: false, linkify: false, typograph
   .use(footnote)
   .use(taskLists);
 
-// Match MiaoYan: repeated references share a plain numeric caption, with no separator before definitions.
+// Repeated references share a plain numeric caption, with no separator before definitions.
 md.renderer.rules.footnote_caption = (tokens, index) => String(tokens[index].meta.id + 1);
 md.renderer.rules.footnote_block_open = () => '<section class="footnotes">\n<ol class="footnotes-list">\n';
 const footnoteAnchor = md.renderer.rules.footnote_anchor!;
@@ -22,7 +22,7 @@ md.renderer.rules.footnote_anchor = (tokens, index, options, env, renderer) => {
   return footnoteAnchor(tokens, index, options, env, renderer).replace('↩︎', repeat > 0 ? `↩<sup class="footnote-ref">${repeat + 1}</sup>` : '↩');
 };
 
-// Keep math intact until the original MiaoYan KaTeX pass runs in the preview.
+// Keep math intact until the KaTeX pass runs in the preview.
 md.inline.ruler.before('escape', 'math-source', (state, silent) => {
   const start = state.pos;
   const source = state.src;
@@ -140,7 +140,7 @@ md.renderer.rules.image = (tokens, index, options, env, renderer) => {
 
 export function renderMarkdown(source: string): { html: string; offset: number } {
   const { body, offset } = markdownBody(source);
-  // Match MiaoYanCore.Emphasis.markCJK: CJK emphasis stays upright in the shared CSS.
+  // CJK emphasis stays upright in the shared CSS.
   const html = md.render(body).replace(/<em>(.*?)<\/em>/gs, (whole, inner: string) => {
     const text = inner.replace(/<[^>]*>/g, '');
     const lang = emphasisLanguage(text);

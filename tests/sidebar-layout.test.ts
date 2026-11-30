@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { fitSidebarSizes, nextSidebarLayout, restoreSidebarSizes, type SidebarLayout } from '../src/sidebar-layout';
 
-// Contract: MiaoYan/Controllers/ViewController+Layout.swift, toggleLayoutCycle,
+// Layout cycle contract: toggleLayoutCycle,
 // toggleSidebarPanel and toggleNoteList; cycle verified against the 4.8.0 app.
 it('matches every reference layout/direction transition and its independent shortcuts', () => {
   const cases: [SidebarLayout, SidebarLayout, SidebarLayout, SidebarLayout][] = [

@@ -70,7 +70,7 @@ class MainActivity : TauriActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     val splash = installSplashScreen()
-    System.loadLibrary("miaoyan_editor_lib")
+    System.loadLibrary("qingyu_lib")
     initTlsVerifier(applicationContext)
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)

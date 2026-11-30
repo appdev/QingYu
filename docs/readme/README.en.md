@@ -50,4 +50,4 @@ npm run tauri dev
 
 ## License
 
-[GPL-3.0](../../LICENSE) · Bundled third-party components retain their own licenses. [MiaoYan](../../public/miaoyan/LICENSE) · [Markra](../../src/vendor/markra/LICENSE) · [MDSync](../../src/vendor/mdsync/LICENSE)
+[GPL-3.0](../../LICENSE) · Bundled third-party components retain their own licenses. [MiaoYan](../../public/preview/LICENSE) · [Markra](../../src/vendor/markra/LICENSE) · [MDSync](../../src/vendor/mdsync/LICENSE)

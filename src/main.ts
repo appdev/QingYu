@@ -12,7 +12,7 @@ import { Calendar, CircleHelp, FileDown, FileText, FolderInput, FolderOpen, Fold
 import { createRichEditor, type RichEditor } from './rich-editor';
 import { webLinkPreview, webLinkThumbnail } from './web-link-preview';
 import { isBlankNote, isShared, Notebook, noteTitle, type Note, type NoteShare } from './notebook';
-import { copyShareLink } from './mock-web-share';
+import { copyShareLink, showNotice } from './mock-web-share';
 import { createSidebar } from './sidebar';
 import { createMemoView } from './memo-view';
 import { isMemo, regularNotes } from './memo';
@@ -57,7 +57,7 @@ await requireWebSession();
 
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const workspace = $('#workspace');
-// 对照 Pinto ShareLinkChrome：已分享的笔记在正文右上角显示「已分享」，点按复制链接。
+// 已分享的笔记在正文右上角显示「已分享」，点按复制链接。
 const shareMarker = document.createElement('button');
 shareMarker.type = 'button'; shareMarker.id = 'note-share-marker'; shareMarker.hidden = true;
 shareMarker.title = translatedLabel('点按复制此笔记的分享链接。'); shareMarker.ariaLabel = translatedLabel('已分享，复制链接');
@@ -279,7 +279,7 @@ const formatItems: [Format, string, string?][] = [
   ['quote', '块引用', "⌘'"], ['callout', '标注'], ['codeblock', '代码块'], ['divider', '分隔线'],
   ['task', '任务清单', '⌘⇧L'], ['link', '链接', '⌘K'],
 ];
-// 与 Pinto「格式」菜单一致的快捷键，按物理键位匹配，⇧7 这类组合在各键盘布局下都能触发。
+// 「格式」菜单快捷键，按物理键位匹配，⇧7 这类组合在各键盘布局下都能触发。
 const formatShortcuts: Record<string, Format | 'attach'> = {
   KeyB: 'bold', KeyI: 'italic', KeyU: 'underline', 'Shift-KeyX': 'strike', 'Shift-KeyE': 'highlight', 'Shift-KeyM': 'code',
   'Shift-KeyT': 'title', 'Shift-KeyH': 'heading', 'Shift-KeyJ': 'subheading', 'Shift-KeyB': 'body', 'Shift-KeyL': 'task',
@@ -597,7 +597,7 @@ function updateShareMarker() {
 function blankNote() {
   return showingNote && !notebook.loadError && isBlankNote(notebook.current, view.state.doc.length ? 'x' : '');
 }
-// 对应 Pinto 的 ListCompose：空白新笔记开着时桌面上的新建按钮变灰，再建只会多一篇空白笔记。
+// 空白新笔记开着时桌面上的新建按钮变灰，再建只会多一篇空白笔记。
 function updateCompose() {
   if (mobile) return;
   const off = blankNote();
@@ -1007,6 +1007,67 @@ dismissKeyboard.ariaLabel = translatedLabel('隐藏键盘');
 dismissKeyboard.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="19" height="12" rx="2"/><path d="M6 7h.1M10 7h.1m4 0h.1m4 0h.1M6 11h.1m3.9 0h4m4 0h.1m-8.6 7.5 2.5 2.5 2.5-2.5"/></svg>';
 dismissKeyboard.onclick = () => (document.activeElement as HTMLElement | null)?.blur();
 mobileTools.append(dismissKeyboard);
+async function localizeNoteRemoteImages(id: string) {
+  const notify = (message: string, state: 'busy' | 'success' | 'error') => {
+    setStatus(message, state === 'error');
+    showNotice(message, state);
+  };
+  if (document.body.dataset.libraryBusy === 'true' || document.body.dataset.syncBusy === 'true') {
+    notify('正在处理其他操作，请稍后再试', 'error');
+    return;
+  }
+  if (!await saveDraft(true)) return;
+  if (notebook.current?.id !== id && !await selectNote(id)) return;
+  const note = notebook.current;
+  if (!note || note.id !== id || note.readOnly || note.trashed) return;
+  if (!notebook.root && !notebook.server) {
+    notify('请先打开本地笔记库', 'error');
+    return;
+  }
+  const { findRemoteImages, localizeRemoteImages } = await import('./remote-images');
+  const matches = findRemoteImages(note.source);
+  if (!matches.length) {
+    notify('当前笔记没有网络图片', 'success');
+    return;
+  }
+  const totalUnique = new Set(matches.map(match => match.url)).size;
+  document.body.dataset.libraryBusy = 'true';
+  try {
+    notify(`正在下载网络图片 (0/${totalUnique})…`, 'busy');
+    const result = await localizeRemoteImages(
+      note.source,
+      url => notebook.importRemoteImage(id, url),
+      {
+        onProgress(done, total) {
+          notify(`正在下载网络图片 (${done}/${total})…`, 'busy');
+        },
+      },
+    );
+    if (notebook.current?.id !== id) {
+      notify('当前笔记已切换，已下载的图片已保存在附件目录', 'error');
+      return;
+    }
+    if (result.converted > 0) {
+      const replaced = richEditor.replaceRanges(result.replacements);
+      if (replaced > 0) {
+        await saveDraft(true);
+        sidebar?.refresh();
+      }
+      if (result.failed > 0) {
+        notify(`已转换 ${result.converted} 张网络图片，${result.failed} 张下载失败（已保留原链接）`, 'error');
+      } else {
+        notify(`已将 ${result.converted} 张网络图片转换为本地图片`, 'success');
+      }
+    } else {
+      notify(result.firstError || '网络图片下载失败', 'error');
+    }
+  } catch (error) {
+    notify(error instanceof Error ? error.message : String(error), 'error');
+  } finally {
+    document.body.dataset.libraryBusy = 'false';
+  }
+}
+
 async function insertAttachments(files: File[]) {
   if (!files.length || !currentWritingEditor()) return;
   if (document.body.dataset.libraryBusy === 'true' || document.body.dataset.syncBusy === 'true') { setStatus('正在处理其他操作，请稍后添加附件', true); return; }
@@ -1354,6 +1415,7 @@ sidebar = createSidebar(() => notebook, {
   openNoteWindow: desktop && !documentWindow && !notebook.loadError
     ? native ? id => invoke('workspace_open_note', { noteId: id }) : serverLibrary ? openBrowserNote : undefined
     : undefined,
+  localizeRemoteImages: localizeNoteRemoteImages,
   libraryChanged: () => { richEditor.refreshNoteLinks(); updateShareMarker(); },
   reload: () => showCurrentNote(Boolean(notebook.current)), status: setStatus, error: message => setStatus(message, true),
 }, mobile);
@@ -1482,7 +1544,7 @@ if ('__TAURI_INTERNALS__' in window) {
       autoSync?.changed();
       setStatus('已载入外部文件变化');
     },
-    backedUp(paths) { setStatus(notebook.external ? `文件已在外部变化，你的版本已备份到：${paths.join('、')}` : '文件已在外部变化，你的版本已备份到笔记目录的 .miaoyan-conflicts', true); },
+    backedUp(paths) { setStatus(notebook.external ? `文件已在外部变化，你的版本已备份到：${paths.join('、')}` : '文件已在外部变化，你的版本已备份到笔记目录的 .qingyu-conflicts', true); },
     error: message => setStatus(message, true),
   }, windowLabel);
   if (!mobile) {

@@ -24,7 +24,7 @@ function sidebar(blank: boolean) {
   return { create, focusEditor };
 }
 
-it('opens a new note with the cursor in its text instead of renaming it in the toolbar, as Pinto does', async () => {
+it('opens a new note with the cursor in its text instead of renaming it in the toolbar', async () => {
   const { create, focusEditor } = sidebar(false);
   document.querySelector<HTMLButtonElement>('#new-note-button')!.click();
   await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(1));

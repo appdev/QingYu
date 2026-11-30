@@ -80,11 +80,11 @@ fn source_contract_back_up_only_the_owned_active_buffer_and_keep_backup_out_of_n
 fn deleted_unsaved_buffer_is_backed_up_and_failure_to_backup_leaves_memory_untouched() {
     let (temp, mut store) = fixture();
     let before = store.data.clone();
-    fs::write(temp.path().join(".miaoyan-conflicts"), "occupied").unwrap();
+    fs::write(temp.path().join(".qingyu-conflicts"), "occupied").unwrap();
     fs::write(temp.path().join("a.md"), "# external").unwrap();
     assert!(store.reconcile(buffer(&store, "local draft")).is_err());
     assert_eq!(store.data, before);
-    fs::remove_file(temp.path().join(".miaoyan-conflicts")).unwrap();
+    fs::remove_file(temp.path().join(".qingyu-conflicts")).unwrap();
     fs::remove_file(temp.path().join("a.md")).unwrap();
     let result = store.reconcile(buffer(&store, "local draft")).unwrap();
     assert_eq!(
@@ -168,8 +168,8 @@ fn own_save_notifications_and_new_files_do_not_reload_unchanged_active_content_o
 fn hidden_conflict_and_metadata_paths_are_ignored_but_missing_markdown_paths_are_observed() {
     let root = Path::new("/notes");
     for path in [
-        ".miaoyan/library.json",
-        ".miaoyan-conflicts/backup.md",
+        ".qingyu/library.json",
+        ".qingyu-conflicts/backup.md",
         ".hidden/n.md",
     ] {
         assert!(!relevant(root, &root.join(path)));

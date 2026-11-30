@@ -409,7 +409,7 @@ class ImageWidget extends WidgetType {
           return;
         }
 
-        // 和 Pinto、访达一样：选中的正好是这张图片时，按空格打开查看。
+        // 与访达一致：选中的正好是这张图片时，按空格打开查看。
         if (event.key === " ") {
           const selection = view.state.selection.main;
           if (event.isComposing || selection.from !== current.widget.from || selection.to !== current.widget.to) return;
@@ -455,7 +455,7 @@ class ImageWidget extends WidgetType {
       event.preventDefault();
       event.stopPropagation();
       if (held || state.widget.readOnly) return;
-      // 手机上点一下直接打开，和 Pinto 在 iPhone 上一样；桌面单击选中整张图片，双击打开。
+      // 手机上点一下直接打开；桌面单击选中整张图片，双击打开。
       if (touchDevice) {
         if (event.type === "click") openImageViewer(event);
         return;
@@ -487,7 +487,7 @@ class ImageWidget extends WidgetType {
         media: image,
         mountImage: state.widget.mountImage,
         mount: view.dom.closest(".markdown-paper") ?? view.dom.ownerDocument.body,
-        // 关闭后回到正文，图片仍保持选中，和 Pinto 关掉 Quick Look 后一样。
+        // 关闭后回到正文，图片仍保持选中。
         restoreFocus: view.contentDOM,
       });
     };

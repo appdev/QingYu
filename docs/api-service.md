@@ -63,7 +63,7 @@ export QINGYU_DATA_DIR=/srv/qingyu/notes
 docker compose up -d --build
 ```
 
-已有目录应按实际属主配置权限或 ACL，不要盲目递归修改其他应用的数据目录。Compose 要求宿主目录已存在，挂载到 `/data`，默认只监听宿主机 `127.0.0.1:8787`。正式部署保持 Secure Cookie 默认值，在根路径配置 HTTPS 反向代理；仅本机 HTTP 测试可临时设置 `QINGYU_WEB_SECURE_COOKIE=false`。升级镜像后继续挂载原目录即可；备份时保留整个目录，包括 `.miaoyan`、`Trash` 和附件，建议在服务停止后取得一致备份。不要同时运行多个容器写同一个笔记库。
+已有目录应按实际属主配置权限或 ACL，不要盲目递归修改其他应用的数据目录。Compose 要求宿主目录已存在，挂载到 `/data`，默认只监听宿主机 `127.0.0.1:8787`。正式部署保持 Secure Cookie 默认值，在根路径配置 HTTPS 反向代理；仅本机 HTTP 测试可临时设置 `QINGYU_WEB_SECURE_COOKIE=false`。升级镜像后继续挂载原目录即可；备份时保留整个目录，包括 `.qingyu`、`Trash` 和附件，建议在服务停止后取得一致备份。不要同时运行多个容器写同一个笔记库。
 
 非 Docker 部署可先执行 `npm ci`、`npm run build:web`，设置 `QINGYU_WEB_PASSWORD`、`QINGYU_WEB_DIR=/absolute/path/to/dist` 和 `QINGYU_LIBRARY_DIR`，再启动下文的二进制。静态目录必须只包含构建产物，不要指向笔记、源码或密钥目录。镜像已设置 `QINGYU_WEB_DIR=/app/web`。
 
@@ -85,11 +85,9 @@ cargo run --locked --manifest-path src-tauri/Cargo.toml \
 
 Token 必须是 32–4096 个无空格的可见 ASCII 字符；建议使用上述随机生成方式。纯 API 模式读写 Token 必填；Web 模式可以只配置访问密码。可选的只读 Token 必须与读写 Token 不同。Web 密码至少 12 个字符、最多 1024 个 UTF-8 字节，不允许全空白。配置无效时拒绝启动，不初始化笔记库。服务不会打印密码或 Token。
 
-环境变量优先使用 `QINGYU_` 前缀；同名旧 `MIAOYAN_` 前缀仍可读取，已有部署可以继续启动。两者都设置时，新前缀优先。
+环境变量统一使用 `QINGYU_` 前缀。已有 Docker 数据卷请继续挂载原卷。
 
-镜像的目录和监听默认值沿用旧前缀，以便两种前缀的运行时配置都能覆盖默认值。已有 Docker 数据卷请继续挂载原卷；镜像更名不会迁移或重命名数据卷。
-
-`QINGYU_LIBRARY_DIR` 不存在时会创建；已有目录直接扫描并建立 `.miaoyan` 索引，不覆盖已有正文。目录需要可写，因为扫描元数据和冲突检查也使用现有索引及锁。服务应使用专用笔记目录，持久化整个目录（包括 `.miaoyan`），不要挂载账户配置目录或存放密钥的目录。
+`QINGYU_LIBRARY_DIR` 不存在时会创建；已有目录直接扫描并建立 `.qingyu` 索引，不覆盖已有正文。目录需要可写，因为扫描元数据和冲突检查也使用现有索引及锁。服务应使用专用笔记目录，持久化整个目录（包括 `.qingyu`），不要挂载账户配置目录或存放密钥的目录。
 
 独立发布只需构建并复制可执行文件到相同操作系统和架构的主机：
 

@@ -12,7 +12,7 @@ const library: Library = {
   ],
 };
 
-describe('Pinto note links', () => {
+describe('note links', () => {
   it('uses the current folder for an unqualified title and resolves a qualified title and heading', () => {
     expect(resolveNoteLink(library, '计划', library.notes[0]).note?.id).toBe('a');
     expect(resolveNoteLink(library, '项目/计划#下周', library.notes[0])).toEqual({ note: library.notes[1], heading: '下周' });

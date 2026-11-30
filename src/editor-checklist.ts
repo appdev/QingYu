@@ -74,7 +74,7 @@ const checkboxAt = (view: EditorView, marker: number) =>
   view.contentDOM.querySelector<HTMLInputElement>(`.cm-markra-task-checkbox[data-task-marker="${marker}"]`);
 
 /**
- * 勾选时圆圈弹一下，和 Pinto 的 CheckPop 同一组参数：0.32 秒内 0.55 → 1.12 → 0.97 → 1，
+ * 勾选时圆圈弹一下：0.32 秒内 0.55 → 1.12 → 0.97 → 1，
  * 对勾晚 0.06 秒开始，用 0.2 秒画出来。整张清单勾完时，其余圆圈由近到远依次跳起，并从刚勾的圆圈撒出十个小点。
  */
 function playCheckPop(view: EditorView, line: number) {

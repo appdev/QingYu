@@ -67,7 +67,7 @@ it('only touches the changed part of each line so the caret stays with its text'
   expect(changes).toEqual([{ from: 9, to: 13, insert: ' Rust ' }]);
 });
 
-it('formats Markdown like MiaoYan without breaking links, math or code', async () => {
+it('formats Markdown cleanly without breaking links, math or code', async () => {
   const source = '# 标题\n* 列表\n* 列表二\n\n链接[[车机ADB]]，公式$E=mc^2$，*强调*\n\n```js\nconst a   =  1\n```\n\n$$\na_1\n$$';
   const formatted = await formatMarkdown(source);
   expect(formatted).toBe('# 标题\n\n- 列表\n- 列表二\n\n链接[[车机ADB]]，公式$E=mc^2$，_强调_\n\n```js\nconst a   =  1\n```\n\n$$\na_1\n$$');

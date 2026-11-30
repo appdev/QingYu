@@ -41,7 +41,7 @@ export interface SyncClient {
   password?(settings: S3Settings, accountId?: string, action?: PasswordAction): Promise<PasswordInfo>;
   subscribe(listener: (status: SyncStatus) => void): () => void;
 }
-const profileKey = 'miaoyan-editor.s3-profile.v1';
+const profileKey = 'qingyu.s3-profile.v1';
 const fields = ['endpoint', 'bucket', 'region', 'prefix', 'accessKeyId', 'secretAccessKey'] as const;
 export const cloudErrors: Record<string, string> = {
   signed_out: '请重新登录轻羽后同步', account_changed: '登录账号已切换，请重新设置云同步',
@@ -79,7 +79,7 @@ export function createSyncSession(book: Notebook, refresh: () => void, prepare: 
   onCloudKeyUnlocked?: (settings: S3Settings, accountId: string) => void): SyncClient & {
   fetchAsset(path: string): Promise<string | undefined>;
 } {
-  let config: S3Settings = { endpoint: '', bucket: '', region: 'us-east-1', prefix: 'miaoyan/v2', accessKeyId: '', secretAccessKey: '' };
+  let config: S3Settings = { endpoint: '', bucket: '', region: 'us-east-1', prefix: 'qingyu/v2', accessKeyId: '', secretAccessKey: '' };
   try {
     const saved = JSON.parse(localStorage.getItem(profileKey) ?? '{}');
     for (const key of ['endpoint', 'bucket', 'region', 'prefix'] as const) if (typeof saved[key] === 'string') config[key] = saved[key];

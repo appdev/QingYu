@@ -434,7 +434,7 @@ mod tests {
             endpoint: "".into(),
             bucket: "".into(),
             region: "us-east-1".into(),
-            prefix: "miaoyan/v1".into(),
+            prefix: "qingyu/v1".into(),
             access_key_id: "".into(),
             secret_access_key: "".into(),
             mode: None,

@@ -275,10 +275,10 @@ it('updates only the saved row while the list order stays the same', async () =>
   expect(rowOf(notes[0].id)).toBe(first);
   expect(first.querySelector('.note-row-title')!.textContent).toBe('改过的标题');
   expect(first.querySelector('.note-row-summary')!.textContent).toBe('新的摘要');
-  // 排在后面的笔记被改过后跑到最前，就整列刷新。
+  // 排在后面的笔记被改过后跑到最前，复用未变的行而不整列重建。
   await book.save('# 第二篇改了', notes[3].id);
   sidebar.noteSaved(notes[3].id);
-  expect(rowOf(notes[1].id)).not.toBe(second);
+  expect(rowOf(notes[1].id)).toBe(second);
   expect(document.querySelector<HTMLElement>('.note-row')!.dataset.noteId).toBe(notes[3].id);
 });
 

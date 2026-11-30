@@ -203,7 +203,7 @@ if (document.querySelector('#menu-bar-root')) {
   const panel = mountMenuBar(document.querySelector<HTMLElement>('#menu-bar-root')!, {
     send,
     openMain: () => invoke('menu_bar_open_main'),
-    openSettings: async () => { await invoke('menu_bar_hide'); await invoke('open_settings', { section: 'general' }); },
+    openSettings: async () => { await invoke('menu_bar_hide'); await invoke('open_settings', { section: 'account' }); },
     quit: () => invoke('menu_bar_quit'),
     hide: () => invoke('menu_bar_hide'),
     fit(height) { if (height !== fitted) { fitted = height; void invoke('menu_bar_fit', { height }).catch(() => {}); } },

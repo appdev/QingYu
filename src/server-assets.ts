@@ -1,5 +1,5 @@
 // Project server attachment URLs only for display; Markdown keeps its original relative paths.
-// Vditor's undo replaces DOM nodes, so remember display URLs for the active document.
+// Editor undo replaces DOM nodes, so remember display URLs for the active document.
 const documents = new WeakMap<HTMLElement, { noteId: string; base: string; originals: Map<string, string> }>();
 
 export function projectServerAssets(root: HTMLElement, noteId?: string, assetBase?: string) {

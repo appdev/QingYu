@@ -29,7 +29,7 @@
   width: min(100%, 300px); margin-inline: auto; padding: 10px; border-radius: 26px;
 }
 .context-sheet .note-context-menu > :is(button, hr) { grid-column: 1 / -1; }
-/* 手机长按：照 Pinto 的系统上下文菜单，预览左右各留约 20 px，菜单宽 250（以 402 宽为基准缩放），浅灰底、行高 42。 */
+/* 手机长按上下文菜单：预览左右各留约 20 px，菜单宽 250（以 402 宽为基准缩放），浅灰底、行高 42。 */
 html[data-mobile] .context-sheet { --context-unit: clamp(.8px, calc(100vw / 402), 1px); width: min(100%, 420px); max-width: none; padding: 10px calc(20 * var(--context-unit)); }
 html[data-mobile] .context-sheet {
   inset-block: var(--safe-area-top) var(--safe-area-bottom);

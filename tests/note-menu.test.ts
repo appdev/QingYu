@@ -243,7 +243,7 @@ it('requires confirmation before permanently deleting a note in Trash', async ()
   } finally { Object.assign(HTMLDialogElement.prototype, { showModal, close }); }
 });
 
-it('matches MiaoYan CJK/Latin word counts, frontmatter exclusion and backlink title deduplication', () => {
+it('counts CJK/Latin words accurately with frontmatter exclusion and backlink title deduplication', () => {
   const book = new Notebook({ getItem: () => null, setItem: () => undefined }, "---\ntitle: 隐藏\n---\n# 中文 don't 2026 カナ 한글 🙂");
   const note = book.current!;
   note.title = '目标';

@@ -1,5 +1,5 @@
 //! 菜单栏里的轻羽（Windows 是通知区域，Linux 是托盘）：点开一个小面板，打字新建笔记，
-//! 或者从置顶和最近的笔记里找一篇打开。对应 Pinto 的 MenuBarExtra。
+//! 或者从置顶和最近的笔记里找一篇打开。
 //!
 //! 面板只负责输入和展示，新建、打开都交给主窗口去做，笔记库只有一处在写。
 //! Linux 常见桌面的托盘（AppIndicator）只弹菜单、不报告点击位置，所以在托盘菜单里放
@@ -181,7 +181,7 @@ fn build(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
             .always_on_top(true)
             .visible_on_all_workspaces(true)
             .visible(false);
-    // macOS 保留系统窗口的圆角和阴影，只藏起标题栏和红绿灯，背景用和 Pinto 一样的 Popover 磨砂材质
+    // macOS 保留系统窗口的圆角和阴影，只藏起标题栏和红绿灯，背景用 Popover 磨砂材质
     // （网页本身透明，需要 macos-private-api）；其他平台用无边框窗口加系统阴影。
     #[cfg(target_os = "macos")]
     let builder = builder
@@ -355,7 +355,7 @@ pub fn menu_bar_hide(window: tauri::WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
-/// 页面按内容告诉面板该多高，和 Pinto 一样不留空白；图标在下方（任务栏）时顶边跟着上移。
+/// 页面按内容告诉面板该多高，不留空白；图标在下方（任务栏）时顶边跟着上移。
 #[tauri::command]
 pub fn menu_bar_fit(
     app: tauri::AppHandle,

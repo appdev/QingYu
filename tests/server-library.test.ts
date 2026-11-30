@@ -17,13 +17,13 @@ beforeEach(() => { localStorage.clear(); document.head.innerHTML = ''; fetchMock
 afterEach(() => vi.unstubAllGlobals());
 
 it('loads server files without migrating browser notes and keeps selection local', async () => {
-  localStorage.setItem('miaoyan-editor.notebook.v1','browser content');
+  localStorage.setItem('qingyu.notebook.v1','browser content');
   document.head.innerHTML='<meta name="qingyu-web-auth" content="enabled">';expect(isServerLibrary()).toBe(true);
   const data=snapshot();data.notes.push({...note,id:'two'});data.versions.two='v2';
   fetchMock.mockResolvedValueOnce(ok(data));const notebook=book();await notebook.openServer();
   expect(notebook.server).toBe(true);expect(notebook.current.source).toBe('# Server');
   await notebook.select('two');expect(fetchMock).toHaveBeenCalledTimes(1);
-  expect(localStorage.getItem('miaoyan-editor.notebook.v1')).toBe('browser content');
+  expect(localStorage.getItem('qingyu.notebook.v1')).toBe('browser content');
 });
 
 it('commits only the changed note with its version and keeps newer pending drafts after an earlier save', async () => {

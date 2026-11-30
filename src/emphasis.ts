@@ -1,4 +1,4 @@
-// Match MiaoYanCore.Emphasis.markCJK in both rendered and editable text.
+// Mark CJK emphasis in both rendered and editable text so it stays upright.
 export function emphasisLanguage(text: string): string {
   const syllable = text.match(/[\u3040-\u30ff\u31f0-\u31ff\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/u)?.[0];
   return syllable ? (/[\u3040-\u30ff\u31f0-\u31ff]/u.test(syllable) ? 'ja' : 'ko')

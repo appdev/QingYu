@@ -149,7 +149,7 @@ export function createRichEditor(parent: HTMLElement, onChange: (changes: Change
   };
   const resolveLink = (source: string) => wikiLinkTarget(source) ? source : resolveSafeLinkTarget(source);
   const links = {
-    activation: 'click' as const,
+    activation: (document.documentElement.hasAttribute('data-mobile') ? 'click' : 'modifier') as 'click' | 'modifier',
     resolveTarget: ({ source }: { source: string }) => resolveLink(source),
     open: ({ target }: { target: string }) => { void openLink(target)?.catch(() => undefined); },
   };
@@ -216,7 +216,7 @@ export function createRichEditor(parent: HTMLElement, onChange: (changes: Change
     noteLinkExists ? wikiLinkAvailability.of(noteLinkExists) : [],
     editability.of(editorEditability()),
     EditorView.lineWrapping, drawSelection(), selectionInColumn,
-    // 对应 Pinto 的 titleHintText：空笔记里提示第一行就是标题，只在光标在里面时显示（样式见 rich-editor.css）。
+    // 空笔记里提示第一行就是标题，只在光标在里面时显示（样式见 rich-editor.css）。
     language.of(editorLabels()),
     editorFind,
     EditorView.scrollMargins.of(view => ({
@@ -470,8 +470,8 @@ export function createRichEditor(parent: HTMLElement, onChange: (changes: Change
           if (!standalone || editor.state.doc !== before || editor.compositionStarted) return;
           const { line } = standalone;
           const to = text === undefined && line.to < before.length ? line.to + 1 : line.to;
-          editor.dispatch({ changes: { from: line.from, to, insert: text ?? '' }, selection: { anchor: line.from },
-            userEvent: 'input.link', annotations: isolateHistory.of('full') });
+          editor.dispatch({ changes: { from: line.from, to, insert: text ?? '' }, selection: { anchor: line.from + (text?.length ?? 0) },
+            userEvent: 'link.restyle', annotations: isolateHistory.of('full') });
         }
         const menuItems = (alternatives: MenuItem[] = []): MenuItem[] => {
           const items: MenuItem[] = [...picture];
@@ -633,6 +633,17 @@ export function createRichEditor(parent: HTMLElement, onChange: (changes: Change
       }), { scrollIntoView: true, userEvent: 'input.paste' });
       captured = view.state.selection;
       view.focus();
+    },
+    replaceRanges(replacements: readonly { from: number; to: number; expected: string; insert: string }[]) {
+      if (readOnly || !active || !replacements.length) return 0;
+      const changes = replacements.filter(({ from, to, expected }) =>
+        from >= 0 && to <= view.state.doc.length && view.state.sliceDoc(from, to) === expected);
+      if (!changes.length) return 0;
+      view.dispatch({
+        changes: changes.map(({ from, to, insert }) => ({ from, to, insert })),
+        userEvent: 'input.paste',
+      });
+      return changes.length;
     },
     format,
     scrollToLine,

@@ -29,7 +29,7 @@ export function fitSidebarSizes(sizes: SidebarSizes, columns: SidebarLayout['col
   return { folders, notes: Math.min(sizes.notes, available - folders) };
 }
 
-// MiaoYan ViewController+Layout.toggleLayoutCycle: full → list → note → list → full.
+// Layout cycle order: full → list → note → list → full.
 export function nextSidebarLayout(state: SidebarLayout, command: SidebarCommand): SidebarLayout {
   if (command === 'folders') return { ...state, columns: state.columns === 'all' ? 'list' : 'all' };
   if (command === 'notes') return { ...state, columns: state.columns === 'note' ? 'list' : 'note' };

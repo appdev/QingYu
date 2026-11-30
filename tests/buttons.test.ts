@@ -19,7 +19,7 @@ function rules(path: string) {
   return found;
 }
 
-it('draws the three Pinto button kinds in its three sizes, without borders or shadows', () => {
+it('draws the three button kinds in three sizes, without borders or shadows', () => {
   const style = rules('src/buttons.css');
   const selector = ':is(.button, .primary-button, .secondary-button, .quiet-button)';
   const base = style.get(selector)!;

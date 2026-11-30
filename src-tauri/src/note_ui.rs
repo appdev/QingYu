@@ -347,7 +347,7 @@ mod mac {
         .map_err(|error| error.to_string())?
     }
 
-    // MiaoYan Extensions/NSMenu+.swift: use template SF Symbols so AppKit owns hover and dark-mode tint.
+    // Use template SF Symbols so AppKit owns hover and dark-mode tint.
     fn menu_icons(menu: &NSMenu, moving: bool) {
         if callout_menu_icons(menu) {
             return;
@@ -418,6 +418,7 @@ mod mac {
                 "分享为图片…" => "photo",
                 "制作成应用…" => "app",
                 "版本历史…" => "clock.arrow.circlepath",
+                "网络图片转换为本地图片" => "square.and.arrow.down",
                 "复制笔记" | "复制文件夹" => "plus.square.on.square",
                 "重命名" | "重命名文件夹" => "pencil",
                 "新建文件夹" | "新建子文件夹" => "folder.badge.plus",

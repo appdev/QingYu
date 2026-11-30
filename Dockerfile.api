@@ -27,8 +27,7 @@ COPY --from=build /build/src-tauri/target/release/qingyu-api /usr/local/bin/qing
 COPY --from=web /web/dist /app/web
 COPY --from=web /web/dist-sync /app/sync
 USER 10001:10001
-# Keep defaults on the legacy names so either prefix can override them at runtime.
-ENV MIAOYAN_LIBRARY_DIR=/data MIAOYAN_API_ADDR=0.0.0.0:8787
+ENV QINGYU_LIBRARY_DIR=/data QINGYU_API_ADDR=0.0.0.0:8787
 ENV QINGYU_WEB_DIR=/app/web
 ENV QINGYU_SYNC_WORKER=/app/sync/server-sync-worker.mjs
 # 客户端配置：轻羽账号会话、S3 连接和自动同步设置，和 /data 里的笔记分开保存

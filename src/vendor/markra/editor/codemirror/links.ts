@@ -240,14 +240,32 @@ function linkPositionFromEvent(event: Event, view: CodeMirrorView) {
   }
 }
 
-function revealLinkSourceAt(view: CodeMirrorView, position: number, address = false) {
+function revealLinkSourceAt(
+  view: CodeMirrorView,
+  position: number,
+  address = false,
+  point?: { x: number; y: number },
+) {
   const node = linkNodeAt(view.state, position);
   if (!node) return false;
   const url = node.name === "URL" ? node : node.getChild("URL");
   const marks = node.name === "Link" ? node.getChildren("LinkMark") : [];
   const labelFrom = marks[0]?.to;
   const labelTo = marks[1]?.from;
-  const anchor = address && url
+  let clicked: number | null = null;
+  if (!address && point) {
+    try {
+      const candidate = view.posAtCoords(point);
+      if (candidate !== null && candidate > node.from && candidate < node.to) {
+        clicked = candidate;
+      }
+    } catch {
+      clicked = null;
+    }
+  }
+  const anchor = clicked !== null
+    ? clicked
+    : address && url
     ? url.from
     : labelFrom !== undefined && labelTo !== undefined
     ? labelFrom < labelTo
@@ -368,11 +386,12 @@ export function linksPlugin(options: LinksPluginOptions) {
               }
               if (
                 activation === "modifier" &&
+                !view.state.readOnly &&
                 (linkNodeAt(view.state, position)?.name !== "WikiLink" || event.altKey) &&
                 !event.metaKey &&
                 !event.ctrlKey
               ) {
-                if (!revealLinkSourceAt(view, position)) return false;
+                if (!revealLinkSourceAt(view, position, false, { x: event.clientX, y: event.clientY })) return false;
                 event.preventDefault();
                 return true;
               }

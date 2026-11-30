@@ -12,7 +12,7 @@ type ServerStatus = {
 };
 type Schedule = { s3: boolean; cloudAccount: string; interval: number };
 
-const emptyProfile: S3Settings = { endpoint: '', bucket: '', region: 'us-east-1', prefix: 'miaoyan/v1', accessKeyId: '', secretAccessKey: '' };
+const emptyProfile: S3Settings = { endpoint: '', bucket: '', region: 'us-east-1', prefix: 'qingyu/v1', accessKeyId: '', secretAccessKey: '' };
 
 async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const response = await fetch(`/api/web/sync${path}`, body === undefined ? { method, cache: 'no-store' }

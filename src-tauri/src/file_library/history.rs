@@ -23,7 +23,7 @@ fn valid_version(version: &str) -> bool {
 }
 
 pub(super) fn version_path(path: &str) -> bool {
-    path.strip_prefix(".miaoyan/versions/")
+    path.strip_prefix(".qingyu/versions/")
         .and_then(|path| path.split_once('/'))
         .is_some_and(|(digest, version)| {
             digest.len() == 64
@@ -94,7 +94,7 @@ pub struct NoteVersion {
 }
 
 pub(super) fn archived_bytes(root: &Path) -> Result<u64> {
-    let folders = match fs::read_dir(checked(root, ".miaoyan/versions")?) {
+    let folders = match fs::read_dir(checked(root, ".qingyu/versions")?) {
         Ok(entries) => entries,
         Err(reason) if reason.kind() == io::ErrorKind::NotFound => return Ok(0),
         Err(reason) => return Err(error(reason)),

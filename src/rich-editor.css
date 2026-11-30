@@ -24,7 +24,7 @@
   padding: 15px 32px 80px; min-height: 100%; caret-color: var(--editor-ink);
 }
 :is(#rich-editor, #note-history-editor) .cm-line { padding-inline: 0; min-height: 0; }
-/* 段落之间的间距由空行决定。空行占满一整行会显得太散，这里压到 1.15em，和妙言预览里段落的上下边距一样；
+/* 段落之间的间距由空行决定。空行占满一整行会显得太散，这里压到 1.15em，与预览里段落的上下边距一致；
    标题下面的空行再压短，让标题和它下面的正文靠在一起。 */
 :is(#rich-editor, #note-history-editor) .cm-markra-empty-line { line-height: 1.15; }
 :is(#rich-editor, #note-history-editor) :is(.cm-markra-note-title, .cm-markra-h1, .cm-markra-h2, .cm-markra-h3, .cm-markra-h4, .cm-markra-h5, .cm-markra-h6) + .cm-markra-empty-line,
@@ -61,7 +61,8 @@
   font-size: .76em; line-height: 1.1;
 }
 :is(#rich-editor, #note-history-editor) .cm-markra-link { color: var(--link); }
-:is(#rich-editor, #note-history-editor) a.cm-markra-link:not(.cm-markra-table a) { cursor: pointer; }
+:is([data-mobile], [data-read-only="true"]) :is(#rich-editor, #note-history-editor) a.cm-markra-link:not(.cm-markra-table a),
+:is(#rich-editor, #note-history-editor)[data-read-only="true"] a.cm-markra-link:not(.cm-markra-table a) { cursor: pointer; }
 :is(#rich-editor, #note-history-editor) .cm-markra-wiki-link { cursor: pointer; }
 :is(#rich-editor, #note-history-editor) .cm-markra-wiki-link[data-missing-note] { text-decoration-style: dotted; text-decoration-color: currentColor; }
 :is(#rich-editor, #note-history-editor) .qingyu-link-card {
@@ -98,7 +99,7 @@
 :is(#rich-editor, #note-history-editor) .cm-markra-blockquote {
   color: var(--quote-text); border-left: 0; padding-left: 12px; position: relative; font-size: calc(1em - 1px);
 }
-/* 引用竖线同妙言：3px 宽、1.5px 圆角，用不抢眼的中性色。 */
+/* 引用竖线：3px 宽、1.5px 圆角，用不抢眼的中性色。 */
 :is(#rich-editor, #note-history-editor) .cm-markra-blockquote::before {
   content: ''; position: absolute; inset: .05em auto .05em 0; width: 3px;
   background: color-mix(in srgb, var(--muted) 35%, transparent); border-radius: 1.5px;
@@ -168,7 +169,7 @@ html[data-mobile] .editor-change-receipt { bottom: max(64px, var(--safe-area-bot
 :is(#rich-editor, #note-history-editor) .cm-line:has(.cm-markra-task-checkbox) {
   padding-block-end: calc((var(--task-leading) - var(--editor-leading)) * 1em);
 }
-/* 列表按妙言预览排：无序列表文字缩进 1.5em、有序 1.75em，每深一层再缩 1.5em；
+/* 列表排版：无序列表文字缩进 1.5em、有序 1.75em，每深一层再缩 1.5em；
    任务项和 ul.cb 一样，复选框前空 1em。续行沿用同一套缩进。 */
 :is(#rich-editor, #note-history-editor) :is(.cm-markra-list-item, .cm-markra-list-continuation) {
   --list-base: 1.5em;
@@ -202,12 +203,12 @@ html[data-mobile] .editor-change-receipt { bottom: max(64px, var(--safe-area-bot
 :is(#rich-editor, #note-history-editor) .cm-markra-empty-line.cm-markra-list-gap { line-height: .26; }
 :is(#rich-editor, #note-history-editor) .cm-markra-list-gap + .cm-markra-list-item { padding-block-start: .14em; }
 :is(#rich-editor, #note-history-editor) :is(.cm-markra-list-gap:has(+ .cm-markra-code-line), .cm-markra-code-line + .cm-markra-list-gap) { line-height: 1.15; }
-/* 分隔线和文字间距同妙言的 hr（上下 2em）：和前后空行排在同一行里，不另占上下两行。 */
+/* 分隔线和文字间距（上下 2em）：和前后空行排在同一行里，不另占上下两行。 */
 :is(#rich-editor, #note-history-editor) .cm-markra-horizontal-rule { display: inline-block; vertical-align: middle; margin: 0; }
 /* 行内代码沿用正文字体，只靠底色区分。 */
 :is(#rich-editor, #note-history-editor) .cm-markra-inline-code { font-family: inherit; font-size: 1em; border-radius: 4px; padding: .12em .38em; }
 :is(#rich-editor, #note-history-editor) .cm-markra-inline-code { background: var(--code); }
-/* 代码块同妙言预览的 pre：上下 14px、左右 16px 内边距，8px 圆角；代码跟随正文字体，0.86em、1.6 倍行高。
+/* 代码块：上下 14px、左右 16px 内边距，8px 圆角；代码跟随正文字体，0.86em、1.6 倍行高。
    行高取整到像素，和其它行一样落在整数高度上。 */
 :is(#rich-editor, #note-history-editor) .cm-markra-code-line {
   background: var(--code); color: var(--render-code); padding-inline: 16px;
@@ -255,9 +256,9 @@ html[data-mobile] .asset-image-placeholder { height: 96px; }
 @media (prefers-reduced-motion: reduce) { .asset-image-placeholder[aria-busy=true] svg { animation: none; } }
 img[hidden]:is(.cm-markra-image, .note-row-thumbnail, .markra-media-viewer-image) { display: none; }
 :is(#rich-editor, #note-history-editor) .markra-image-frame:has(> .asset-image-placeholder)::after { border-radius: 8px; }
-/* Pinto 的图片上没有放大按钮：双击或右键「打开图片」打开。按钮保留给右键菜单调用。 */
+/* 图片上不显示放大按钮：双击或右键「打开图片」打开。按钮保留给右键菜单调用。 */
 :is(#rich-editor, #note-history-editor) .markra-image-viewer-button { display: none; }
-/* 对照 Pinto 的 ImageEmbed：1px 细描边，悬停压暗 6%；单击选中后盖一层 35% 的文字选中色和 2px 强调色描边。 */
+/* 图片描边与选中态：1px 细描边，悬停压暗 6%；单击选中后盖一层 35% 的文字选中色和 2px 强调色描边。 */
 :is(#rich-editor, #note-history-editor) .markra-image-frame::after {
   content: ''; position: absolute; inset: 0; border-radius: 14px; pointer-events: none;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 8%, transparent);

@@ -37,7 +37,7 @@ function mount(mobile = false) {
   };
 }
 
-it('selects the whole picture on a click, as Pinto does, without showing its Markdown', () => {
+it('selects the whole picture on a click without showing its Markdown', () => {
   const editor = mount();
   try {
     editor.press('mousedown'); editor.press('mouseup'); editor.press('click');

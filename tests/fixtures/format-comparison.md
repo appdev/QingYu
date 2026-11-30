@@ -147,7 +147,7 @@ tags: [Markdown, 对比]
 
 ```swift
 // 中文注释
-let greeting = "你好，妙言"
+let greeting = "你好，轻羽"
 print(greeting)
 let count = 42
 ```
@@ -167,7 +167,7 @@ const values = [1, 2, 3].map(x => x * 2);
 ```
 
 ```json
-{"name":"妙言","enabled":true,"count":42}
+{"name":"轻羽","enabled":true,"count":42}
 ```
 
 ## C17 无语言与未知语言代码

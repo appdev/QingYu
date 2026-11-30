@@ -1,4 +1,4 @@
-package app.miaoyan.calendar
+package app.qingyu.calendar
 
 import android.Manifest
 import android.app.Activity

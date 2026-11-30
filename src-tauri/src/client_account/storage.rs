@@ -234,7 +234,7 @@ impl QueuedUpload {
     fn separate_authorization(&self) -> bool {
         self.path == AUTHORIZE
             && (self.key.ends_with("/vault-v2/manifest.json.enc")
-                || self.key.ends_with("/miaoyan-key.json"))
+                || self.key.ends_with("/qingyu-key.json"))
     }
 
     fn item_id(&self) -> &str {
@@ -836,7 +836,7 @@ mod tests {
     #[test]
     fn authorizes_the_manifest_and_key_in_separate_batches() {
         let manifest = "users/example/vault-v2/manifest.json.enc";
-        let key_file = "users/example/miaoyan-key.json";
+        let key_file = "users/example/qingyu-key.json";
         let mut queue = vec![
             queued("first-chunk", 1),
             queued(manifest, 1),

@@ -4,7 +4,7 @@ import { Decoration, EditorView, ViewPlugin, type DecorationSet } from '@codemir
 import { replaceSource } from './format';
 import { diffVersionLines } from './note-version-diff';
 
-// 对应 Pinto 的 ChangeTint：笔记被编辑器之外的来源改动后，改过的行在文字后面铺一层强调色，
+// 笔记被编辑器之外的来源改动后，改过的行在文字后面铺一层强调色，
 // 左边画一条竖线。开始打字、撤销或离开这篇笔记时消失。
 
 type Marked = { lines: readonly number[]; before: string; who: string };

@@ -12,7 +12,7 @@ const memoryStore = (noteKey: string): ShareStore => ({ get: () => publications.
 const pending = new Map<string, Promise<void>>();
 let noticeTimer = 0;
 
-function showNotice(message: string, state: 'busy' | 'success' | 'error') {
+export function showNotice(message: string, state: 'busy' | 'success' | 'error') {
   clearTimeout(noticeTimer);
   document.querySelector('.share-web-notice')?.remove();
   const notice = document.createElement('div'); notice.className = 'editor-history-notice share-web-notice';
@@ -22,7 +22,7 @@ function showNotice(message: string, state: 'busy' | 'success' | 'error') {
   notice.append(createLucideIcon(document, icon, ''), label);
   (document.querySelector('#rich-pane .cm-editor') ?? document.body).append(notice);
   label.textContent = message;
-  if (state !== 'busy') noticeTimer = window.setTimeout(() => notice.remove(), 3200);
+  if (state !== 'busy') noticeTimer = window.setTimeout(() => notice.remove(), state === 'error' ? 4500 : 3200);
 }
 
 // 复制分享链接并提示结果。writeText 要在点击处理里同步发起，WebKit 才会保留用户手势。
@@ -84,7 +84,7 @@ export function mockWebShareActions(noteKey: string, title: string, text: string
   function stop() {
     if (pending.has(noteKey)) return;
     showNotice('正在停止…', 'busy');
-    // 停止后不保留旧链接，再次发布会生成新链接，和 Pinto 停止分享时丢弃链接一致。
+    // 停止后不保留旧链接，再次发布会生成新链接。
     const operation = mockDelay().then(() => store.set({ status: 'unshared' })).then(
       () => showNotice('分享已停止', 'success'),
       () => showNotice('未能停止分享，请重试', 'error'),

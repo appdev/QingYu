@@ -1,10 +1,10 @@
-import { CircleArrowOutUpRight, CopyPlus, Folder as FolderIcon, History, Pin, PinOff, Trash2, Undo2 } from 'lucide';
+import { CircleArrowOutUpRight, CopyPlus, Folder as FolderIcon, History, ImageDown, Pin, PinOff, Trash2, Undo2 } from 'lucide';
 import { noteTitle, type Notebook, type Library, type Note } from './notebook';
 import { markdownBody, plainMarkdownLine } from './document-text';
 import { showMenu, dismissPopupMenu as dismiss, popupMenuOpen, type MenuItem as Item } from './popup-menu';
 import { noteLinkTargets, resolveNoteLink } from './note-links';
 import { folderRows } from './folder-tree';
-import folderIcon from '../public/miaoyan/icons/folder.svg?raw';
+import folderIcon from '../public/preview/icons/folder.svg?raw';
 import { createLucideIcon } from './vendor/markra/shared/lucide';
 import { alertActions, showAlert } from './alert-dialog';
 import { formatLabel, markupLabel, translatedLabel, uiText } from './ui-language';
@@ -21,7 +21,7 @@ export function noteInformation(library: Library, id: string) {
   const note = library.notes.find(note => note.id === id);
   if (!note) throw new Error('笔记不存在');
   let words = 0, inWord = false;
-  // Match MiaoYan String.noteWordCount: CJK scalars singly, other letters/digits in runs.
+  // Word count: CJK scalars singly, other letters/digits in runs.
   for (const scalar of markdownBody(note.source).body) {
     const code = scalar.codePointAt(0)!;
     if ((code >= 0x3040 && code <= 0x30ff) || (code >= 0x3400 && code <= 0x4dbf) || (code >= 0x4e00 && code <= 0x9fff) ||
@@ -127,6 +127,7 @@ export function createNoteMenu(getBook: () => Notebook, actions: {
   selection?(): readonly string[];
   folderOrder?(): readonly string[];
   openNoteWindow?(id: string): Promise<void>;
+  localizeRemoteImages?(id: string): Promise<void>;
   noteWindow?: boolean;
 }) {
   let infoPanel: HTMLElement | undefined, nativeInfo = false;
@@ -374,10 +375,16 @@ export function createNoteMenu(getBook: () => Notebook, actions: {
       } });
     }
     const history = versions.enabled ? [versions] : [];
+    const localizeImages: Item = {
+      text: '网络图片转换为本地图片',
+      enabled: Boolean(actions.localizeRemoteImages && !note.readOnly && !note.trashed && (root || book.server) && !book.external),
+      run: () => actions.localizeRemoteImages?.(id),
+    };
+    const remoteImages = detail && anchor && localizeImages.enabled ? [localizeImages] : [];
     const deleting = getBook().external || options?.editorItems ? [] : [trash];
     const groups = note.trashed ? (detail ? [[recover]] : purge.length && (compact || multiple) ? [[recover, ...purge]] : [[recover], moving, purge])
       : multiple ? [moving, deleting]
-      : detail ? [[...opening, pin, duplicate].filter(item => item.enabled !== false).concat(moving, anchor ? history : []), deleting]
+      : detail ? [[...opening, pin, duplicate].filter(item => item.enabled !== false).concat(moving, anchor ? history : [], remoteImages), deleting]
       : compact ? [[share, ...moving, ...deleting], [pin, duplicate, ...history]]
       : [opening, [pin, duplicate, share], [...moving, ...history], details, deleting];
     if (options?.editorItems) groups.unshift(options.editorItems);
@@ -385,7 +392,7 @@ export function createNoteMenu(getBook: () => Notebook, actions: {
     if (detail) {
       const toolbarIcons: [Item, typeof Pin][] = [[pin, note.pinned ? PinOff : Pin], [duplicate, CopyPlus], [trash, Trash2], [recover, Undo2]];
       for (const item of opening) toolbarIcons.push([item, newWindowIcon]);
-      if (anchor) toolbarIcons.push([move, CircleArrowOutUpRight], [versions, History]);
+      if (anchor) toolbarIcons.push([move, CircleArrowOutUpRight], [versions, History], [localizeImages, ImageDown]);
       for (const [item, icon] of toolbarIcons) item.icon = createLucideIcon(document, icon, '');
     }
     const preview = compact ? document.createElement('article') : undefined;

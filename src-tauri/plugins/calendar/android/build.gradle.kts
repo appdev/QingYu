@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 android {
-    namespace = "app.miaoyan.calendar"
+    namespace = "app.qingyu.calendar"
     compileSdk = 37
     defaultConfig { minSdk = 24 }
     compileOptions {

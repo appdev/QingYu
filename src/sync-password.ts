@@ -1,7 +1,7 @@
 import { createStore, importBucketKey, importSyncKey, putSyncObject, type S3Config } from './sync-store';
 import { REMOTE_MANIFEST_KEY, sha256Hex, type Storage } from './vendor/mdsync/core';
 
-const path = 'miaoyan-key.json';
+const path = 'qingyu-key.json';
 const encoder = new TextEncoder();
 const iterations = 600_000;
 const kdf = { name: 'PBKDF2-SHA256', iterations } as const;

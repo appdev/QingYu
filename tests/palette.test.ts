@@ -19,7 +19,7 @@ it('uses the same colors for diagrams, mindmaps and document surfaces', () => {
   changed.light.paper = '#FFFFEE'; changed.dark.brand = '#11CC88';
   changed.light.title = '#8855BB'; changed.dark['diagram-text'] = '#FAFAFA';
   const window: Record<string, any> = { QingYuPalette: changed };
-  runInNewContext(readFileSync('public/miaoyan/js/theme-config.js', 'utf8'), { window });
+  runInNewContext(readFileSync('public/preview/js/theme-config.js', 'utf8'), { window });
   for (const dark of [false, true]) {
     const colors = changed[dark ? 'dark' : 'light'];
     const diagram = window.ThemeColors.getThemeColors(dark);
@@ -34,8 +34,8 @@ it('uses the same colors for diagrams, mindmaps and document surfaces', () => {
 it('keeps color literals out of application styles and renderer adapters', () => {
   for (const path of [
     'src/theme.css', 'src/style.css', 'src/buttons.css', 'src/sidebar.css', 'src/settings.css', 'src/calendar.css', 'src/rich-editor.css', 'src/menu-bar.css',
-    'src/login-tokens.css', 'public/miaoyan/css/theme-light.css', 'public/miaoyan/css/theme-dark.css',
-    'public/miaoyan/css/base.css', 'public/miaoyan/css/typography.css',
+    'src/login-tokens.css', 'public/preview/css/theme-light.css', 'public/preview/css/theme-dark.css',
+    'public/preview/css/base.css', 'public/preview/css/typography.css',
   ]) {
     postcss.parse(readFileSync(path, 'utf8')).walkDecls(declaration => {
       expect(declaration.value, `${path}: ${declaration.prop}`).not.toMatch(/#[\da-f]{3,8}\b|rgba?\(\s*\d/i);

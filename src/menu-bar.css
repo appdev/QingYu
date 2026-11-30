@@ -1,4 +1,4 @@
-/* 菜单栏面板，尺寸照 Pinto 的 MenuBarPanel：宽 320，输入行 44，底栏 36，列表最高 440。 */
+/* 菜单栏面板尺寸：宽 320，输入行 44，底栏 36，列表最高 440。 */
 .menu-bar-page { background: var(--paper); color: var(--ink); font: 13px var(--font); user-select: none; -webkit-user-select: none; }
 /* macOS 上窗口本身是 Popover 磨砂材质，html 和 body 都不铺底色（主题默认给 :root 铺了纸色）。 */
 :root[data-platform='macos'][data-menu-bar], :root[data-platform='macos'][data-menu-bar] body { background: transparent; }
@@ -36,6 +36,6 @@
 .menu-bar-saved svg { color: rgb(var(--alert-tip-rgb)); }
 
 .menu-bar-footer { display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 10px; flex: none; }
-/* 底栏是 Pinto 的 quiet 文字按钮（style.css 的 .quiet-button），设置是只有图标的同款。 */
+/* 底栏使用 quiet 文字按钮（style.css 的 .quiet-button），设置是只有图标的同款。 */
 .menu-bar-footer .menu-bar-settings { width: 28px; padding: 0; margin-left: auto; }
 .menu-bar-footer .menu-bar-settings svg { width: 15px; height: 15px; stroke-width: 1.7; }

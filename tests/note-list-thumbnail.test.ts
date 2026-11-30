@@ -72,7 +72,7 @@ it.each([false, true])('marks shared notes before the date (native=%s)', native 
   expect(row('off').querySelector('.note-row-shared')).toBeNull(); expect(row('off').hasAttribute('data-shared')).toBe(false);
 });
 
-it('pins one date heading at a time and swaps it for the next one in place, as Pinto’s floating group rows do', async () => {
+it('pins one date heading at a time and swaps it for the next one in place', async () => {
   const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# 今天的笔记');
   const day = 864e5;
   book.data.notes.push({ ...book.current!, id: 'old', title: '旧笔记', source: '# 旧笔记', updatedAt: Date.now() - 40 * day });
@@ -96,4 +96,97 @@ it('pins one date heading at a time and swaps it for the next one in place, as P
   expect(headings.map(heading => [heading.hasAttribute('data-stuck'), heading.hasAttribute('data-covered')])).toEqual([[false, true], [true, false]]);
   // 模糊区延伸到吸顶标题下方 14px。
   expect(pane.style.getPropertyValue('--notes-edge')).toBe('106px');
+});
+
+it('reuses untouched rows and thumbnail elements when saving a note reorders the list', async () => {
+  const day = 864e5;
+  const now = Date.now();
+  const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# 第一篇\n\n![](a.png)');
+  book.data.notes[0].updatedAt = now - 2 * day;
+  const second = { ...book.current!, id: 'second', title: '第二篇', source: '# 第二篇\n\n![](b.png)', updatedAt: now - 3 * day };
+  const third = { ...book.current!, id: 'third', title: '第三篇', source: '# 第三篇\n\n![](c.png)', updatedAt: now - 4 * day };
+  book.data.notes.push(second, third);
+  const cleanups = new Map<string, ReturnType<typeof vi.fn>>();
+  const mountThumbnail = vi.fn((note: { id: string }, image: HTMLImageElement, _row: HTMLElement, url: string) => {
+    image.src = url;
+    const cleanup = vi.fn();
+    cleanups.set(note.id, cleanup);
+    return cleanup;
+  });
+  const thumbnail = (note: { id: string; source: string }) => {
+    const image = firstLocalImage(note.source);
+    return image ? `qingyu-asset://${note.id}?path=${image}` : undefined;
+  };
+  const sidebar = createSidebar(() => book, {
+    async select() { return true; }, async create() { return true; }, async save() { return true; },
+    reload() {}, error: vi.fn(), thumbnail, mountThumbnail,
+  });
+  const rowOf = (id: string) => document.querySelector<HTMLElement>(`.note-row[data-note-id="${id}"]`)!;
+  const imgOf = (id: string) => rowOf(id).querySelector<HTMLImageElement>('img.note-row-thumbnail')!;
+  const firstRow = rowOf(book.data.notes[0].id), firstImg = imgOf(book.data.notes[0].id);
+  const secondRow = rowOf('second'), secondImg = imgOf('second');
+  const thirdRow = rowOf('third'), thirdImg = imgOf('third');
+  expect(mountThumbnail).toHaveBeenCalledTimes(3);
+
+  // 修改排在最后且跨分组的笔记：它移到最前，其余行与所有未变缩略图 DOM 元素保持原样不重建。
+  await book.save('# 第三篇改了\n\n![](c.png)', 'third');
+  sidebar.noteSaved('third');
+  expect(document.querySelector<HTMLElement>('.note-row')!.dataset.noteId).toBe('third');
+  expect(rowOf(book.data.notes[0].id)).toBe(firstRow);
+  expect(imgOf(book.data.notes[0].id)).toBe(firstImg);
+  expect(rowOf('second')).toBe(secondRow);
+  expect(imgOf('second')).toBe(secondImg);
+  expect(rowOf('third')).toBe(thirdRow);
+  expect(imgOf('third')).toBe(thirdImg);
+  expect(mountThumbnail).toHaveBeenCalledTimes(3);
+  expect(cleanups.get(book.data.notes[0].id)).not.toHaveBeenCalled();
+  expect(cleanups.get('second')).not.toHaveBeenCalled();
+  expect(cleanups.get('third')).not.toHaveBeenCalled();
+
+  // 只修改第三篇的缩略图：仅重建第三篇缩略图，其它行不受影响。
+  const oldThirdCleanup = cleanups.get('third')!;
+  await book.save('# 第三篇换图\n\n![](c2.png)', 'third');
+  sidebar.noteSaved('third');
+  expect(oldThirdCleanup).toHaveBeenCalledTimes(1);
+  expect(imgOf('third')).not.toBe(thirdImg);
+  expect(imgOf('third').getAttribute('src')).toBe('qingyu-asset://third?path=c2.png');
+  expect(imgOf(book.data.notes[0].id)).toBe(firstImg);
+  expect(imgOf('second')).toBe(secondImg);
+  expect(mountThumbnail).toHaveBeenCalledTimes(4);
+});
+
+it('remounts pending thumbnail placeholders on refresh without touching loaded thumbnails', () => {
+  const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# 已加载\n\n![](ready.png)');
+  book.data.notes.push({ ...book.current!, id: 'pending', title: '待下载', source: '# 待下载\n\n![](wait.png)' });
+  let downloaded = false;
+  const mountThumbnail = vi.fn((note: { id: string }, image: HTMLImageElement, row: HTMLElement, url: string) => {
+    if (note.id === 'pending' && !downloaded) {
+      image.hidden = true;
+      const placeholder = document.createElement('span');
+      placeholder.className = 'asset-image-placeholder note-row-thumbnail';
+      row.append(placeholder);
+      return () => { placeholder.remove(); };
+    }
+    image.src = url;
+    return () => {};
+  });
+  const thumbnail = (note: { id: string; source: string }) => {
+    const image = firstLocalImage(note.source);
+    return image ? `qingyu-asset://${note.id}?path=${image}` : undefined;
+  };
+  const sidebar = createSidebar(() => book, {
+    async select() { return true; }, async create() { return true; }, async save() { return true; },
+    reload() {}, error: vi.fn(), thumbnail, mountThumbnail,
+  });
+  const rowOf = (id: string) => document.querySelector<HTMLElement>(`.note-row[data-note-id="${id}"]`)!;
+  const readyImg = rowOf(book.data.notes[0].id).querySelector<HTMLImageElement>('img.note-row-thumbnail')!;
+  expect(rowOf('pending').querySelector('.asset-image-placeholder')).not.toBeNull();
+  expect(mountThumbnail).toHaveBeenCalledTimes(2);
+
+  downloaded = true;
+  sidebar.refresh();
+  expect(rowOf(book.data.notes[0].id).querySelector('img.note-row-thumbnail')).toBe(readyImg);
+  expect(rowOf('pending').querySelector('.asset-image-placeholder')).toBeNull();
+  expect(rowOf('pending').querySelector<HTMLImageElement>('img.note-row-thumbnail')!.getAttribute('src')).toBe('qingyu-asset://pending?path=wait.png');
+  expect(mountThumbnail).toHaveBeenCalledTimes(3);
 });

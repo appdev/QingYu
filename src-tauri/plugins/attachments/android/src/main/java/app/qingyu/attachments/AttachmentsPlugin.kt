@@ -1,4 +1,4 @@
-package app.miaoyan.attachments
+package app.qingyu.attachments
 
 import android.app.Activity
 import android.content.ClipData

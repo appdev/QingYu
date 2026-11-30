@@ -22,12 +22,12 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 it('opens with the saved appearance and follows appearance changes from another window', async () => {
-  localStorage.setItem('miaoyan-editor.preferences.v1', JSON.stringify({ version: 1, appearance: 'dark' }));
+  localStorage.setItem('qingyu.preferences.v1', JSON.stringify({ version: 1, appearance: 'dark' }));
   vi.resetModules(); await import('../src/login');
   expect(document.documentElement.dataset.theme).toBe('dark');
   expect(document.documentElement.style.colorScheme).toBe('dark');
   window.dispatchEvent(new StorageEvent('storage', {
-    key: 'miaoyan-editor.preferences.v1', newValue: JSON.stringify({ version: 1, appearance: 'light' }),
+    key: 'qingyu.preferences.v1', newValue: JSON.stringify({ version: 1, appearance: 'light' }),
   }));
   expect(document.documentElement.dataset.theme).toBe('light');
   expect(fetchMock).not.toHaveBeenCalled();
@@ -48,7 +48,7 @@ it('follows system appearance without writing preferences or changing the passwo
 
 it('keeps an explicit light appearance when the system is dark', async () => {
   media.matches = true;
-  localStorage.setItem('miaoyan-editor.preferences.v1', JSON.stringify({ version: 1, appearance: 'light' }));
+  localStorage.setItem('qingyu.preferences.v1', JSON.stringify({ version: 1, appearance: 'light' }));
   vi.resetModules(); await import('../src/login');
   expect(document.documentElement.dataset.theme).toBe('light');
   expect(document.documentElement.style.colorScheme).toBe('light');

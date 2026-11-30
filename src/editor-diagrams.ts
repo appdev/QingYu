@@ -16,7 +16,7 @@ function load(file: string) {
   if (existing) return existing;
   const ready = new Promise<void>((resolve, reject) => {
     const script = document.createElement('script');
-    script.src = `/miaoyan/js/${file}`;
+    script.src = `/preview/js/${file}`;
     script.onload = () => resolve();
     script.onerror = () => { script.remove(); loads.delete(file); reject(new Error('无法加载图表资源')); };
     document.head.append(script);

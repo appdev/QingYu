@@ -23,7 +23,7 @@ await mountFeatureWindow(root, async close => {
   try {
     await connectPreferences();
     view = mountSettings(root, await remoteSync(), close);
-    view.select(new URLSearchParams(location.search).get('section') as SettingsSection ?? 'general');
+    view.select(new URLSearchParams(location.search).get('section') as SettingsSection ?? 'account');
     unlisten = await listen<SettingsSection>('settings-section', ({ payload }) => view?.select(payload));
   } catch { root.textContent = translatedLabel('无法打开设置，请关闭窗口后重试。'); }
   return () => { unlisten?.(); view?.destroy(); };

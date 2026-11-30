@@ -48,7 +48,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("calendar")
         .setup(|_app, _api| {
             #[cfg(target_os = "android")]
-            _app.manage(_api.register_android_plugin("app.miaoyan.calendar", "CalendarPlugin")?);
+            _app.manage(_api.register_android_plugin("app.qingyu.calendar", "CalendarPlugin")?);
             #[cfg(target_os = "ios")]
             _app.manage(_api.register_ios_plugin(init_plugin_calendar)?);
             Ok(())

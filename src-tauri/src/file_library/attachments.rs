@@ -22,7 +22,7 @@ pub(super) fn relative_path(store: &DiskLibrary, id: &str, value: &str) -> Resul
     if value.len() > 4096 || value.chars().any(char::is_control) || value.contains(['\\', ':']) {
         return Err("附件路径无效".into());
     }
-    // MiaoYan's historical /i/ and /files/ spellings are relative to the note folder.
+    // Historical /i/ and /files/ spellings are relative to the note folder.
     let value = if value.starts_with("/i/") || value.starts_with("/files/") {
         &value[1..]
     } else {
@@ -180,6 +180,82 @@ pub(super) fn import(store: &DiskLibrary, id: &str, upload: Upload) -> Result<Im
     })
 }
 
+/// Write an attachment directly under `<note folder>/.attachments/<name>`, falling back to
+/// `<UUID>.<ext>` when a file with the preferred name already exists.
+pub(super) fn import_flat(
+    store: &DiskLibrary,
+    id: &str,
+    preferred_name: &str,
+    fallback_ext: &str,
+    bytes: &[u8],
+) -> Result<ImportedAttachment> {
+    let note = store
+        .data
+        .notes
+        .iter()
+        .find(|note| note.id == id)
+        .ok_or("笔记不存在")?;
+    if note.read_only || note.trashed {
+        return Err("此笔记不可添加附件".into());
+    }
+    if bytes.len() as u64 > MAX_FILE {
+        return Err("附件超过 64 MiB".into());
+    }
+    let directory = Path::new(&note.path).parent().unwrap_or(Path::new(""));
+    let fallback = format!("{}.{}", Uuid::new_v4(), fallback_ext.trim_start_matches('.'));
+    let preferred = preferred_name.trim();
+    let valid_preferred = !preferred.is_empty()
+        && preferred.len() <= 240
+        && !preferred.starts_with('.')
+        && !preferred.chars().any(char::is_control)
+        && !preferred.contains(['/', '\\', ':'])
+        && !preferred.eq_ignore_ascii_case("s3-connection.json");
+    let candidates = if valid_preferred {
+        vec![preferred.to_string(), fallback]
+    } else {
+        vec![fallback]
+    };
+    let mut chosen = None;
+    for candidate in candidates {
+        let relative = directory
+            .join(".attachments")
+            .join(&candidate)
+            .to_str()
+            .ok_or("附件路径无效")?
+            .replace('\\', "/");
+        if !assets::valid_path(&relative) {
+            continue;
+        }
+        let path = checked(&store.root, &relative)?;
+        fs::create_dir_all(path.parent().ok_or("附件目录无效")?).map_err(error)?;
+        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => {
+                chosen = Some((candidate, path, file));
+                break;
+            }
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(error(err)),
+        }
+    }
+    let (name, path, mut file) = chosen.ok_or("无法创建本地图片文件")?;
+    if let Err(err) = file.write_all(bytes).and_then(|_| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(&path);
+        return Err(error(err));
+    }
+    let relative = path
+        .strip_prefix(store.root.join(directory))
+        .map_err(error)?
+        .to_str()
+        .ok_or("附件路径无效")?
+        .replace('\\', "/");
+    Ok(ImportedAttachment {
+        name,
+        path: relative,
+        image: mime(&path).starts_with("image/"),
+    })
+}
+
 #[cfg(feature = "app")]
 fn with_store<T>(
     app: &tauri::AppHandle,
@@ -269,6 +345,37 @@ pub async fn attachment_import(
 ) -> Result<ImportedAttachment> {
     with_store(window.app_handle(), window.label(), |store| {
         import(store, &id, upload)
+    })
+}
+
+#[cfg(feature = "app")]
+#[tauri::command]
+pub async fn attachment_import_remote(
+    window: tauri::WebviewWindow,
+    id: String,
+    url: String,
+) -> Result<ImportedAttachment> {
+    with_store(window.app_handle(), window.label(), |store| {
+        let note = store
+            .data
+            .notes
+            .iter()
+            .find(|note| note.id == id)
+            .ok_or("笔记不存在")?;
+        if note.read_only || note.trashed {
+            return Err("此笔记不可添加附件".into());
+        }
+        Ok(())
+    })?;
+    let downloaded = remote_image::fetch(&url, true).await?;
+    with_store(window.app_handle(), window.label(), |store| {
+        import_flat(
+            store,
+            &id,
+            &downloaded.preferred_name,
+            &downloaded.ext,
+            &downloaded.bytes,
+        )
     })
 }
 
@@ -507,7 +614,7 @@ mod tests {
         for value in [
             "../outside.pdf",
             "/etc/passwd",
-            ".miaoyan/index.json",
+            ".qingyu/index.json",
             "note.md",
             "file:///etc/passwd",
         ] {

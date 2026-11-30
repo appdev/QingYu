@@ -8,7 +8,7 @@ import { folderRows } from './folder-tree';
 import { showMoveFolderSheet } from './note-menu';
 import { isInsideMemoFolder, isMemoFolderName } from './memo';
 import { alertActions, showAlert } from './alert-dialog';
-import folderPlusIcon from '../public/miaoyan/icons/folder-badge-plus.svg?raw';
+import folderPlusIcon from '../public/preview/icons/folder-badge-plus.svg?raw';
 
 type FolderType = 'all' | 'folder' | 'root' | 'trash';
 const folderMenuIcons: Record<string, typeof Folder> = {
@@ -78,7 +78,7 @@ export function createFolderMenu(getBook: () => Notebook, actions: {
   const open = async (id: string | null, type: FolderType, clicked: boolean, position: Pick<MenuOptions, 'anchor' | 'at' | 'keyboard'>, editing = false, longPress = false) => {
     const book = getBook();
     const withPreview = actions.mobile && clicked && !editing && longPress;
-    // Pinto 的手机端在「全部笔记」「废纸篓」上长按，只有一个「新建文件夹」，预览就是这一行本身。
+    // 手机端在「全部笔记」「废纸篓」上长按，只有一个「新建文件夹」，预览就是这一行本身。
     const libraryRow = withPreview && (type === 'all' || type === 'trash');
     const items = (libraryRow ? [{ text: '新建文件夹' }] as MenuItem[] : folderMenuItems(type, clicked)).filter(({ text }) => {
       if (editing) return ['', '重命名文件夹', '上移', '下移'].includes(text);

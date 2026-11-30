@@ -206,7 +206,7 @@ it.each([
   ['正文 ~~rough sea|~~', 'strike', '正文 ~~rough sea~~|'],
   ['正文 **|**', 'bold', '正文 |'],
   ['正文 |', 'highlight', '正文 ==|=='],
-] as const)('matches Pinto inline formatting at the caret / %s / %s', (marked, action, expected) => {
+] as const)('handles inline formatting at the caret / %s / %s', (marked, action, expected) => {
   const root = document.body.appendChild(document.createElement('div'));
   const editor = createRichEditor(root, () => {});
   const view = EditorView.findFromDOM(root.querySelector('.cm-editor')!)!;
@@ -325,7 +325,7 @@ it('lays out a list item’s continuation lines under its text, like the paragra
   } finally { view.destroy(); root.remove(); }
 });
 
-it('draws lists like MiaoYan’s preview: bullets by depth, tight blank lines, code blocks under the item text', () => {
+it('draws lists consistently: bullets by depth, tight blank lines, code blocks under the item text', () => {
   const root = document.body.appendChild(document.createElement('div'));
   const editor = createRichEditor(root, () => {});
   const view = EditorView.findFromDOM(root.querySelector('.cm-editor')!)!;
@@ -908,7 +908,7 @@ it('places the cell caret outside the rendered link so typing can continue', () 
   } finally { view.destroy(); root.remove(); }
 });
 
-it('toggles a Pinto checklist column while preserving the cell values and adjacent types', async () => {
+it('toggles a checklist column while preserving the cell values and adjacent types', async () => {
   const plain = '<!-- pane-table: 状态=text; 备注=number -->\n| 状态 | 备注 |\n| --- | ---: |\n|  | 12 |\n| Yes | 0 |\n| 待确认 | 3 |';
   const typed = plain.replace('状态=text', '状态=choice Yes|No');
   const root = document.body.appendChild(document.createElement('div'));
@@ -917,7 +917,7 @@ it('toggles a Pinto checklist column while preserving the cell values and adjace
   const grid = () => root.querySelector('.cm-markra-table')!;
   const checks = () => [...grid().querySelectorAll<HTMLButtonElement>('[role=checkbox]')];
   try {
-    editor.activate(plain, 'pinto-typed-column');
+    editor.activate(plain, 'typed-column');
     placeTableCellCaret(grid().querySelector('td')!, 0);
     editor.format('task');
     await Promise.resolve();
@@ -929,7 +929,7 @@ it('toggles a Pinto checklist column while preserving the cell values and adjace
     expect(view.state.doc.toString()).toBe(typed.replace('|  | 12 |', '| Yes | 12 |'));
     expect(undo(view)).toBe(true);
     expect(view.state.doc.toString()).toBe(typed);
-    editor.activate(typed, 'reopened-pinto-typed-column');
+    editor.activate(typed, 'reopened-typed-column');
     expect(checks().map(button => button.ariaChecked)).toEqual(['false', 'true', 'false']);
     placeTableCellCaret(grid().querySelector('th')!, 0);
     editor.format('task');
@@ -939,14 +939,14 @@ it('toggles a Pinto checklist column while preserving the cell values and adjace
   } finally { view.destroy(); root.remove(); }
 });
 
-it('moves Pinto column types with inserted and deleted columns', async () => {
+it('moves column types with inserted and deleted columns', async () => {
   const source = '| 项目 | 状态 | 金额 |\n| --- | --- | ---: |\n| 收据 | Yes | 12 |';
   const root = document.body.appendChild(document.createElement('div'));
   const editor = createRichEditor(root, () => {});
   const view = EditorView.findFromDOM(root.querySelector('.cm-editor')!)!;
   const grid = () => root.querySelector<HTMLTableElement>('.cm-markra-table')!;
   try {
-    editor.activate(source, 'pinto-checklist-columns');
+    editor.activate(source, 'checklist-columns');
     placeTableCellCaret(grid().rows[0]!.cells[1]!, 0);
     editor.format('task');
     await Promise.resolve();
@@ -1196,7 +1196,7 @@ it.each([
   } finally { view.destroy(); root.remove(); }
 });
 
-it('marks the table on the first Backspace after it and deletes it on the second, like Pinto', async () => {
+it('marks the table on the first Backspace after it and deletes it on the second', async () => {
   const table = '| 名称 | 状态 |\n| --- | --- |\n| 表格 | 完成 |';
   const source = '前文\n\n' + table + '\n\n后文';
   const root = document.body.appendChild(document.createElement('div'));
@@ -1306,7 +1306,7 @@ it.each([
   ['移到上一行', '> A quote', 2, ['ArrowLeft'], '> A quote', -1],
   ['跳过引用标记', '> A quote', -1, ['ArrowRight'], '> A quote', 2],
   ['代码里的大于号', '```md\n> \n```', 8, ['Enter'], '```md\n> \n\n```', 9],
-] as const)('matches Pinto when editing a block quote / %s', (_, line, caret, keys, expected, destination) => {
+] as const)('handles editing a block quote / %s', (_, line, caret, keys, expected, destination) => {
   const before = '# 标题\n\n上文\n\n';
   const after = '\n\n下文';
   const root = document.body.appendChild(document.createElement('div'));
@@ -1350,7 +1350,7 @@ it.each([
   ['\n- [x] |已完成', 'ArrowLeft', '|\n- [x] 已完成'],
   ['|\n- [ ] 待办', 'ArrowRight', '\n- [ ] |待办'],
   ['```md\n- [ ] |原样保留\n```', 'Backspace', '```md\n- [ ]|原样保留\n```'],
-] as const)('matches Pinto at the start of a list item / %s / %s', (marked, key, expected) => {
+] as const)('handles editing at the start of a list item / %s / %s', (marked, key, expected) => {
   const before = '# 标题\n\n上文\n\n';
   const after = '\n\n下文';
   const root = document.body.appendChild(document.createElement('div'));
@@ -1371,7 +1371,7 @@ it.each([
   } finally { view.destroy(); root.remove(); }
 });
 
-it('opens Pinto’s callout types from the leading icon and preserves the title and fold marker', async () => {
+it('opens callout types from the leading icon and preserves the title and fold marker', async () => {
   const source = '# 上文\n\n> [!FAQ]- 自定义标题\n> 保留 **正文**\n\n```md\n> [!BUG] 源码示例\n```';
   const root = document.body.appendChild(document.createElement('div'));
   const editor = createRichEditor(root, () => {});
@@ -1562,7 +1562,7 @@ it('keeps footnote text editable without treating it as a reference link', () =>
   } finally { view.destroy(); root.remove(); }
 });
 
-it('opens rendered prose links on release and reveals their Markdown only in the address', () => {
+it('reveals rendered prose links across the whole Markdown node on click and opens them with modifier-click', () => {
   const url = 'https://example.com/long-address';
   const label = '设计文档说明';
   const source = `# 笔记\n\n查看 [${label}](${url}) 后续正文`;
@@ -1571,27 +1571,31 @@ it('opens rendered prose links on release and reveals their Markdown only in the
   const editor = createRichEditor(root, vi.fn());
   const view = EditorView.findFromDOM(root.querySelector('.cm-editor')!)!;
   const link = () => root.querySelector<HTMLAnchorElement>(`a[href="${url}"]`)!;
-  const pointer = (type: string, clientX = 10, altKey = false) => link().dispatchEvent(new MouseEvent(type, {
-    bubbles: true, cancelable: true, button: 0, detail: 1, clientX, altKey,
+  const pointer = (type: string, options: MouseEventInit = {}) => link().dispatchEvent(new MouseEvent(type, {
+    bubbles: true, cancelable: true, button: 0, detail: 1, clientX: 10, ...options,
   }));
   try {
     editor.activate(source, 'prose-link-click');
     view.focus();
-    view.dispatch({ selection: { anchor: source.indexOf(label) + 2 } });
+    // Moving the caret inside the link label or onto the opening `[` boundary reveals the full [label](url) source.
+    view.dispatch({ selection: { anchor: source.indexOf(label) } });
+    expect(root.querySelector('.cm-markra-link-source')).not.toBeNull();
+    view.dispatch({ selection: { anchor: source.indexOf('[') } });
+    expect(root.querySelector('.cm-markra-link-source')).not.toBeNull();
+    // Moving the caret outside collapses it back to a rendered anchor.
+    view.dispatch({ selection: { anchor: 0 } });
     expect(link().textContent).toBe(label);
     expect(root.querySelector('.cm-markra-link-source')).toBeNull();
+    // Plain click enters link editing and reveals source instead of opening.
     pointer('mousedown');
     expect(open).not.toHaveBeenCalled();
-    pointer('mouseup', 30);
-    expect(open).not.toHaveBeenCalled();
-    pointer('mousedown');
-    pointer('mouseup');
-    pointer('click');
-    expect(open).toHaveBeenCalledExactlyOnceWith(url, '_blank', 'noopener,noreferrer');
-    pointer('mousedown', 10, true);
-    expect(view.state.selection.main.head).toBe(source.indexOf(url));
     expect(root.querySelector('.cm-markra-link-source')).not.toBeNull();
-    expect(open).toHaveBeenCalledTimes(1);
+    expect(view.state.selection.main.head).toBeGreaterThan(source.indexOf('['));
+    expect(view.state.selection.main.head).toBeLessThan(source.indexOf(url));
+    // Collapse again, then modifier-click opens the external URL.
+    view.dispatch({ selection: { anchor: 0 } });
+    pointer('mousedown', { metaKey: true });
+    expect(open).toHaveBeenCalledExactlyOnceWith(url, '_blank', 'noopener,noreferrer');
     expect(view.state.doc.toString()).toBe(source);
   } finally {
     open.mockRestore();

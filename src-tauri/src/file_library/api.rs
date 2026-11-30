@@ -552,10 +552,8 @@ async fn update(
     .await
 }
 
-// Existing deployments can keep their pre-rename environment configuration.
 fn environment(name: &str) -> Option<std::ffi::OsString> {
     std::env::var_os(format!("QINGYU_{name}"))
-        .or_else(|| std::env::var_os(format!("MIAOYAN_{name}")))
 }
 
 /// 配置目录只允许所有者访问，并且不能和笔记目录互相包含。

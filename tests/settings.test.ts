@@ -30,7 +30,8 @@ it('web client settings keep sync settings on the deployment and never load brow
   try {
     await view.loaded;
     expect(root.querySelector('#settings-tab-account')?.textContent).toBe('个人资料');
-    view.select('account');
+    expect(root.querySelector('#settings-tab-account')?.getAttribute('aria-selected')).toBe('true');
+    expect(root.querySelector('#settings-panel-account')?.hasAttribute('hidden')).toBe(false);
     expect(root.querySelector('h1')?.textContent).toBe('个人资料');
     expect(root.textContent).toContain('部署时绑定的笔记目录');
     expect(client.load).not.toHaveBeenCalled(); expect(client.subscribe).not.toHaveBeenCalled();
@@ -62,6 +63,7 @@ it('shows saved browser note sizes and omits settings that require a native host
   save('中文');
   const view = mountSettings(root, undefined, vi.fn());
   try {
+    expect(root.querySelector('#settings-tab-general')?.getAttribute('aria-selected')).toBe('true');
     view.select('storage');
     await Promise.resolve();
     expect(root.querySelector('output')?.textContent).toBe('9 B');

@@ -45,7 +45,7 @@ impl DiskLibrary {
         let lock = fs::OpenOptions::new()
             .read(true)
             .write(true)
-            .open(checked(&self.root, ".miaoyan/write.lock")?)
+            .open(checked(&self.root, ".qingyu/write.lock")?)
             .map_err(error)?;
         let _lock = try_lock(lock).map_err(|_| "笔记库正在写入，稍后重新检查外部变化".to_string())?;
         if checked(&self.root, JOURNAL)?.exists()
@@ -62,7 +62,7 @@ impl DiskLibrary {
             next.revision = index.generation;
         }
         // Re-read the current filesystem, not individual event flags: atomic replacement
-        // can report removal, creation and rename together (MiaoYan handleFileRemoval).
+        // can report removal, creation and rename together.
         next.scan()?;
         validate(&next.data)?;
         let mut backups = vec![];
@@ -89,7 +89,7 @@ impl DiskLibrary {
                         same_text(&note.source, expected) || same_text(&note.source, &buffer.source)
                     })
                 {
-                    let directory = checked(&self.root, ".miaoyan-conflicts")?;
+                    let directory = checked(&self.root, ".qingyu-conflicts")?;
                     fs::create_dir_all(&directory).map_err(error)?;
                     let old_path = Path::new(
                         old.or(external)
@@ -106,7 +106,7 @@ impl DiskLibrary {
                     let extension = old_path.extension().unwrap_or_default().to_string_lossy();
                     let filename =
                         format!("{project}-{base}-{}-{}.{extension}", now() as u64, id());
-                    let path = format!(".miaoyan-conflicts/{filename}");
+                    let path = format!(".qingyu-conflicts/{filename}");
                     atomic(
                         &checked(&self.root, &path)?,
                         buffer.source.as_bytes(),

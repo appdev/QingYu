@@ -1,9 +1,9 @@
 import './sidebar.css';
 import brandIcon from '../public/brand/qingyu-mark.svg?raw';
-import allIcon from '../public/miaoyan/icons/allNotes.svg?raw';
-import folderIcon from '../public/miaoyan/icons/folder.svg?raw';
-import newNoteIcon from '../public/miaoyan/icons/newNote.svg?raw';
-import folderPlusIcon from '../public/miaoyan/icons/folder-badge-plus.svg?raw';
+import allIcon from '../public/preview/icons/allNotes.svg?raw';
+import folderIcon from '../public/preview/icons/folder.svg?raw';
+import newNoteIcon from '../public/preview/icons/newNote.svg?raw';
+import folderPlusIcon from '../public/preview/icons/folder-badge-plus.svg?raw';
 import { defaultNoteOrder, folderNoteCounts, groupNotes, isShared, noteListDate, noteTitle, visibleNotes, type Note, type Notebook, type NoteOrder } from './notebook';
 import { noteSummary } from './document-text';
 import { folderFit, nextSidebarLayout, type SidebarCommand, type SidebarLayout } from './sidebar-layout';
@@ -22,7 +22,7 @@ const pageDepth = { folders: 0, notes: 1, memos: 1, note: 2 } as const;
 type MobilePage = keyof typeof pageDepth;
 type MobileRoute = { page: MobilePage; folderId: string | null; trash: boolean };
 const backIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>';
-// Pinto uses sidebar.left on macOS; adapt the resting geometry from its Charm.swift for the webview.
+// Resting sidebar geometry for desktop webview.
 const sidebarIcon = `<svg viewBox="2 2 20 20" fill="none" stroke="currentColor" aria-hidden="true">
   <rect x="2.8" y="5" width="18.4" height="14" rx="3.3" stroke-width="1.55"/>
   <path d="M9 5v14" stroke-width="1.35"/>
@@ -46,6 +46,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
   memoView?: ReturnType<typeof createMemoView>;
   restoreTitle?(): void;
   openNoteWindow?(id: string): Promise<void>;
+  localizeRemoteImages?(id: string): Promise<void>;
   /** 列表行尾缩略图的图片地址，没有可显示的图片时返回 undefined。 */
   thumbnail?(note: Note): string | undefined;
   mountThumbnail?(note: Note, image: HTMLImageElement, row: HTMLElement, url: string): (() => void) | undefined;
@@ -73,7 +74,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
   let memoFilter: MemoFilter | undefined, memoFolders = false;
   const memoExpandedKey = 'qingyu.memo.expanded';
   let memoExpanded = localStorage.getItem(memoExpandedKey) === 'true';
-  const orderKey = 'miaoyan-editor.note-order.v1';
+  const orderKey = 'qingyu.note-order.v1';
   const hideSummaryKey = 'qingyu.list.hideSummary';
   window.addEventListener('storage', event => { if (event.key === hideSummaryKey || event.key === null) refresh(); });
   let order = defaultNoteOrder;
@@ -123,8 +124,8 @@ export function createSidebar(getBook: () => Notebook, actions: {
     renderSelection();
     noteRows().find(row => row.dataset.noteId === id)?.focus({ preventScroll: true });
   }
-  const expansionKey = () => `miaoyan-editor.folder-tree.v1:${getBook().root ?? 'web'}`;
-  const folderOrderKey = () => `miaoyan-editor.folder-order.v1:${getBook().root ?? 'web'}`;
+  const expansionKey = () => `qingyu.folder-tree.v1:${getBook().root ?? 'web'}`;
+  const folderOrderKey = () => `qingyu.folder-order.v1:${getBook().root ?? 'web'}`;
   function readFolderIds(key: string): string[] {
     try { const saved: unknown = JSON.parse(localStorage.getItem(key) ?? '[]'); return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : []; }
     catch { return []; }
@@ -181,7 +182,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
     const bottom = document.createElement('div'); bottom.className = 'mobile-library-tools';
     const searchField = document.createElement('label'); searchField.className = 'mobile-library-search';
     searchField.append(createLucideIcon(document, Search, ''), search);
-    // 和 Pinto 一样，搜索时收起顶栏，右侧的今日笔记和新建换成一个关闭按钮。
+    // 搜索时收起顶栏，右侧的今日笔记和新建换成一个关闭按钮。
     const cancelSearch = document.createElement('button');
     cancelSearch.type = 'button'; cancelSearch.className = 'icon-button mobile-search-cancel'; cancelSearch.ariaLabel = translatedLabel('取消搜索');
     cancelSearch.append(createLucideIcon(document, X, ''));
@@ -195,7 +196,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
       refresh(); navigate('notes');
     });
   }
-  const contextMenu = createNoteMenu(getBook, { save: actions.save, share: actions.share, error: actions.error, status: actions.status, mobile, activate: actions.select, selection: () => [...selectedNotes], folderOrder: () => folderOrder, openNoteWindow: actions.openNoteWindow, noteWindow: actions.noteWindow, revealTitle() {
+  const contextMenu = createNoteMenu(getBook, { save: actions.save, share: actions.share, error: actions.error, status: actions.status, mobile, activate: actions.select, selection: () => [...selectedNotes], folderOrder: () => folderOrder, openNoteWindow: actions.openNoteWindow, localizeRemoteImages: actions.localizeRemoteImages, noteWindow: actions.noteWindow, revealTitle() {
     if (documentColumn.inert) navigate('note');
   }, async change(mutate, reload) {
     if (document.body.dataset.libraryBusy === 'true' || document.body.dataset.syncBusy === 'true') { actions.error('笔记库正在处理其他操作，请完成后重试'); return; }
@@ -558,10 +559,162 @@ export function createSidebar(getBook: () => Notebook, actions: {
     while (parent) { expanded.add(parent); parent = rows.find(row => row.folder.id === parent)?.parentId; }
     saveExpansion();
   }
-  const thumbnailCleanups: (() => void)[] = [];
+  const thumbnailCleanups = new Map<string, () => void>();
+  let currentFolderNames = new Map<string, string>();
   const folderIconTemplate = document.createElement('span');
   folderIconTemplate.className = 'sidebar-icon'; folderIconTemplate.ariaHidden = 'true';
   folderIconTemplate.innerHTML = folderIcon;
+  function cleanupThumbnail(id: string) {
+    const cleanup = thumbnailCleanups.get(id);
+    if (cleanup) { thumbnailCleanups.delete(id); cleanup(); }
+  }
+  function clearNoteList() {
+    for (const cleanup of thumbnailCleanups.values()) cleanup();
+    thumbnailCleanups.clear();
+    list.replaceChildren();
+  }
+  function syncChildren(parent: Element, desired: Element[]) {
+    const keep = new Set(desired);
+    for (let child = parent.firstElementChild; child;) {
+      const next = child.nextElementSibling;
+      if (!keep.has(child)) child.remove();
+      child = next;
+    }
+    let cursor = parent.firstElementChild;
+    for (const node of desired) {
+      if (node === cursor) cursor = cursor.nextElementSibling;
+      else parent.insertBefore(node, cursor);
+    }
+  }
+  function createNoteRow(noteId: string) {
+    const row = document.createElement('button');
+    row.className = 'note-row'; row.role = 'option'; row.dataset.noteId = noteId;
+    const title = document.createElement('span'); title.className = 'note-row-title';
+    const info = document.createElement('span'); info.className = 'note-row-info';
+    const stamp = document.createElement('span'); stamp.className = 'note-row-date';
+    stamp.append(document.createElement('time'));
+    info.append(stamp);
+    row.append(title, info);
+    row.onclick = async event => {
+      if (event.shiftKey || event.metaKey || event.ctrlKey) {
+        event.preventDefault(); extendSelection(noteId, event); return;
+      }
+      // 先把高亮画出来再换编辑器内容，点下去马上有反馈；切换失败再退回原来的选中。
+      const previous = selectedNotes, previousAnchor = selectionAnchor, before = getBook().data;
+      selectedNotes = new Set([noteId]); selectionAnchor = noteId; renderSelection();
+      await new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+      if (!await actions.select(noteId)) {
+        if (selectedNotes.size === 1 && selectedNotes.has(noteId)) { selectedNotes = previous; selectionAnchor = previousAnchor; renderSelection(); }
+        return;
+      }
+      selectedNotes = new Set([noteId]); selectionAnchor = noteId;
+      const after = getBook().data;
+      // 只换了当前笔记时列表内容没变，不用整列重建（几百行加缩略图）。
+      if (after.notes === before.notes && after.folders === before.folders && displayedLibrary === before) {
+        displayedLibrary = after; selectionActive = after.activeId; renderSelection();
+        const location = document.querySelector('#note-location');
+        const current = getBook().current;
+        if (location) location.textContent = (current ? currentFolderNames.get(current.folderId) : undefined) ?? '';
+      } else refresh();
+      if (!mobile || tablet?.matches) list.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(noteId)}"]`)?.focus({ preventScroll: true });
+      if (mobile) { if (page !== 'folders') navigate('note'); return; }
+      if (innerWidth <= 900 && layout.columns !== 'note') changeLayout('notes');
+    };
+    row.oncontextmenu = event => {
+      event.preventDefault();
+      void openNoteRowMenu(noteId, event.clientX, event.clientY, { preview: touchMenus.has(event) });
+    };
+    return row;
+  }
+  function updateNoteRow(
+    row: HTMLButtonElement,
+    note: Note,
+    date: (timestamp: number, previous?: number) => string,
+    fullDate: Intl.DateTimeFormat,
+    previous: number | undefined,
+    hideSummary: boolean,
+    folderNames: Map<string, string>,
+  ) {
+    const selected = String(selectedNotes.has(note.id));
+    if (row.getAttribute('aria-selected') !== selected) row.setAttribute('aria-selected', selected);
+    const title = row.querySelector<HTMLElement>('.note-row-title')!;
+    const titleText = noteTitle(note) + (note.conflictOf ? '（冲突副本）' : '');
+    if (title.textContent !== titleText) title.textContent = titleText;
+    const info = row.querySelector<HTMLElement>('.note-row-info')!;
+    const stamp = info.querySelector<HTMLElement>('.note-row-date')!;
+    const time = stamp.querySelector('time')!;
+    const timestamp = order.key === 'createdAt' ? note.createdAt : note.updatedAt;
+    const iso = new Date(timestamp).toISOString();
+    const dateText = date(timestamp, previous);
+    const fullText = fullDate.format(timestamp);
+    if (time.dateTime !== iso) time.dateTime = iso;
+    if (time.textContent !== dateText) time.textContent = dateText;
+    if (time.title !== fullText) { time.title = fullText; time.setAttribute('aria-label', fullText); }
+    // 已分享的笔记在日期前放一个弱化的链接图标。
+    const shared = isShared(note);
+    const sharedIcon = stamp.querySelector('.note-row-shared');
+    if (shared) {
+      if (!sharedIcon) stamp.prepend(createLucideIcon(document, LinkIcon, 'note-row-shared'));
+      if (row.dataset.shared === undefined) { row.dataset.shared = ''; row.setAttribute('aria-description', '已分享'); }
+    } else {
+      sharedIcon?.remove();
+      if (row.dataset.shared !== undefined) { delete row.dataset.shared; row.removeAttribute('aria-description'); }
+    }
+    // 列表项分三行：标题独占一行，第二行是时间和摘要，第三行是所在文件夹。
+    // 桌面上时间和摘要之间只留空隙，手机上保留「·」。
+    if (!hideSummary) {
+      const summaryText = noteSummary(note);
+      let summary = info.querySelector<HTMLElement>('.note-row-summary');
+      if (!summary) {
+        if (mobile) {
+          const separator = document.createElement('span'); separator.ariaHidden = 'true'; separator.textContent = '·';
+          info.append(separator);
+        }
+        summary = document.createElement('span'); summary.className = 'note-row-summary';
+        info.append(summary);
+      }
+      if (summary.textContent !== summaryText) summary.textContent = summaryText;
+    } else {
+      while (stamp.nextSibling) stamp.nextSibling.remove();
+    }
+    // 已经在这个文件夹里浏览时，文件夹那一行就不用再显示了。
+    const showFolder = mobile || folderId !== note.folderId;
+    const existingFolder = row.querySelector<HTMLElement>('.note-row-folder');
+    if (showFolder) {
+      const folderName = folderNames.get(note.folderId) ?? '';
+      if (existingFolder) {
+        const folderLabel = existingFolder.lastElementChild;
+        if (folderLabel && folderLabel.textContent !== folderName) folderLabel.textContent = folderName;
+      } else {
+        const location = document.createElement('span'); location.className = 'note-row-folder';
+        const icon = folderIconTemplate.cloneNode(true);
+        const folderLabel = document.createElement('span'); folderLabel.textContent = folderName;
+        location.append(icon, folderLabel); info.after(location);
+      }
+    } else {
+      existingFolder?.remove();
+    }
+    const picture = actions.thumbnail?.(note);
+    const hasPlaceholder = row.querySelector('.asset-image-placeholder') !== null;
+    if (picture) {
+      if (row.dataset.picture !== picture || hasPlaceholder) {
+        cleanupThumbnail(note.id);
+        for (const el of row.querySelectorAll('.note-row-thumbnail')) el.remove();
+        const image = document.createElement('img'); image.className = 'note-row-thumbnail';
+        image.alt = ''; image.loading = 'lazy'; image.decoding = 'async'; image.draggable = false;
+        // 图片读不到时只去掉缩略图，行本身照常显示。
+        image.onerror = () => { image.remove(); delete row.dataset.thumbnail; };
+        row.dataset.thumbnail = ''; row.dataset.picture = picture; row.append(image);
+        const cleanup = actions.mountThumbnail?.(note, image, row, picture);
+        if (cleanup) thumbnailCleanups.set(note.id, cleanup);
+        else image.src = picture;
+      }
+    } else if (row.dataset.picture !== undefined || row.dataset.thumbnail !== undefined || row.querySelector('.note-row-thumbnail')) {
+      cleanupThumbnail(note.id);
+      for (const el of row.querySelectorAll('.note-row-thumbnail')) el.remove();
+      delete row.dataset.thumbnail; delete row.dataset.picture;
+    }
+  }
   function refresh() {
     clearTimeout(searchTimer); searchTimer = undefined; lastSearchRefresh = performance.now();
     const now = new Date();
@@ -574,6 +727,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
     }
     const allNotes = uiText('allNotes');
     const folderNames = new Map(book.data.folders.map(folder => [folder.id, folder.id === 'default' || folder.path === '' ? allNotes : folder.name]));
+    currentFolderNames = folderNames;
     const location = document.querySelector('#note-location');
     if (memoFilter && !hasMemos()) closeMemos();
     if (memoFilter) { memoTitle(); actions.memoView?.refresh(); }
@@ -585,6 +739,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
     if (treeRoot !== book.root) {
       treeRoot = book.root;
       expanded = new Set(readFolderIds(expansionKey())); folderOrder = readFolderIds(folderOrderKey());
+      clearNoteList();
     }
     if (folderId && !folderNames.has(folderId)) { folderId = null; trash = false; }
     const previous = folders.querySelector<HTMLElement>('.folder-row[aria-pressed=true]');
@@ -627,7 +782,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
           entry.append(disclosure);
         }
         if (!mobile && !editingFolders() && !book.external) {
-          // Pinto 的 RowMenuButton：鼠标移到行上时，计数的位置换成「⋯」，打开和右键相同的菜单。
+          // 鼠标移到行上时，计数的位置换成「⋯」，打开和右键相同的菜单。
           const more = document.createElement('button'); more.type = 'button'; more.className = 'folder-row-more';
           more.tabIndex = -1; more.ariaHidden = 'true'; more.title = translatedLabel('文件夹选项');
           more.innerHTML = '<svg viewBox="0 0 17 17" aria-hidden="true"><circle cx="8.5" cy="8.5" r="7.6" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="5.1" cy="8.5" r="1.05" fill="currentColor"/><circle cx="8.5" cy="8.5" r="1.05" fill="currentColor"/><circle cx="11.9" cy="8.5" r="1.05" fill="currentColor"/></svg>';
@@ -656,9 +811,18 @@ export function createSidebar(getBook: () => Notebook, actions: {
     $('#notes-heading').textContent = name;
     const locale = document.documentElement.lang || 'zh-CN';
     $('#notes-count').textContent = uiText('notesCount').replace('{count}', notes.length.toLocaleString(locale));
-    for (const cleanup of thumbnailCleanups.splice(0)) cleanup();
     list.toggleAttribute('data-show-folders', !folderId);
-    const listFragment = document.createDocumentFragment();
+    const existingRows = new Map<string, HTMLButtonElement>();
+    for (const row of list.querySelectorAll<HTMLButtonElement>('[data-note-id]')) {
+      const id = row.dataset.noteId;
+      if (id) existingRows.set(id, row);
+    }
+    const existingSections = new Map<string, HTMLElement>();
+    for (const section of list.querySelectorAll<HTMLElement>(':scope > section[role="group"]')) {
+      const label = section.getAttribute('aria-label') ?? '';
+      if (!existingSections.has(label)) existingSections.set(label, section);
+    }
+    const desiredTopLevel: Element[] = [];
     const archived = book.trashedFolders;
     // 移到笔记库废纸篓的文件夹：App 移动端和网页客户端都在这里恢复（桌面 App 用的是系统废纸篓）
     if ((mobile || book.server) && trash && archived.length) {
@@ -679,107 +843,54 @@ export function createSidebar(getBook: () => Notebook, actions: {
         row.append(createLucideIcon(document, FolderIcon, 'sidebar-icon'), title, restore);
         group.append(row);
       }
-      if (group.childElementCount > 1) listFragment.append(group);
+      if (group.childElementCount > 1) desiredTopLevel.push(group);
     }
     const date = noteListDate(now, locale);
     const fullDate = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
     const hideSummary = localStorage.getItem(hideSummaryKey) === 'true';
     for (const { label, notes: grouped } of groupNotes(notes, { ...order, grouped: groupsByDate(groupingKey()) }, now, locale, true)) {
       let previous: number | undefined;
-      const group = document.createElement('section'); group.role = 'group'; group.setAttribute('aria-label', label);
+      let group = existingSections.get(label);
+      if (group) {
+        existingSections.delete(label);
+      } else {
+        group = document.createElement('section'); group.role = 'group'; group.setAttribute('aria-label', label);
+      }
+      const desiredChildren: Element[] = [];
       if (label) {
-        const heading = document.createElement('h3'); heading.className = 'notes-year'; heading.textContent = label;
-        group.append(heading);
+        let heading = group.querySelector<HTMLElement>(':scope > h3.notes-year');
+        if (!heading) { heading = document.createElement('h3'); heading.className = 'notes-year'; }
+        if (heading.textContent !== label) heading.textContent = label;
+        desiredChildren.push(heading);
       }
       for (const note of grouped) {
-        const row = document.createElement('button');
-        row.className = 'note-row'; row.role = 'option'; row.dataset.noteId = note.id;
-        row.setAttribute('aria-selected', String(selectedNotes.has(note.id)));
-        const title = document.createElement('span'); title.className = 'note-row-title'; title.textContent = noteTitle(note) + (note.conflictOf ? '（冲突副本）' : '');
-        const info = document.createElement('span'); info.className = 'note-row-info';
-        const time = document.createElement('time'), timestamp = order.key === 'createdAt' ? note.createdAt : note.updatedAt;
-        time.dateTime = new Date(timestamp).toISOString(); time.textContent = date(timestamp, previous);
-        time.title = fullDate.format(timestamp); time.setAttribute('aria-label', time.title);
+        let row = existingRows.get(note.id);
+        if (row) existingRows.delete(note.id);
+        else row = createNoteRow(note.id);
+        updateNoteRow(row, note, date, fullDate, previous, hideSummary, folderNames);
+        const timestamp = order.key === 'createdAt' ? note.createdAt : note.updatedAt;
         if (!mobile && label && order.key !== 'title') previous = timestamp;
-        // 参照 Pinto 列表：已分享的笔记在日期前放一个弱化的链接图标。
-        const stamp = document.createElement('span'); stamp.className = 'note-row-date';
-        if (isShared(note)) {
-          stamp.append(createLucideIcon(document, LinkIcon, 'note-row-shared'));
-          row.dataset.shared = ''; row.setAttribute('aria-description', '已分享');
-        }
-        stamp.append(time);
-        // 和 Pinto 一样分三行：标题独占一行，第二行是时间和摘要，第三行是所在文件夹。
-        // 桌面上时间和摘要之间只留空隙，手机上保留「·」。
-        row.append(title); info.append(stamp);
-        if (!hideSummary) {
-          if (mobile) {
-            const separator = document.createElement('span'); separator.ariaHidden = 'true'; separator.textContent = '·'; info.append(separator);
-          }
-          const summary = document.createElement('span'); summary.className = 'note-row-summary'; summary.textContent = noteSummary(note);
-          info.append(summary);
-        }
-        row.append(info);
-        // 已经在这个文件夹里浏览时，文件夹那一行就不用再显示了。
-        if (mobile || folderId !== note.folderId) {
-          const location = document.createElement('span'); location.className = 'note-row-folder';
-          const icon = folderIconTemplate.cloneNode(true);
-          const folderLabel = document.createElement('span'); folderLabel.textContent = folderNames.get(note.folderId) ?? '';
-          location.append(icon, folderLabel); row.append(location);
-        }
-        const picture = actions.thumbnail?.(note);
-        if (picture) {
-          const image = document.createElement('img'); image.className = 'note-row-thumbnail';
-          image.alt = ''; image.loading = 'lazy'; image.decoding = 'async'; image.draggable = false;
-          // 图片读不到时只去掉缩略图，行本身照常显示。
-          image.onerror = () => { image.remove(); delete row.dataset.thumbnail; };
-          row.dataset.thumbnail = ''; row.dataset.picture = picture; row.append(image);
-          const cleanup = actions.mountThumbnail?.(note, image, row, picture);
-          if (cleanup) thumbnailCleanups.push(cleanup);
-          else image.src = picture;
-        }
-        row.onclick = async event => {
-          if (event.shiftKey || event.metaKey || event.ctrlKey) {
-            event.preventDefault(); extendSelection(note.id, event); return;
-          }
-          // 先把高亮画出来再换编辑器内容，点下去马上有反馈；切换失败再退回原来的选中。
-          const previous = selectedNotes, previousAnchor = selectionAnchor, before = getBook().data;
-          selectedNotes = new Set([note.id]); selectionAnchor = note.id; renderSelection();
-          await new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
-          if (!await actions.select(note.id)) {
-            if (selectedNotes.size === 1 && selectedNotes.has(note.id)) { selectedNotes = previous; selectionAnchor = previousAnchor; renderSelection(); }
-            return;
-          }
-          selectedNotes = new Set([note.id]); selectionAnchor = note.id;
-          const after = getBook().data;
-          // 只换了当前笔记时列表内容没变，不用整列重建（几百行加缩略图）。
-          if (after.notes === before.notes && after.folders === before.folders && displayedLibrary === before) {
-            displayedLibrary = after; selectionActive = after.activeId; renderSelection();
-            const location = document.querySelector('#note-location');
-            const current = getBook().current;
-            if (location) location.textContent = (current ? folderNames.get(current.folderId) : undefined) ?? '';
-          } else refresh();
-          if (!mobile || tablet?.matches) list.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(note.id)}"]`)?.focus({ preventScroll: true });
-          if (mobile) { if (page !== 'folders') navigate('note'); return; }
-          if (innerWidth <= 900 && layout.columns !== 'note') changeLayout('notes');
-        };
-        row.oncontextmenu = event => {
-          event.preventDefault();
-          void openNoteRowMenu(note.id, event.clientX, event.clientY, { preview: touchMenus.has(event) });
-        };
-        group.append(row);
+        desiredChildren.push(row);
       }
-      listFragment.append(group);
+      syncChildren(group, desiredChildren);
+      desiredTopLevel.push(group);
     }
+    for (const id of existingRows.keys()) cleanupThumbnail(id);
     if (!notes.length) {
-      const empty = document.createElement('p'); empty.className = 'notes-empty';
-      empty.textContent = uiText(search.value.trim() ? 'noMatch' : trash ? 'emptyTrash' : 'noNotes'); listFragment.append(empty);
+      let empty = list.querySelector<HTMLElement>(':scope > p.notes-empty');
+      if (!empty) { empty = document.createElement('p'); empty.className = 'notes-empty'; }
+      empty.textContent = uiText(search.value.trim() ? 'noMatch' : trash ? 'emptyTrash' : 'noNotes');
+      desiredTopLevel.push(empty);
     }
-    list.replaceChildren(listFragment);
-    if (focusedNote) list.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(focusedNote)}"]`)?.focus({ preventScroll: true });
+    syncChildren(list, desiredTopLevel);
+    if (focusedNote) {
+      const target = list.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(focusedNote)}"]`);
+      if (target && document.activeElement !== target) target.focus({ preventScroll: true });
+    }
     if (mobile) { list.scrollTop = listTop; folders.scrollTop = foldersTop; }
   }
   const newNoteFolder = (target = folderId) => target ?? getBook().data.folders[0].id;
-  // 和 Pinto 一样：新笔记建好就打开，光标在正文里，标题就是正文第一行。
+  // 新笔记建好就打开，光标在正文里，标题就是正文第一行。
   async function newNote(title = '', targetFolder = folderId) {
     if (!await folderMenu.finishRename()) return;
     if (!title && actions.blankNote?.()) {
@@ -805,7 +916,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
     if (!await actions.save()) return;
     newFolderParent = parentId;
     if (!mobile) {
-      // 和 Pinto 一样：先建一个「新建文件夹」，选中它，并在侧栏里直接改名（名称已全选）。
+      // 先建一个「新建文件夹」，选中它，并在侧栏里直接改名（名称已全选）。
       const { folders: all } = getBook().data;
       const parent = all.find(folder => folder.id === parentId);
       const prefix = [parent?.path ?? (parentId === 'default' ? '' : parent?.name)].filter(Boolean).map(path => `${path}/`).join('');
@@ -917,7 +1028,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
         heading.toggleAttribute('data-stuck', heading === current);
         heading.toggleAttribute('data-covered', heading !== current && atTop.has(heading));
       }
-      // 和 Pinto 一样，标题栏和吸顶的分组标题共用一片渐进模糊，延伸到细线下方 14px。
+      // 标题栏和吸顶的分组标题共用一片渐进模糊，延伸到细线下方 14px。
       if (current) notesPane.style.setProperty('--notes-edge', `${Math.round(currentBottom - paneTop + 14)}px`);
       else notesPane.style.removeProperty('--notes-edge');
     };

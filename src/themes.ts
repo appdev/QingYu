@@ -1,6 +1,6 @@
 import palette from './palette.json';
 
-// Pinto's Theme.swift, light/dark pairs in page, sidebar, list, selection, ink,
+// Light/dark theme pairs in page, sidebar, list, selection, ink,
 // muted, separator, soft fill, card, code, panel, accent order.
 const colors = {
   paper: ['FBF8F1/1A1815','EEE7DA/24201C','F6F1E7/1F1C18','E6DCCB/37312A','2B241C/EDE5D8','6B5D4C/ADA190','E4DACA/37322B','EFE8DB/2E2A24','FFFDF8/26231F','F0E9DC/2A2622','F8F4EC/211E1A','974E00/F2A940'],

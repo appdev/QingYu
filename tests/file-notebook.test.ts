@@ -19,12 +19,12 @@ beforeEach(() => {
       const stale = request.revision !== revision;
       note.source = request.source; revision++;
       // 窗口里的版本还是最新的，就只回传这一篇；别处改过才回整份快照。
-      if (!stale) return { root: '/test/documents/MiaoYan Editor', revision, note: structuredClone(note) };
+      if (!stale) return { root: '/test/documents/QingYu', revision, note: structuredClone(note) };
     } else if (command === 'library_select') {
       const request = args as { noteId: string; revision: number };
       expect(request.revision).toBe(revision); disk.activeId = request.noteId; return null;
     }
-    return { library: structuredClone(disk), root: '/test/documents/MiaoYan Editor', revision };
+    return { library: structuredClone(disk), root: '/test/documents/QingYu', revision };
   });
 });
 function fixture() { const storage = { getItem: () => null, setItem: vi.fn() }; return { storage, book: new Notebook(storage, '# 旧草稿') }; }
@@ -196,7 +196,7 @@ describe('file-backed Notebook contract', () => {
     disk.notes.push(other); revision++;
     await book.save('当前窗口正文');
     expect(invoke).toHaveBeenLastCalledWith('library_save_note', {
-      root: '/test/documents/MiaoYan Editor', noteId: 'disk', expectedSource: diskSeed.notes[0].source, source: '当前窗口正文', revision: 1,
+      root: '/test/documents/QingYu', noteId: 'disk', expectedSource: diskSeed.notes[0].source, source: '当前窗口正文', revision: 1,
     });
     expect(book.current).toMatchObject({ id: 'disk', source: '当前窗口正文' });
     expect(book.data.notes.find(note => note.id === 'other')).toEqual(other);
@@ -220,8 +220,8 @@ describe('file-backed Notebook contract', () => {
   it('ignores stale roots and adopts a disk refresh without writing old localStorage or body back', async () => {
     const { book, storage } = fixture(); await book.openFiles();
     expect(await book.reconcile('/previous-library')).toEqual({ changed: false, backups: [] });
-    vi.mocked(invoke).mockResolvedValueOnce({ snapshot: { library: { ...disk, notes: [{ ...disk.notes[0], source: 'external body' }] }, root: book.root, revision: 2 }, backups: ['.miaoyan-conflicts/local.md'] });
-    expect(await book.reconcile(book.root!, { noteId: 'disk', source: 'local buffer' })).toEqual({ changed: true, backups: ['.miaoyan-conflicts/local.md'] });
+    vi.mocked(invoke).mockResolvedValueOnce({ snapshot: { library: { ...disk, notes: [{ ...disk.notes[0], source: 'external body' }] }, root: book.root, revision: 2 }, backups: ['.qingyu-conflicts/local.md'] });
+    expect(await book.reconcile(book.root!, { noteId: 'disk', source: 'local buffer' })).toEqual({ changed: true, backups: ['.qingyu-conflicts/local.md'] });
     expect(book.current.source).toBe('external body'); expect(storage.setItem).not.toHaveBeenCalled();
   });
   it('cancels a delayed save captured before an external snapshot was adopted', async () => {

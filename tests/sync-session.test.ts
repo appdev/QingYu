@@ -75,7 +75,7 @@ it('redacts detailed connection errors and does not sync or mark the notebook as
   expect(prepare).not.toHaveBeenCalled(); expect(refresh).not.toHaveBeenCalled(); expect(syncNotebook).not.toHaveBeenCalled();
 });
 it('saves incomplete drafts in order, waits on exit, and keeps legacy nonsecret fields', async () => {
-  localStorage.setItem('miaoyan-editor.s3-profile.v1', JSON.stringify({ ...config, accessKeyId: 'ignored', secretAccessKey: 'ignored' }));
+  localStorage.setItem('qingyu.s3-profile.v1', JSON.stringify({ ...config, accessKeyId: 'ignored', secretAccessKey: 'ignored' }));
   const session = createSyncSession({} as Notebook, vi.fn(), () => true);
   expect(await session.load()).toMatchObject({ endpoint: config.endpoint, accessKeyId: '', secretAccessKey: '' });
   const a = session.save({ ...config, accessKeyId: '', secretAccessKey: '' });

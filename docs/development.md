@@ -2,7 +2,7 @@
 
 本文说明如何运行、构建和发布轻羽，以及如何维护界面配色。产品介绍见 [README](../README.md)。
 
-中文品牌为“轻羽”，英文为 `QingYu`，包与命令使用 `qingyu` / `qingyu-api`。侧边栏与登录页共用 `public/brand/qingyu-mark.svg`，应用 ICNS 使用用户提供的原文件。保留原生 JNI 库名、旧存储键、`.miaoyan` 元数据及原版妙言的第三方资源与版权说明。
+中文品牌为“轻羽”，英文为 `QingYu`，包与命令使用 `qingyu` / `qingyu-api`。侧边栏与登录页共用 `public/brand/qingyu-mark.svg`，应用 ICNS 使用项目图标资源。元数据目录使用 `.qingyu`，并保留第三方资源与版权说明。
 
 Docker 中设置 `QINGYU_WEB_PASSWORD` 即可启用只有访问密码的 Web 登录，不需要账号。Web 编辑器通过同一服务读写服务器挂载目录，与桌面端共用磁盘存储核心；部署、HTTPS 代理和草稿边界见 [部署说明](api-service.md#web-登录与-docker-密码)。
 
@@ -21,7 +21,7 @@ npm run tauri build
 
 原生应用的正式标识为 `com.apkdv.qingyu.editor`，调试标识为 `com.apkdv.qingyu.editor.debug`。用 `npm run tauri -- …` 启动开发或打包，按构建模式选用对应标识。
 
-从 `app.miaoyan.editor.prototype` 升级前，请先备份旧版笔记。移动系统按新标识安装独立应用，旧版应用沙箱不会自动迁移。桌面端此前选定的笔记目录可在新版中重新打开，应用私有设置及登录状态可能需要重新配置。
+升级前建议先备份笔记。移动系统按应用标识安装独立应用，桌面端此前选定的笔记目录可在新版中重新打开。
 
 Linux 使用 `npm run tauri -- build --bundles deb` 构建 DEB，加 `--debug` 构建调试版。打包需要 `dpkg-deb`，产物的 `Package` 字段取对应构建模式的标识。
 
@@ -37,9 +37,9 @@ iOS 工程已纳入仓库，可使用 `npm run tauri -- ios dev` 调试。
 
 ## 颜色配置
 
-运行时配色统一维护在 [`src/palette.json`](../src/palette.json)，浅深色使用相同的语义项，以妙言 4.8.0 和参考源码 `9ce84b01` 为基准。界面文字、源码标记、正文渲染、语法高亮、图表、提示块和设置控件按用途分开；调整颜色时修改对应语义项。正式登录页复用应用的外观偏好，支持保存的浅色／深色、跟随系统和跨窗口更新；深色的高亮兜底、错误文字和按钮交互色也在同一色表中维护。
+运行时配色统一维护在 [`src/palette.json`](../src/palette.json)，浅深色使用相同的语义项。界面文字、源码标记、正文渲染、语法高亮、图表、提示块和设置控件按用途分开；调整颜色时修改对应语义项。正式登录页复用应用的外观偏好，支持保存的浅色／深色、跟随系统和跨窗口更新；深色的高亮兜底、错误文字和按钮交互色也在同一色表中维护。
 
-Vite 的 PostCSS 插件将色表编译进 `theme.css`，主窗口、预览、设置和正式 Web 登录页共用；图表脚本通过 `rich-editor.ts` 获取同一份 JSON，macOS 简介弹层通过 Rust `include_str!` 读取它。修改后分别重建前端和原生程序即可生效，不维护生成的 CSS 色表。`public/miaoyan/css/theme-*.css` 和登录页 tokens 只保留名称映射；系统选区颜色、第三方 SDK 内部样式及平台启动背景由各自平台负责。
+Vite 的 PostCSS 插件将色表编译进 `theme.css`，主窗口、预览、设置和正式 Web 登录页共用；图表脚本通过 `rich-editor.ts` 获取同一份 JSON，macOS 简介弹层通过 Rust `include_str!` 读取它。修改后分别重建前端和原生程序即可生效，不维护生成的 CSS 色表。`public/preview/css/theme-*.css` 和登录页 tokens 只保留名称映射；系统选区颜色、第三方 SDK 内部样式及平台启动背景由各自平台负责。
 
 ## 版本发布
 

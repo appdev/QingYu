@@ -50,13 +50,13 @@ pub(super) fn valid_path(path: &str) -> bool {
             !part.is_empty()
                 && part != "."
                 && part != ".."
-                && ![".miaoyan", ".miaoyan-conflicts", ".git"]
+                && ![".qingyu", ".qingyu-conflicts", ".git"]
                     .iter()
                     .any(|reserved| part.eq_ignore_ascii_case(reserved))
         })
 }
 pub(super) fn trash_path(path: &str) -> bool {
-    path.strip_prefix(".miaoyan/asset-trash/")
+    path.strip_prefix(".qingyu/asset-trash/")
         .and_then(|p| p.split_once('/'))
         .is_some_and(|(token, rest)| Uuid::parse_str(token).is_ok() && valid_path(rest))
 }
@@ -72,7 +72,7 @@ pub(super) fn visit_asset_files(
             .file_name()
             .into_string()
             .map_err(|_| "附件名称不是有效 UTF-8")?;
-        if [".miaoyan", ".miaoyan-conflicts", ".git"]
+        if [".qingyu", ".qingyu-conflicts", ".git"]
             .iter()
             .any(|s| filename.eq_ignore_ascii_case(s))
         {
@@ -239,7 +239,7 @@ pub(super) fn operations(
         if !before.contains_key(path.as_str()) {
             return Err("附件已不存在，请再次同步".into());
         }
-        let target = format!(".miaoyan/asset-trash/{}/{path}", id());
+        let target = format!(".qingyu/asset-trash/{}/{path}", id());
         fs::create_dir_all(checked(root, &target)?.parent().ok_or("附件回收目录无效")?)
             .map_err(error)?;
         result.push(Operation::Asset(AssetOperation::Delete {
@@ -570,7 +570,7 @@ mod tests {
         )
         .unwrap();
         assert!(!dir.path().join(&second.path).exists());
-        let backups = fs::read_dir(dir.path().join(".miaoyan/asset-trash"))
+        let backups = fs::read_dir(dir.path().join(".qingyu/asset-trash"))
             .unwrap()
             .collect::<io::Result<Vec<_>>>()
             .unwrap();
@@ -609,7 +609,7 @@ mod tests {
         let mut stage = StageFiles::new(dir.path());
         for path in [
             "../escape.pdf",
-            ".miaoyan/profile.json",
+            ".qingyu/profile.json",
             "a.md",
             "/outside.webp",
         ] {

@@ -1125,7 +1125,7 @@ export function codeBlockPreviewPlugin(
 
           const firstVisibleLine = state.doc.lineAt(visibleFrom).number;
           const lastVisibleLine = state.doc.lineAt(visibleTo - 1).number;
-          // 列表项里的代码块和妙言预览一样跟着列表缩进；行首用来归属列表的空格（不超过围栏前的缩进）只在源码里。
+          // 列表项里的代码块跟着列表缩进；行首用来归属列表的空格（不超过围栏前的缩进）只在源码里。
           const listDepth = markraListDepth(node);
           const fenceIndent = node.from - firstLine.from;
           let codeLineNumber = 0;

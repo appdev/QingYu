@@ -1,4 +1,4 @@
-/* Resolve original MiaoYan heading text and common lowercase/hyphen aliases without changing editor IDs. */
+/* Resolve heading text and common lowercase/hyphen aliases without changing editor IDs. */
 (() => {
   function find(root, href) {
     if (!href?.startsWith('#') || href.length === 1) return null;
@@ -28,5 +28,5 @@
     target.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
     return true;
   }
-  window.MiaoYanHeadingLinks = { find, follow };
+  window.QingYuHeadingLinks = { find, follow };
 })();

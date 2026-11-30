@@ -1,7 +1,7 @@
 use super::*;
 use std::collections::BTreeMap;
 
-pub(in crate::file_library) const INDEX_PATH: &str = ".miaoyan/asset-placeholders.json";
+pub(in crate::file_library) const INDEX_PATH: &str = ".qingyu/asset-placeholders.json";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Placeholder {
@@ -147,7 +147,7 @@ pub(super) fn operations(
         None => Some(Operation::Create {
             path: INDEX_PATH.into(),
             bytes: after,
-            staged: format!(".miaoyan/staged-{}", id()),
+            staged: format!(".qingyu/staged-{}", id()),
             modified: now(),
             identity: None,
         }),

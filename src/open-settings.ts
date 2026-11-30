@@ -20,7 +20,7 @@ function showSection(section: SettingsSection) {
 export async function openSettings(client: SyncClient | undefined, section?: SettingsSection, loadDaily?: () => DailyNoteChoices) {
   if (inline) { if (section) showSection(section); return; }
   if (native && !document.documentElement.hasAttribute('data-mobile')) {
-    await invoke('open_settings', { section: section ?? 'general' });
+    await invoke('open_settings', { section: section ?? 'account' });
     return;
   }
   if (opening) { await opening; if (section) showSection(section); return; }
@@ -31,7 +31,7 @@ export async function openSettings(client: SyncClient | undefined, section?: Set
       className: 'settings-inline',
       animated: mobile,
       dragHandle: mobile ? '.settings-header' : undefined,
-      openWindow: () => invoke('open_settings', { section: section ?? 'general' }),
+      openWindow: () => invoke('open_settings', { section: section ?? 'account' }),
       mount(root, close) {
         // A reload can retain a settings history entry after its dialog has gone.
         const base = { ...history.state };

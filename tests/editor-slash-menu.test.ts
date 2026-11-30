@@ -17,7 +17,7 @@ beforeEach(() => { localStorage.clear(); });
 const queryIn = (doc: string, caret = doc.length) =>
   slashQueryAt(EditorState.create({ doc, selection: { anchor: caret }, extensions: markdown() }))?.query;
 
-it('lists the commands in Pinto order', () => {
+it('lists the commands in canonical order', () => {
   expect(slashCommands).toEqual([
     'title', 'heading', 'subheading', 'body', 'checklist', 'bulleted', 'dashed', 'numbered', 'quote', 'callout',
     'highlight', 'codeBlock', 'table', 'divider', 'date', 'link', 'noteLink', 'attach',

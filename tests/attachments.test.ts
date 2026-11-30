@@ -26,7 +26,7 @@ it('resolves a note-relative pending attachment and shares one lookup per librar
     root: '/test/library', path: '项目/.attachments/报告.pdf', ...entry,
   });
   await expect(attachmentPlaceholder(book, book.current.id, 'https://fixture.invalid/image.jpg')).resolves.toBeUndefined();
-  await expect(attachmentPlaceholder(book, book.current.id, '../.miaoyan/asset-placeholders.json')).resolves.toBeUndefined();
+  await expect(attachmentPlaceholder(book, book.current.id, '../.qingyu/asset-placeholders.json')).resolves.toBeUndefined();
   await expect(attachmentPlaceholder(book, book.current.id, 'other.pdf')).resolves.toBeUndefined();
   expect(read).toHaveBeenCalledTimes(1);
 });

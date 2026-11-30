@@ -73,11 +73,11 @@ it('has one deferred recheck during pending saves, composition, folder operation
 it('refreshes the correct editor owner, reports backups, and retries failed reads without retaining a UI lock', async () => {
   const { book, actions, event } = await fixture();
   book.reconcile.mockRejectedValueOnce('temporarily locked');
-  book.reconcile.mockResolvedValueOnce({ changed: true, backups: ['.miaoyan-conflicts/a.md'] });
+  book.reconcile.mockResolvedValueOnce({ changed: true, backups: ['.qingyu-conflicts/a.md'] });
   event(); await vi.advanceTimersByTimeAsync(150);
   expect(actions.error).toHaveBeenCalledWith('temporarily locked'); expect(document.body.dataset.libraryBusy).toBe('false');
   await vi.advanceTimersByTimeAsync(1600);
-  expect(actions.refresh).toHaveBeenCalledWith(book.current); expect(actions.backedUp).toHaveBeenCalledWith(['.miaoyan-conflicts/a.md']);
+  expect(actions.refresh).toHaveBeenCalledWith(book.current); expect(actions.backedUp).toHaveBeenCalledWith(['.qingyu-conflicts/a.md']);
   expect((document.querySelector('#app-shell') as HTMLElement).inert).toBe(false);
 });
 

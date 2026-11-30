@@ -171,6 +171,7 @@ pub fn run() {
             file_library::assets::library_release_asset_stage,
             file_library::storage_usage::library_storage_usage,
             file_library::attachments::attachment_import,
+            file_library::attachments::attachment_import_remote,
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             file_library::attachments::memo_pick_attachments,
             file_library::attachments::attachment_open,

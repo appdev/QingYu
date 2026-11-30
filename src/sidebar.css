@@ -72,7 +72,7 @@ body[data-library-resizing] iframe { pointer-events: none; }
 .note-row-title { font-size: 14px; font-weight: 600; color: var(--ink); width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 20px; }
 .note-row-info { display: flex; gap: 7px; width: 100%; min-width: 0; font-size: 12px; line-height: 18px; }
 .note-row-info time { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
-/* 图标和日期之间 4px，对应 Pinto 详情行 HStack(spacing: 4)；日期不换行、不被截断。 */
+/* 图标和日期之间 4px；日期不换行、不被截断。 */
 .note-row-date { display: inline-flex; align-items: center; gap: 4px; flex: none; }
 .note-row-shared { flex: none; width: 0.85em; height: 0.85em; color: var(--muted); stroke-width: 2.25; }
 .note-row-info > [aria-hidden=true] { color: var(--muted); }
@@ -255,7 +255,7 @@ body:has([data-toolbar-menu-root]) #app-shell[data-mobile-page]:not([data-mobile
 #app-shell[data-mobile-page] #folder-pane { background: var(--mobile-sidebar); }
 #app-shell[data-mobile-page] :is(#notes-pane, .notes-year) { background: var(--mobile-list); }
 #app-shell[data-mobile-page] :is(.note-row, .folder-row) { background: var(--mobile-row); }
-/* 手机单栏和 Pinto 一样不保留已打开笔记的高亮，只在按下时变灰；宽屏分栏时笔记就在旁边，才标出当前行。 */
+/* 手机单栏不保留已打开笔记的高亮，只在按下时变灰；宽屏分栏时笔记就在旁边，才标出当前行。 */
 #app-shell[data-mobile-page] .note-row:active,
 #app-shell[data-mobile-page][data-mobile-wide] .note-row[aria-selected='true'] { background: var(--mobile-note-selection); }
 #app-shell[data-mobile-page]:not([data-mobile-wide]) :is(.note-row[aria-selected='true'], .note-row:has(+ .note-row[aria-selected='true']))::after { background: var(--line); }
@@ -366,7 +366,7 @@ html[data-mobile] .folder-row input { -webkit-user-select: text; user-select: te
   }
   #app-shell:not([data-mobile-page]) .sidebar-brand { height: 20px; margin: 3px 17px 0 26px; gap: 0; font: 600 12px var(--font); color: var(--muted); letter-spacing: 0; }
   #app-shell:not([data-mobile-page]) #sidebar-brand-icon { display: none; }
-  /* 照 Pinto：加号约 9px 宽、线宽约 1.3px，点击区 22px，横向对准下面数量的最后一位数字。 */
+  /* 加号约 9px 宽、线宽约 1.3px，点击区 22px，横向对准下面数量的最后一位数字。 */
   #app-shell:not([data-mobile-page]) #new-folder-button { margin: -1px -8px -1px auto; width: 22px; height: 22px; }
   #app-shell:not([data-mobile-page]) #new-folder-button svg { width: 16px; height: 16px; }
   #app-shell:not([data-mobile-page]) .folder-row { height: 32px; font-size: 13px; padding-right: 16px; gap: 9px; }
@@ -544,7 +544,7 @@ label.mobile-library-search > svg { width: 18px; height: 18px; flex: none; strok
 #app-shell[data-mobile-page] .mobile-library-search #note-search { height: 100%; padding: 0; border: 0; font-size: 17px; box-shadow: none; }
 #app-shell[data-mobile-page] .mobile-library-tools .icon-button { width: 48px; height: 48px; padding: 12px; border-radius: 50%; background: var(--mobile-row); color: var(--ink); box-shadow: 0 8px 28px 8px var(--toolbar-shadow); font-weight: 700; font-size: 16px; }
 #app-shell[data-mobile-page] .mobile-library-tools .icon-button:disabled { opacity: .45; }
-/* Pinto 底栏的日历和新建图标约 20 pt，24 px 显得又大又重。 */
+/* 底栏的日历和新建图标约 20 pt，24 px 显得又大又重。 */
 #app-shell[data-mobile-page] .mobile-library-tools .icon-button svg { width: 21px; height: 21px; }
 #app-shell[data-mobile-page] .mobile-library-tools #today-note-button svg > path { stroke-width: 2.7; }
 #app-shell[data-mobile-page] .notes-toolbar { padding-bottom: 8px; }
@@ -576,13 +576,13 @@ label.mobile-library-search > svg { width: 18px; height: 18px; flex: none; strok
 #app-shell[data-mobile-page] #document-column .titlebar { position: relative; z-index: 3; }
 #app-shell[data-mobile-page]:not([data-mobile-wide]) #document-column { --editor-toolbar-height: 64px; }
 #app-shell[data-mobile-page]:not([data-mobile-wide]) #document-column .titlebar { height: calc(var(--editor-toolbar-height) + var(--safe-area-top)); }
-/* 对照 Pinto iPhone 笔记详情：左右各留 16 px，返回、撤销是 44 px 白圆，分享和更多合成 99×44 的胶囊，
+/* 手机笔记详情顶栏：左右各留 16 px，返回、撤销是 44 px 白圆，分享和更多合成 99×44 的胶囊，
    两个图标中心相距 55 px。阴影和工具栏胶囊一样用中性灰向四周扩散，不用暖色的 --shadow。 */
 #app-shell[data-mobile-page]:not([data-mobile-wide]) #document-column .titlebar { padding-inline: 16px; }
 #app-shell[data-mobile-page]:not([data-mobile-wide]) .titlebar > #sidebar-button {
   padding: 4px; margin-left: 0; background: var(--toolbar-button-fill); border-radius: 50%; box-shadow: 0 8px 28px 8px var(--toolbar-shadow);
 }
-/* Pinto 的返回箭头约 21 px 高、线宽 2.1 px，原来的 20 px 图标里箭头只有 12 px 高。 */
+/* 返回箭头约 21 px 高、线宽 2.1 px，原来的 20 px 图标里箭头只有 12 px 高。 */
 #app-shell[data-mobile-page]:not([data-mobile-wide]) .titlebar > #sidebar-button svg { width: 36px; height: 36px; stroke-width: 1.4; }
 #app-shell[data-mobile-page]:not([data-mobile-wide]) #note-location { visibility: hidden; }
 #app-shell[data-mobile-page]:not([data-mobile-wide]) .actions { border: 0; padding: 0; gap: 11px; }
@@ -607,7 +607,7 @@ label.mobile-library-search > svg { width: 18px; height: 18px; flex: none; strok
 .note-context-menu.toolbar-context-menu {
   box-shadow: 0 12px 32px -10px var(--shadow-raised), 0 2px 6px -1px var(--shadow);
 }
-/* Pinto 的工具栏阴影是中性灰并向四周扩展：下沿约 4%，两侧约 2.5%，向下约 30 px 淡出。 */
+/* 工具栏阴影是中性灰并向四周扩展：下沿约 4%，两侧约 2.5%，向下约 30 px 淡出。 */
 .glass-toolbar { box-shadow: 0 8px 28px 8px var(--toolbar-shadow); }
 :root[data-theme=dark] .glass-toolbar > .glass-control-surface { --lb-fill: var(--mobile-row); --lb-transparency: .67; }
 #app-shell[data-mobile-page]:not([data-mobile-wide]) .actions > .glass-control-surface {
@@ -619,7 +619,7 @@ label.mobile-library-search > svg { width: 18px; height: 18px; flex: none; strok
 .glass-toolbar .icon-button[aria-expanded='true']:not([aria-pressed='true']) { color: var(--ink); }
 /* 灰圆画在按钮自己的伪元素上，不受各按钮内边距的影响；松开时快速淡出。 */
 .glass-toolbar .icon-button { position: relative; isolation: isolate; }
-/* 桌面标题栏的前进后退和 Pinto 一样不套胶囊，但图标颜色、按下的灰圆、禁用时的灰度和工具栏按钮一致。 */
+/* 桌面标题栏的前进后退不套胶囊，图标颜色、按下的灰圆、禁用时的灰度和工具栏按钮一致。 */
 #app-shell:not([data-mobile-page]) .note-navigation .icon-button { position: relative; isolation: isolate; color: var(--ink); }
 #app-shell:not([data-mobile-page]) .note-navigation .icon-button:hover { background: transparent; }
 #app-shell:not([data-mobile-page]) .note-navigation .icon-button:disabled { color: var(--muted); opacity: .55; cursor: default; }
@@ -710,7 +710,7 @@ label.mobile-library-search > svg { width: 18px; height: 18px; flex: none; strok
   /* 吸顶位置贴着标题栏底边（列表上内边距比标题栏多出的那段用负的 top 抵掉）。 */
   html #app-shell:not([data-mobile-page]) .notes-year { top: -4px; background: transparent; margin-inline: -10px; padding-inline: 16px; }
   html:is([data-platform=macos], [data-web]) #app-shell:not([data-mobile-page]) .notes-year { top: -10px; margin-inline: 0; }
-  /* 对应 Pinto 的 NSTableView.floatsGroupRows：吸顶标题固定在一处，下一组到顶时直接换上，
+  /* 吸顶分组标题固定在一处，下一组到顶时直接换上，
      不会被往上推。分组只在逻辑上保留（role=group），不再限制标题的吸顶范围。 */
   #app-shell:not([data-mobile-page]) #notes-list > section { display: contents; }
   /* 当前吸顶的标题浮在模糊和泛白上面、标题栏下面；被换下的隐藏。 */
@@ -755,7 +755,7 @@ label.mobile-library-search > svg { width: 18px; height: 18px; flex: none; strok
   }
 }
 
-/* 行尾缩略图：笔记里的第一张本地图片，与 Pinto 一样圆角取边长的 22%。 */
+/* 行尾缩略图：笔记里的第一张本地图片，圆角取边长的 22%。 */
 .note-row-thumbnail {
   position: absolute; top: 50%; right: 31px; width: 32px; height: 32px; translate: 0 -50%;
   object-fit: cover; border-radius: 7px; pointer-events: none;

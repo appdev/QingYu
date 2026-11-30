@@ -1,7 +1,7 @@
 import { noteText, noteTitle } from './document-text';
 import type { Note } from './notebook';
 
-// 菜单栏面板列什么：不打字时是置顶和最近的笔记，打字时是匹配的笔记。规则照 Pinto 的 MenuBarList。
+// 菜单栏面板列表规则：不打字时是置顶和最近的笔记，打字时是匹配的笔记。
 
 export const pinnedLimit = 5, recentLimit = 6, searchLimit = 8;
 

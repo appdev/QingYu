@@ -1,6 +1,6 @@
 # 轻羽 FluidKit 组件迁移清单
 
-2026-11-24 · MiaoYanEditor / QingYu 0.1.3 · 基于 `1963f05` 和扫描时的工作区。目标包为 `@fluidkit/core@2.0.0`，官方源码参考 `fb77c28`。
+2026-11-24 · QingYu 0.1.3 · 基于 `1963f05` 和扫描时的工作区。目标包为 `@fluidkit/core@2.0.0`，官方源码参考 `fb77c28`。
 
 建议将 **现有玻璃组件与自定义交互** 作为迁移范围，优先替换工具栏、按钮、菜单、设置开关、图片查看器工具栏及两个拖动面板。**菜单折射、两处渐进模糊、移动端长按预览** 需要单独确认效果和交互是否达标，再决定是否替换对应实现和卸载 `glassy-liquid`。截至文末「编辑器工具栏菜单改用 Liquid Blur 与 Motion」一节，编辑器工具栏菜单、分享浮层和 Tabs 已改用 FluidKit，剩余项见该节。轻羽使用 Vite、TypeScript 和原生 DOM，接入 `@fluidkit/core` 即可。FluidKit 的核心能力是材质、动效和手势，菜单内容、表单语义、业务状态及原生窗口仍由轻羽承载。[官方 Core 文档](https://fluidkit.mogilnikov.dev/core) · [官方源码](https://github.com/mikhailmogilnikov/fluid-kit/tree/fb77c28fceb06e9ecfbcfbd7aee856c3705e37e2) · [npm 2.0.0](https://www.npmjs.com/package/@fluidkit/core/v/2.0.0)
 

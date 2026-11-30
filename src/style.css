@@ -148,7 +148,7 @@ body[data-sync-busy='true'] .statusbar #word-count { display: none; }
 html[data-mobile] .editor-history-notice { bottom: max(64px, var(--safe-area-bottom)); }
 html[data-mobile] body.keyboard-open .editor-history-notice { bottom: 12px; }
 html[data-mobile] .editor-history-notice button { min-height: 44px; }
-/* 对照 Pinto 键盘上方的快捷栏：格式胶囊 216×48、收键盘按钮 48 px 圆，都是白底、无描边，
+/* 键盘上方的快捷栏：格式胶囊 216×48、收键盘按钮 48 px 圆，都是白底、无描边，
    阴影和顶部工具栏一样向四周柔和扩散。外层不能裁切，否则阴影会被截掉，横向滚动放到胶囊里面。 */
 /* 浅色用纸色，深色时纸色是纯黑，按钮会融进背景，改用抬高一级的行底色。 */
 :root { --toolbar-button-fill: var(--paper); }
@@ -477,7 +477,7 @@ html[data-mobile] :is(input, textarea, [contenteditable]:not([contenteditable=fa
 .note-history[data-compact] .history-detail[data-current] .history-restore { display: none; }
 .note-history[data-compact] .history-detail:not([data-current]):has(.history-restore:not([hidden])) { padding-bottom: 60px; }
 
-/* 已分享标记，对照 Pinto ShareLinkChrome.marker：标题栏下沿往下 10px、右侧 14px，
+/* 已分享标记：标题栏下沿往下 10px、右侧 14px，
    胶囊最小高 24px、左右内边距 9px，caption 字号加 medium 字重，次要文字色配三级填充。 */
 #note-share-marker {
   position: absolute; top: calc(100% + 10px); right: 14px; z-index: 3;
@@ -491,7 +491,7 @@ html[data-mobile] :is(input, textarea, [contenteditable]:not([contenteditable=fa
 #note-share-marker:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); }
 #note-share-marker:active { background: color-mix(in srgb, var(--ink) 14%, transparent); }
 #note-share-marker:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-/* 分享操作的提示出现时先让开，和 Pinto 有反馈时隐藏标记一致。 */
+/* 分享操作的提示出现时先让开，有反馈时隐藏标记。 */
 body:has(.share-web-notice) #note-share-marker { opacity: 0; pointer-events: none; }
 /* 手机档对应 iOS 的 caption（12pt）。 */
 #app-shell[data-mobile-page] #note-share-marker { font-size: 12px; }

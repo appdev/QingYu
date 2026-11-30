@@ -23,9 +23,9 @@
 :root[data-mobile] {
   --ink: var(--mobile-ink);
   --muted: var(--mobile-muted);
-  /* Pinto 在 iOS 上用暖色的次要填充（Palette.soft），桌面才是中性灰。 */
+  /* iOS 上用暖色的次要填充，桌面才是中性灰。 */
   --sand: var(--mobile-sand);
-  /* 输入框描边和禁用按钮也换成 Pinto iOS 的暖棕。 */
+  /* 输入框描边和禁用按钮也换成 iOS 的暖棕。 */
   --field-hairline: var(--mobile-field-hairline);
   --button-disabled: var(--mobile-button-disabled);
   --button-disabled-ink: var(--mobile-button-disabled-ink);

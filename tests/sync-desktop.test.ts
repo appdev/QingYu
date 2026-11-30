@@ -9,8 +9,8 @@ vi.hoisted(() => {
 });
 
 // The isolated QA desktop app must have synced the same test prefix with the suffix "-app" first.
-it.skipIf(!process.env.MIAOYAN_S3_CONFIG || !process.env.MIAOYAN_S3_DESKTOP)('receives the actual desktop library and publishes a second-client edit', async () => {
-  const config = JSON.parse(await readFile(process.env.MIAOYAN_S3_CONFIG!, 'utf8')); config.prefix += '-app';
+it.skipIf(!process.env.QINGYU_S3_CONFIG || !process.env.QINGYU_S3_DESKTOP)('receives the actual desktop library and publishes a second-client edit', async () => {
+  const config = JSON.parse(await readFile(process.env.QINGYU_S3_CONFIG!, 'utf8')); config.prefix += '-app';
   setRequestHandler(async request => {
     if (new URL(request.url).origin !== new URL(config.endpoint).origin) throw new Error('Unexpected test origin');
     const response = await fetch(request.url, { method: request.method, headers: request.headers, body: request.body,
@@ -25,7 +25,7 @@ it.skipIf(!process.env.MIAOYAN_S3_CONFIG || !process.env.MIAOYAN_S3_DESKTOP)('re
   let value = JSON.stringify(initial);
   const book = new Notebook({ getItem: () => value, setItem: (_key, next) => { value = next; } }, '');
   await syncNotebook(book, config);
-  const guide = book.data.notes.find(note => note.id !== 'desktop-witness' && (note.source.startsWith('# 轻羽 Markdown 语法指南') || note.source.startsWith('# 妙言 Markdown 语法指南')));
+  const guide = book.data.notes.find(note => note.id !== 'desktop-witness' && note.source.startsWith('# 轻羽 Markdown 语法指南'));
   expect(guide).toBeDefined(); expect(book.data.notes).toHaveLength(2);
   book.select(guide!.id);
   if (!book.current.source.includes('来自第二客户端的同步验证')) book.save(book.current.source + '\n\n来自第二客户端的同步验证。\n');

@@ -9,7 +9,7 @@ import {
 } from 'lucide';
 import { markdownCalloutDefinitions, markdownCalloutTypeOrder, type MarkdownCalloutType } from './vendor/markra/shared/markdown-callout';
 
-// 命令的顺序、别名和快捷键照 Pinto 的 SlashCommands.swift。
+// 斜杠命令的顺序、别名和快捷键定义。
 const specs = [
   { id: 'title', label: '标题', name: 'title', icon: Heading1, aliases: ['h1', 'heading 1'], keys: 'Shift-Mod-T' },
   { id: 'heading', label: '二级标题', name: 'heading', icon: Heading2, aliases: ['h2', 'heading 2'], keys: 'Shift-Mod-H' },

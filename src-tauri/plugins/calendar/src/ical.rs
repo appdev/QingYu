@@ -24,10 +24,10 @@ pub fn encode(event: &CalendarEvent) -> String {
     let mut lines = vec![
         "BEGIN:VCALENDAR".into(),
         "VERSION:2.0".into(),
-        "PRODID:-//MiaoYan Editor//Calendar//ZH".into(),
+        "PRODID:-//QingYu//Calendar//ZH".into(),
         "CALSCALE:GREGORIAN".into(),
         "BEGIN:VEVENT".into(),
-        format!("UID:{}@miaoyan.editor", uuid::Uuid::new_v4()),
+        format!("UID:{}@qingyu.editor", uuid::Uuid::new_v4()),
         format!("DTSTAMP:{}", date(now)),
         format!("DTSTART:{}", date(event.start_ms)),
         format!("DTEND:{}", date(event.end_ms)),

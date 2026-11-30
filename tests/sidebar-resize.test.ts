@@ -7,7 +7,7 @@ afterEach(() => { document.body.replaceChildren(); localStorage.clear(); vi.unst
 
 it('keeps saved widths when release CSS removes the initial default body margin', () => {
   vi.stubGlobal('innerWidth', 1120); vi.stubGlobal('devicePixelRatio', 2);
-  localStorage.setItem('miaoyan-editor.sidebar-size.v1', JSON.stringify({ folders: 292, notes: 360, columns: 'all' }));
+  localStorage.setItem('qingyu.sidebar-size.v1', JSON.stringify({ folders: 292, notes: 360, columns: 'all' }));
   document.body.innerHTML = '<div id="app-shell"><section><div id="folder-resizer"></div></section><section><div id="notes-resizer"></div></section></div>';
   const shell = document.querySelector<HTMLElement>('#app-shell')!;
   let clientWidth = 1104;
@@ -19,15 +19,15 @@ it('keeps saved widths when release CSS removes the initial default body margin'
   resizing.update();
   expect(shell.style.getPropertyValue('--folder-width')).toBe('292px');
   expect(shell.style.getPropertyValue('--notes-width')).toBe('360px');
-  expect(JSON.parse(localStorage.getItem('miaoyan-editor.sidebar-size.v1')!)).toEqual({ version: 3, folders: 292, notes: 360, columns: 'all' });
+  expect(JSON.parse(localStorage.getItem('qingyu.sidebar-size.v1')!)).toEqual({ version: 3, folders: 292, notes: 360, columns: 'all' });
   expect(error).not.toHaveBeenCalled();
 });
 
 it('starts external directory windows with the list hidden and remembers its width separately', () => {
   vi.stubGlobal('innerWidth', 1120); vi.stubGlobal('devicePixelRatio', 2);
   const library = JSON.stringify({ folders: 200, notes: 300, columns: 'all' });
-  localStorage.setItem('miaoyan-editor.sidebar-size.v1', library);
-  localStorage.setItem('miaoyan-editor.sidebar-size.external.v1', JSON.stringify({ folders: 280, notes: 340, columns: 'all' }));
+  localStorage.setItem('qingyu.sidebar-size.v1', library);
+  localStorage.setItem('qingyu.sidebar-size.external.v1', JSON.stringify({ folders: 280, notes: 340, columns: 'all' }));
   document.body.innerHTML = '<div id="app-shell"><section><div id="folder-resizer"></div></section><section><div id="notes-resizer"></div></section></div>';
   const shell = document.querySelector<HTMLElement>('#app-shell')!;
   let layout: SidebarLayout = { columns: 'note', unfolding: false };
@@ -39,7 +39,7 @@ it('starts external directory windows with the list hidden and remembers its wid
   resizing.update();
   expect(shell.style.getPropertyValue('--folder-width')).toBe('0px');
   expect(shell.style.getPropertyValue('--notes-width')).toBe('340px');
-  expect(localStorage.getItem('miaoyan-editor.sidebar-size.v1')).toBe(library);
+  expect(localStorage.getItem('qingyu.sidebar-size.v1')).toBe(library);
 });
 
 it('keeps the folders collapsed until the captured drag ends and retains remembered widths', () => {
@@ -49,7 +49,7 @@ it('keeps the folders collapsed until the captured drag ends and retains remembe
   expect(captured()).toBe(true);
   pointer(shell, 'pointerup', 500);
   expect(captured()).toBe(false);
-  expect(JSON.parse(localStorage.getItem('miaoyan-editor.sidebar-size.v1')!)).toEqual({ version: 3, folders: 292, notes: 360, columns: 'list' });
+  expect(JSON.parse(localStorage.getItem('qingyu.sidebar-size.v1')!)).toEqual({ version: 3, folders: 292, notes: 360, columns: 'list' });
   expect(shell.style.getPropertyValue('--folder-width')).toBe('0px');
   expect(shell.style.getPropertyValue('--notes-width')).toBe('360px');
   apply({ columns: 'all', unfolding: false });
@@ -65,7 +65,7 @@ it('can cancel a collapsed drag without overwriting its widths or layout', () =>
   expect(shell.style.getPropertyValue('--folder-width')).toBe('292px');
   expect(shell.style.getPropertyValue('--notes-width')).toBe('360px');
   expect(captured()).toBe(false);
-  expect(JSON.parse(localStorage.getItem('miaoyan-editor.sidebar-size.v1')!)).toEqual({ version: 3, folders: 292, notes: 360, columns: 'all' });
+  expect(JSON.parse(localStorage.getItem('qingyu.sidebar-size.v1')!)).toEqual({ version: 3, folders: 292, notes: 360, columns: 'all' });
 });
 
 it('keeps the note list visible and shrinks the folder column once the list reaches its minimum', () => {
@@ -78,12 +78,12 @@ it('keeps the note list visible and shrinks the folder column once the list reac
   expect(shell.style.getPropertyValue('--folder-width')).toBe('248px');
   expect(shell.style.getPropertyValue('--notes-width')).toBe('297px');
   pointer(shell, 'pointerup', 271);
-  expect(JSON.parse(localStorage.getItem('miaoyan-editor.sidebar-size.v1')!)).toEqual({ version: 3, folders: 248, notes: 297, columns: 'all' });
+  expect(JSON.parse(localStorage.getItem('qingyu.sidebar-size.v1')!)).toEqual({ version: 3, folders: 248, notes: 297, columns: 'all' });
 });
 
 function startDrag(kind: 'folders' | 'notes') {
   vi.stubGlobal('innerWidth', 1120); vi.stubGlobal('devicePixelRatio', 2);
-  localStorage.setItem('miaoyan-editor.sidebar-size.v1', JSON.stringify({ folders: 292, notes: 360, columns: 'all' }));
+  localStorage.setItem('qingyu.sidebar-size.v1', JSON.stringify({ folders: 292, notes: 360, columns: 'all' }));
   document.body.innerHTML = '<div id="app-shell"><section><div id="folder-resizer"></div></section><section><div id="notes-resizer"></div></section></div>';
   const shell = document.querySelector<HTMLElement>('#app-shell')!;
   let captured = false, layout: SidebarLayout = { columns: 'all', unfolding: false };

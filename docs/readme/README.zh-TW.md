@@ -50,4 +50,4 @@ npm run tauri dev
 
 ## 授權條款
 
-[GPL-3.0](../../LICENSE) · 第三方元件各自適用原有的授權條款。 [MiaoYan](../../public/miaoyan/LICENSE) · [Markra](../../src/vendor/markra/LICENSE) · [MDSync](../../src/vendor/mdsync/LICENSE)
+[GPL-3.0](../../LICENSE) · 第三方元件各自適用原有的授權條款。 [MiaoYan](../../public/preview/LICENSE) · [Markra](../../src/vendor/markra/LICENSE) · [MDSync](../../src/vendor/mdsync/LICENSE)

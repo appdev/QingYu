@@ -154,7 +154,7 @@ export function mountSettings(root: HTMLElement, syncSource: SyncClient | undefi
   function select(section?: SettingsSection, focus = false) {
     clearSearch();
     if (section === 'sync') { if (!sync || serverLibrary) section = 'storage'; }
-    else if (!section || !pages.has(section)) section = mobile ? undefined : 'general';
+    else if (!section || !pages.has(section)) section = mobile ? undefined : (pages.has('account') ? 'account' : 'general');
     if (!mobile && section && section !== trail[position]) {
       trail.splice(position + 1, trail.length, section);
       position++;
@@ -1242,6 +1242,6 @@ export function mountSettings(root: HTMLElement, syncSource: SyncClient | undefi
   const nativeError = (event: Event) => error((event as CustomEvent<string>).detail);
   window.addEventListener('settings-error', nativeError);
   updateControls(); if (preferences.error) error(preferences.error);
-  if (!mobile) { tabIndicator = mountTabIndicator(navigation); select('general'); }
+  if (!mobile) { tabIndicator = mountTabIndicator(navigation); select(); }
   return { select, loaded, destroy() { disposed = true; glisseSlider?.destroy(); switchConfirmation?.close('cancel'); passwordDialog?.close(); accountPanel?.destroy(); for (const choice of choices) choice.destroy(); for (const toggle of glassToggles) toggle.destroy(); tabIndicator?.destroy(); recorder?.destroy(); if (locationListener) window.removeEventListener('focus', locationListener); unsubscribe(); unsubscribeSync(); window.removeEventListener('ui-language-change', updateControls); window.removeEventListener('settings-error', nativeError); window.removeEventListener('focus', refreshOnFocus); root.removeEventListener('keydown', navigateHistory); root.replaceChildren(); } };
 }

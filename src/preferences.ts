@@ -2,7 +2,7 @@ import { themeNames, themePalette, type Theme } from './themes';
 import { dailyTitleStyles, type DailyNoteSettings } from './daily-note';
 import { isAppLanguage, type AppLanguage } from './vendor/markra/shared/i18n';
 
-export const preferencesKey = 'miaoyan-editor.preferences.v1';
+export const preferencesKey = 'qingyu.preferences.v1';
 export const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
 export const sizes = [12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28] as const;
 // 桌面正文字号 15–24pt。以前存的 13、14 读取时会被抬到 15。
@@ -15,7 +15,7 @@ export type Preferences = DailyNoteSettings & {
   theme: Theme;
   buttonDisplay: 'always' | 'hover';
   alwaysOnTop: boolean;
-  /** 桌面上在菜单栏（Windows 通知区域、Linux 托盘）显示轻羽，和 Pinto 一样默认打开。 */
+  /** 桌面上在菜单栏（Windows 通知区域、Linux 托盘）显示轻羽，默认打开。 */
   menuBar: boolean;
   sortCheckedItems: boolean;
   todayOpenOnLaunch: boolean;

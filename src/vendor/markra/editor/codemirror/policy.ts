@@ -134,7 +134,7 @@ export const revealActiveLine: RevealPolicy = ({
       state,
       from,
       to,
-      scope === "line" || scope === "heading",
+      scope === "line" || scope === "heading" || scope === "node-boundary",
     )
   ) {
     return true;
@@ -150,7 +150,13 @@ export const revealActiveLine: RevealPolicy = ({
     );
   }
 
-  if (scope === "node" || scope === "node-boundary") {
+  if (scope === "node-boundary") {
+    return cursors.some(
+      (selection) => selection.head >= from && selection.head < to,
+    );
+  }
+
+  if (scope === "node") {
     const includeCursorBoundaries = codeMirrorVimNormalModeActive(view);
     // A Vim block cursor targets the source character at its document
     // position. Reveal boundary delimiters so destructive commands never act

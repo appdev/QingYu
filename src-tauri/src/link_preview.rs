@@ -54,7 +54,7 @@ fn public_ip(ip: IpAddr) -> bool {
     }
 }
 
-fn public_target(url: &Url) -> bool {
+pub(crate) fn public_target(url: &Url) -> bool {
     if !matches!(url.scheme(), "http" | "https")
         || url.port().is_some()
         || !url.username().is_empty()
@@ -72,7 +72,7 @@ fn public_target(url: &Url) -> bool {
     host.contains('.') && !host.ends_with(".local") && !host.ends_with(".localhost")
 }
 
-struct PublicDns;
+pub(crate) struct PublicDns;
 
 impl Resolve for PublicDns {
     fn resolve(&self, name: Name) -> Resolving {

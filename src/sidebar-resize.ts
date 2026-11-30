@@ -2,7 +2,7 @@ import { fitSidebarSizes, restoreSidebarSizes, sidebarLimits, type SidebarLayout
 
 export function setupSidebarResize(shell: HTMLElement, getLayout: () => SidebarLayout, applyLayout: (layout: SidebarLayout) => void, error: (message: string) => void, external = false,
   getPreferredColumns = () => getLayout().columns) {
-  const key = external ? 'miaoyan-editor.sidebar-size.external.v1' : 'miaoyan-editor.sidebar-size.v1';
+  const key = external ? 'qingyu.sidebar-size.external.v1' : 'qingyu.sidebar-size.v1';
   let stored = '';
   let saved: ReturnType<typeof restoreSidebarSizes>;
   try { stored = localStorage.getItem(key) ?? ''; saved = restoreSidebarSizes(JSON.parse(stored || 'null')); }

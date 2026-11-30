@@ -6,8 +6,7 @@ edition = "2021"
 default-run = "qingyu"
 
 [lib]
-# Keep the native library name used by the existing Android JNI bridge.
-name = "miaoyan_editor_lib"
+name = "qingyu_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [[bin]]

@@ -1174,7 +1174,7 @@ const tableEdgeSelection = ViewPlugin.fromClass(class {
     const table = tableNodeAt(view.state, doc.line(line.number - 2).to, -1);
     if (!table || !renderedTableAt(view, table.from)) return false;
     // Removing this break could turn the following paragraph into another GFM row.
-    // Like Pinto, the first press marks the table and the next one removes it.
+    // The first press marks the table and the next one removes it.
     this.selectBelow(table, true, true, true);
     return true;
   }

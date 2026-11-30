@@ -51,8 +51,8 @@ it('localizes app-owned sync message headers and preserves paths, HTTP diagnosti
     expect(localizeSyncError('S3 网络请求失败：ECONNRESET' + body)).toContain(
       '\n<Error>AccessDenied ' + workflowText('[已隐藏]', 'fr') + '</Error>');
     expect(localizeSyncError('ECONNRESET')).toBe('Échec de la synchronisation : ECONNRESET');
-    expect(localizeSyncError('Failed to read "miaoyan-key.json" (HTTP 403): <Error>Denied</Error>')).toBe(
-      'Impossible de lire « miaoyan-key.json » (HTTP 403)\n<Error>Denied</Error>');
+    expect(localizeSyncError('Failed to read "qingyu-key.json" (HTTP 403): <Error>Denied</Error>')).toBe(
+      'Impossible de lire « qingyu-key.json » (HTTP 403)\n<Error>Denied</Error>');
     expect(localizeStatus('写入测试失败（HTTP 403）' + body + '\n清理测试文件失败（HTTP 403）' + body)).toBe(
       workflowText('写入测试', 'fr') + ' échoué (HTTP 403)' + body + '\n'
       + workflowText('清理测试文件', 'fr') + ' échoué (HTTP 403)' + body);

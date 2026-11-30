@@ -61,7 +61,7 @@ fn interrupted_permanent_delete_restores_the_uncommitted_trash_file() {
     fs::write(root.join(from), &bytes).unwrap();
     let store = DiskLibrary::open(root.into(), None).unwrap();
     let note_id = store.data.notes[0].id.clone();
-    let stage = format!(".miaoyan/staged-{}", id());
+    let stage = format!(".qingyu/staged-{}", id());
     let operation = Operation::Purge {
         from: from.into(),
         staged: stage.clone(),
@@ -160,20 +160,10 @@ fn directory_access_checks_parents_without_creating_a_missing_library() {
 }
 
 #[test]
-fn renamed_default_library_reuses_existing_notes_without_moving_them() {
+fn default_library_directory_uses_qingyu_folder() {
     let documents = tempfile::tempdir().unwrap();
     let current = documents.path().join("QingYu");
-    let legacy = documents.path().join("MiaoYan Editor");
     assert_eq!(default_library_directory(documents.path().into()), current);
-    fs::create_dir(&legacy).unwrap();
-    fs::write(legacy.join("existing.md"), "keep my notes").unwrap();
-    assert_eq!(default_library_directory(documents.path().into()), legacy);
-    fs::create_dir(&current).unwrap();
-    assert_eq!(default_library_directory(documents.path().into()), current);
-    assert_eq!(
-        fs::read_to_string(legacy.join("existing.md")).unwrap(),
-        "keep my notes"
-    );
 }
 
 #[test]
@@ -428,7 +418,7 @@ fn creates_uuid_file_and_names_from_filename_not_markdown() {
     assert_eq!(open(temp.path()).data.notes[0].source, note.source);
 }
 #[test]
-fn namehelper_conflicts_and_character_mapping_match_miaoyan() {
+fn namehelper_conflicts_and_character_mapping_work() {
     let temp = tempfile::tempdir().unwrap();
     let mut store = open(temp.path());
     assert_eq!(
@@ -604,7 +594,7 @@ fn migration_preserves_sources_and_does_not_overwrite_existing_files() {
     assert_eq!(store.data.notes.len(), 2);
     assert!(temp
         .path()
-        .join(".miaoyan/localStorage-backup.json")
+        .join(".qingyu/localStorage-backup.json")
         .exists());
     assert_eq!(
         DiskLibrary::open(temp.path().into(), Some(store.data.clone()))
@@ -619,7 +609,7 @@ fn migration_preserves_sources_and_does_not_overwrite_existing_files() {
 fn interrupted_creation_rolls_back_only_its_own_file() {
     let temp = tempfile::tempdir().unwrap();
     let store = open(temp.path());
-    let stage_name = format!(".miaoyan/staged-{}", id());
+    let stage_name = format!(".qingyu/staged-{}", id());
     let staged = stage_name.as_str();
     fs::write(temp.path().join(staged), b"pending").unwrap();
     let operation = Operation::Create {
@@ -648,7 +638,7 @@ fn interrupted_creation_rolls_back_only_its_own_file() {
     let store = open(temp.path());
     assert!(store.data.notes.is_empty());
     assert!(!temp.path().join("pending.md").exists());
-    let staged = ".miaoyan/foreign-stage";
+    let staged = ".qingyu/foreign-stage";
     fs::write(temp.path().join(staged), b"same").unwrap();
     fs::write(temp.path().join("foreign.md"), b"same").unwrap();
     let operation = Operation::Create {

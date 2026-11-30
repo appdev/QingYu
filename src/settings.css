@@ -398,8 +398,9 @@
   position: fixed; box-sizing: border-box; border: 0; border-radius: 28px; padding: 26px 26px 22px;
   width: min(370px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
   background: var(--card); color: var(--ink); box-shadow: 0 20px 64px var(--shadow-modal); text-align: center;
-  overflow: auto; overscroll-behavior: contain;
+  overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none;
 }
+.client-sign-in::-webkit-scrollbar { display: none; }
 .client-sign-in::backdrop { background: var(--overlay); }
 /* 平板：居中弹窗，键盘弹起时在键盘上方的区域里居中。 */
 .settings-mobile .client-sign-in {
@@ -438,6 +439,27 @@
 }
 .client-sign-in form { display: grid; gap: 20px; }
 .settings-mobile .client-sign-in form { gap: 20px; }
+/* 窗口太矮或键盘弹起时先收紧留白、间距和图标，尽量一屏放下；放不下也只是能滚，不显示滚动条。 */
+@media (max-height: 560px) {
+  .settings .client-sign-in { --client-mark-size: 36px; padding-block: 18px 14px; }
+  .settings.settings-mobile .client-sign-in { --client-mark-size: 44px; --client-field-height: 44px; }
+  .settings .client-sign-in form { gap: 12px; }
+  .settings .client-sign-in fieldset { gap: 10px; }
+  .settings .client-sign-in header img { margin-bottom: 8px; }
+}
+@media (max-height: 560px) and (width < 780px) {
+  .settings.settings-mobile .client-sign-in { padding-bottom: calc(14px + var(--safe-area-bottom)); }
+}
+.settings.settings-mobile .client-sign-in[data-keyboard] {
+  --client-mark-size: 44px; --client-field-height: 44px; padding-top: 18px; padding-bottom: 14px;
+  & form { gap: 12px; }
+  & fieldset { gap: 10px; }
+  & header img { margin-bottom: 8px; }
+}
+/* 太窄时左右留白也收一点。 */
+@media (max-width: 400px) {
+  .settings .client-sign-in { padding-inline: 16px; }
+}
 .client-sign-in header img { display: block; width: var(--client-mark-size); height: var(--client-mark-size); margin: 0 auto 12px; }
 .client-sign-in h2 { margin: 0; font-size: 19px; }
 /* 标题：title3 粗体、正文色，不跟设置分组标题的灰色。 */
@@ -460,7 +482,7 @@
 .settings-mobile .client-sign-in fieldset { gap: 14px; }
 /* 第二步邮箱框不显示，但留在表单里，方便系统密码管理器配对账号。 */
 .client-sign-in[data-step=password] [name=username] {
-  position: absolute; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none;
+  position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none;
 }
 .settings .client-sign-in input:not([type=checkbox]) {
   box-sizing: border-box; width: 100%; min-width: 0; height: var(--client-field-height, 36px); padding: 0 12px;
