@@ -283,6 +283,9 @@ html.darkmode #memo-pane { --memo-card: var(--card, var(--paper)); }
     background: color-mix(in srgb, var(--memo-card) 82%, transparent); -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6);
     color: var(--muted); font: 16px var(--font); text-align: start; cursor: text;
   }
+  @media (prefers-reduced-transparency: reduce) {
+    & .memo-dock { background: var(--memo-card); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
   & .memo-dock[data-draft] { color: var(--ink); }
   & .memo-dock-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   & .memo-dock svg { flex: none; width: 20px; height: 20px; color: var(--brand); }

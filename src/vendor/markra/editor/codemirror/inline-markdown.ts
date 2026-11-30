@@ -53,6 +53,7 @@ export interface InlineMarkdownRenderOptions {
 }
 
 interface InlineMarkdownRenderContext {
+  readonly inLink?: boolean;
   readonly mathMacros: MarkraMathMacros;
   readonly mathRanges: readonly MarkraMathRange[];
   readonly options: InlineMarkdownRenderOptions;
@@ -347,7 +348,10 @@ function renderLink(
 ) {
   const children = childNodes(node);
   const marks = children.filter((child) => child.name === "LinkMark");
-  const url = children.find((child) => child.name === "URL");
+  const openingDestination = marks[2];
+  const url = openingDestination
+    ? children.find((child) => child.name === "URL" && child.from >= openingDestination.to)
+    : undefined;
   const labelFrom = marks[0]?.to;
   const labelTo = marks[1]?.from;
   if (labelFrom === undefined || labelTo === undefined || !url) {
@@ -371,7 +375,7 @@ function renderLink(
     node,
     labelFrom,
     labelTo,
-    context,
+    { ...context, inLink: true },
   );
   parent.appendChild(element);
   if (href) {
@@ -424,7 +428,10 @@ function renderImage(
 ) {
   const children = childNodes(node);
   const marks = children.filter((child) => child.name === "LinkMark");
-  const url = children.find((child) => child.name === "URL");
+  const openingDestination = marks[2];
+  const url = openingDestination
+    ? children.find((child) => child.name === "URL" && child.from >= openingDestination.to)
+    : undefined;
   const labelFrom = marks[0]?.to;
   const labelTo = marks[1]?.from;
   if (labelFrom === undefined || labelTo === undefined || !url) {
@@ -523,6 +530,10 @@ function renderNode(
       return;
     case "Autolink":
     case "URL":
+      if (context.inLink) {
+        appendText(parent, source, from, to, context, null);
+        return;
+      }
       renderAutolink(parent, ownerDocument, source, node, context);
       return;
     case "HardBreak":

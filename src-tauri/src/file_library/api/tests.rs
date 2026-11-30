@@ -79,7 +79,7 @@ async fn mcp_reuses_read_write_access_and_document_versions() {
     let read = rpc(Some(READ_TOKEN), "tools/list", json!({})).await.2;
     assert_eq!(read["result"]["tools"].as_array().unwrap().len(), 3);
     let write = rpc(Some(TOKEN), "tools/list", json!({})).await.2;
-    assert_eq!(write["result"]["tools"].as_array().unwrap().len(), 5);
+    assert_eq!(write["result"]["tools"].as_array().unwrap().len(), 7);
     let create = json!({"name":"create_note","arguments":{"folderId":"default","title":"回归 MCP","source":"# 文本"}});
     let forbidden = rpc(Some(READ_TOKEN), "tools/call", create.clone()).await.2;
     assert_eq!(forbidden["result"]["isError"], true);
@@ -111,6 +111,173 @@ async fn mcp_reuses_read_write_access_and_document_versions() {
         fs::read_to_string(dir.path().join(path)).unwrap(),
         "新版正文"
     );
+}
+
+#[tokio::test]
+async fn mcp_creates_folders_and_memos() {
+    let (dir, _, app) = fixture();
+    let rpc = |token, method, params| {
+        call(
+            &app,
+            "POST",
+            "/mcp",
+            token,
+            json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}),
+            None,
+        )
+    };
+    let make_folder = json!({"name":"create_folder","arguments":{"name":"轻羽开发"}});
+    let forbidden = rpc(Some(READ_TOKEN), "tools/call", make_folder.clone()).await.2;
+    assert_eq!(forbidden["result"]["isError"], true);
+
+    let created = rpc(Some(TOKEN), "tools/call", make_folder.clone()).await.2;
+    let folder = &created["result"]["structuredContent"];
+    assert_eq!(folder["name"], "轻羽开发");
+    assert_eq!(folder["path"], "轻羽开发");
+    assert_eq!(folder["parentId"], "default");
+    assert!(dir.path().join("轻羽开发").is_dir());
+
+    let dup = rpc(Some(TOKEN), "tools/call", make_folder).await.2;
+    assert_eq!(dup["result"]["isError"], true);
+    assert!(dup["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("folder_exists (409)"));
+
+    let nested = rpc(
+        Some(TOKEN),
+        "tools/call",
+        json!({"name":"create_folder","arguments":{"name":"埋点记录","parentId":folder["id"]}}),
+    )
+    .await
+    .2;
+    let sub = &nested["result"]["structuredContent"];
+    assert_eq!(sub["path"], "轻羽开发/埋点记录");
+    assert_eq!(sub["parentId"], folder["id"]);
+    assert!(dir.path().join("轻羽开发/埋点记录").is_dir());
+
+    let make_memo = json!({"name":"create_memo","arguments":{"source":"第一条随记 #开发"}});
+    let memo_forbidden = rpc(Some(READ_TOKEN), "tools/call", make_memo.clone()).await.2;
+    assert_eq!(memo_forbidden["result"]["isError"], true);
+
+    let memo1 = rpc(Some(TOKEN), "tools/call", make_memo).await.2;
+    let memo1_note = &memo1["result"]["structuredContent"];
+    assert_eq!(memo1_note["source"], "第一条随记 #开发");
+    assert!(memo1_note["path"].as_str().unwrap().starts_with("随记/"));
+    assert!(dir.path().join("随记").is_dir());
+    assert_eq!(
+        fs::read_to_string(dir.path().join(memo1_note["path"].as_str().unwrap())).unwrap(),
+        "第一条随记 #开发"
+    );
+
+    let memo2 = rpc(
+        Some(TOKEN),
+        "tools/call",
+        json!({"name":"create_memo","arguments":{"source":"第二条随记","title":"2026-11-30 自定义","pinned":true}}),
+    )
+    .await
+    .2;
+    let memo2_note = &memo2["result"]["structuredContent"];
+    assert_eq!(memo2_note["folderId"], memo1_note["folderId"]);
+    assert_eq!(memo2_note["path"], "随记/2026-11-30 自定义.md");
+}
+
+#[tokio::test]
+async fn mcp_trash_note_is_disabled_by_default_and_moves_notes_and_memos_to_trash_when_enabled() {
+    let (dir, state, app) = fixture();
+    let rpc = |token, method, params| {
+        call(
+            &app,
+            "POST",
+            "/mcp",
+            token,
+            json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}),
+            None,
+        )
+    };
+    let memo = rpc(
+        Some(TOKEN),
+        "tools/call",
+        json!({"name":"create_memo","arguments":{"source":"待删除随记"}}),
+    )
+    .await
+    .2;
+    let memo_id = memo["result"]["structuredContent"]["id"].as_str().unwrap().to_owned();
+    let memo_version = memo["result"]["structuredContent"]["version"].as_str().unwrap().to_owned();
+
+    // Disabled by default: trash_note is hidden from tools/list and rejected on tools/call.
+    let list_disabled = rpc(Some(TOKEN), "tools/list", json!({})).await.2;
+    assert!(!list_disabled["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|tool| tool["name"] == "trash_note"));
+    let denied = rpc(
+        Some(TOKEN),
+        "tools/call",
+        json!({"name":"trash_note","arguments":{"id":memo_id,"version":memo_version}}),
+    )
+    .await
+    .2;
+    assert_eq!(denied["result"]["isError"], true);
+    assert!(denied["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("delete_disabled (403)"));
+
+    // Enable delete permission dynamically.
+    state.allow_delete.store(true, Ordering::Relaxed);
+    let list_enabled = rpc(Some(TOKEN), "tools/list", json!({})).await.2;
+    assert!(list_enabled["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|tool| tool["name"] == "trash_note"));
+
+    // Read-only token still cannot trash.
+    let ro_denied = rpc(
+        Some(READ_TOKEN),
+        "tools/call",
+        json!({"name":"trash_note","arguments":{"id":memo_id}}),
+    )
+    .await
+    .2;
+    assert_eq!(ro_denied["result"]["isError"], true);
+
+    // Wrong version fails with 412.
+    let stale = rpc(
+        Some(TOKEN),
+        "tools/call",
+        json!({"name":"trash_note","arguments":{"id":memo_id,"version":"stale"}}),
+    )
+    .await
+    .2;
+    assert!(stale["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("version_conflict (412)"));
+
+    // Trashing the memo moves it to Trash and removes it from active reads.
+    let trashed = rpc(
+        Some(TOKEN),
+        "tools/call",
+        json!({"name":"trash_note","arguments":{"id":memo_id,"version":memo_version}}),
+    )
+    .await
+    .2;
+    assert_eq!(trashed["result"]["structuredContent"]["trashed"], true);
+    assert!(!dir
+        .path()
+        .join(memo["result"]["structuredContent"]["path"].as_str().unwrap())
+        .exists());
+    let read_after = rpc(
+        Some(TOKEN),
+        "tools/call",
+        json!({"name":"read_note","arguments":{"id":memo_id}}),
+    )
+    .await
+    .2;
+    assert_eq!(read_after["result"]["isError"], true);
 }
 
 #[tokio::test]

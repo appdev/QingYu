@@ -190,6 +190,19 @@ describe('note context operations', () => {
 });
 
 describe('sidebar document information', () => {
+  it('defaults to newest creation first for sorting and date grouping', () => {
+    const book = new Notebook(storage(), '# 笔记');
+    const first = book.current;
+    book.data.notes = [
+      { ...first, id: 'older', createdAt: +new Date(2025, 0, 1), updatedAt: +new Date(2026, 1, 1) },
+      { ...first, id: 'newer', createdAt: +new Date(2026, 0, 1), updatedAt: +new Date(2026, 0, 1) },
+      { ...first, id: 'pinned', pinned: true, createdAt: +new Date(2024, 0, 1) },
+    ];
+    expect(visibleNotes(book.data, null, '').map(note => note.id)).toEqual(['pinned', 'newer', 'older']);
+    expect(groupNotes(book.data.notes, undefined, new Date(2026, 5, 1)).map(group => [group.year, group.notes.map(note => note.id)]))
+      .toEqual([[0, ['pinned']], [2026, ['newer']], [2025, ['older']]]);
+  });
+
   it('keeps pinned notes first and sorts equal titles by latest edit in either direction', () => {
     const book = new Notebook(storage(), '# 笔记');
     const first = book.current;
@@ -219,12 +232,13 @@ describe('sidebar document information', () => {
         { ...first, id: 'pinned-new', pinned: true, updatedAt: new Date(2026, 10, 11).getTime() },
         { ...first, id: 'future', updatedAt: new Date(2027, 0, 1).getTime() },
       ];
-      expect(groupNotes(notes).map(g => [g.label, g.notes.map(n => n.id)])).toEqual([
+      const order = { key: 'updatedAt', reverse: false, grouped: true } as const;
+      expect(groupNotes(notes, order).map(g => [g.label, g.notes.map(n => n.id)])).toEqual([
         ['置顶', ['pinned-new', 'pinned-old']], ['今天', ['future']], ['4月', ['april']],
         ['2月', ['february-a', 'february-b']], ['2025/11', ['last-november']], ['2025/10', ['last-october']],
       ]);
       vi.setSystemTime(new Date(2027, 0, 1));
-      expect(groupNotes(notes).map(g => g.label)).toEqual(['置顶', '今天', '2026/4', '2026/2', '2025/11', '2025/10']);
+      expect(groupNotes(notes, order).map(g => g.label)).toEqual(['置顶', '今天', '2026/4', '2026/2', '2025/11', '2025/10']);
     } finally { vi.useRealTimers(); }
   });
   it('uses the shared frontmatter rules for titles and extracts a plain summary', async () => {
@@ -244,7 +258,7 @@ describe('sidebar document information', () => {
     ] };
     expect(visibleNotes(library, null, ' codemirror ').map(n => n.id)).toEqual(['a', 'b']);
     expect(visibleNotes(library, 'default', '检索正文').map(n => n.id)).toEqual(['a']);
-    expect(groupNotes(library.notes).map(g => [g.year, g.notes.map(n => n.id)])).toEqual([[2021, ['a']], [2020, ['b']], [2019, ['c']]]);
+    expect(groupNotes(library.notes, { key: 'updatedAt', reverse: false, grouped: true }).map(g => [g.year, g.notes.map(n => n.id)])).toEqual([[2021, ['a']], [2020, ['b']], [2019, ['c']]]);
     expect(groupNotes([])).toEqual([]);
   });
 });

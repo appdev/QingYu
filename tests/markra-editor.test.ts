@@ -1562,6 +1562,45 @@ it('keeps footnote text editable without treating it as a reference link', () =>
   } finally { view.destroy(); root.remove(); }
 });
 
+it('renders links whose label is or contains a URL without hiding the label or misreading the target', () => {
+  const url = 'https://developer.huawei.com/consumer/cn/doc/harmonyos-guides-V5/uiability-lifecycle-V5';
+  const display = 'https://display.example.com/docs';
+  const target = 'https://target.example.com/actual';
+  const refLabel = 'https://ref-label.example.com/page';
+  const refTarget = 'https://ref-target.example.com/dest';
+  const source = [
+    '# 生命周期',
+    '',
+    `[${url}](${url})`,
+    '',
+    `查看 [${display}](${target}) 与 [${refLabel}][ref]`,
+    '',
+    `| 链接 |`,
+    `| --- |`,
+    `| [${display}](${target}) |`,
+    '',
+    `[ref]: ${refTarget}`,
+  ].join('\n');
+  const root = document.body.appendChild(document.createElement('div'));
+  const { view, activate } = createRichEditor(root, () => {});
+  try {
+    activate(source, 'url-labeled-links');
+    const sameLink = root.querySelector<HTMLAnchorElement>(`a.cm-markra-link[href="${url}"]`);
+    expect(sameLink?.textContent).toBe(url);
+
+    const proseLink = Array.from(root.querySelectorAll<HTMLAnchorElement>(`a.cm-markra-link[href="${target}"]`))
+      .find(link => !link.closest('.cm-markra-table'));
+    expect(proseLink?.textContent).toBe(display);
+
+    const refLink = root.querySelector<HTMLAnchorElement>(`a.cm-markra-link[href="${refTarget}"]`);
+    expect(refLink?.textContent).toBe(refLabel);
+
+    const tableLink = root.querySelector<HTMLAnchorElement>(`.cm-markra-table a[href="${target}"]`);
+    expect(tableLink?.textContent).toBe(display);
+    expect(tableLink?.querySelector('a')).toBeNull();
+  } finally { view.destroy(); root.remove(); }
+});
+
 it('reveals rendered prose links across the whole Markdown node on click and opens them with modifier-click', () => {
   const url = 'https://example.com/long-address';
   const label = '设计文档说明';
@@ -1599,6 +1638,44 @@ it('reveals rendered prose links across the whole Markdown node on click and ope
     expect(view.state.doc.toString()).toBe(source);
   } finally {
     open.mockRestore();
+    view.destroy();
+    root.remove();
+  }
+});
+
+it('reveals link source when the caret sits right after the link, like Typora', () => {
+  const url = 'https://example.com/long-address';
+  const source = `# 笔记\n\n[${url}](${url})\n\n## 下一节`;
+  const end = source.indexOf(')') + 1;
+  const root = document.body.appendChild(document.createElement('div'));
+  const editor = createRichEditor(root, vi.fn());
+  const view = EditorView.findFromDOM(root.querySelector('.cm-editor')!)!;
+  const revealed = () => root.querySelector('.cm-markra-link-source') !== null;
+  try {
+    editor.activate(source, 'link-end-boundary');
+    view.focus();
+    // 从链接外直接点到链接末尾，展开源码。
+    view.dispatch({ selection: { anchor: end } });
+    expect(revealed()).toBe(true);
+    // 从源码里面点到源码行尾：保持展开，排版不跳。
+    view.dispatch({ selection: { anchor: source.indexOf('example') } });
+    expect(revealed()).toBe(true);
+    view.dispatch({ selection: { anchor: end } });
+    expect(revealed()).toBe(true);
+    // 鼠标松开时 CodeMirror 会在同一位置再设一次选区，仍然保持展开。
+    view.dispatch({ selection: { anchor: end } });
+    expect(revealed()).toBe(true);
+    // 离开链接后折叠。
+    view.dispatch({ selection: { anchor: source.length } });
+    expect(revealed()).toBe(false);
+    // 点渲染链接右边的空白落在隐藏的 `](` 之间时，光标放到链接末尾。
+    view.dispatch({ selection: { anchor: source.indexOf('](') + 1 }, userEvent: 'select.pointer' });
+    expect(view.state.selection.main.head).toBe(end);
+    expect(revealed()).toBe(true);
+    // 源码已展开时，点哪里就停在哪里。
+    view.dispatch({ selection: { anchor: source.indexOf('](') + 1 }, userEvent: 'select.pointer' });
+    expect(view.state.selection.main.head).toBe(source.indexOf('](') + 1);
+  } finally {
     view.destroy();
     root.remove();
   }

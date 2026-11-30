@@ -156,11 +156,27 @@ function addMathReplacement(
   );
 }
 
+// 光标前面一改动，全文公式都要重新定位，但公式本身多半没变，KaTeX 的结果直接复用。
+// 只在宏表为空时缓存：用了 \def 的笔记，后面的公式依赖前面定义的宏，照旧逐个渲染。
+const renderedMath = new Map<string, string>();
+const renderedMathLimit = 2000;
+
 function renderMath(
   range: CodeMirrorMathRange,
   macros: MarkraMathMacros,
 ) {
-  return renderMarkraMathToString(range.tex, range.kind, macros);
+  if (Object.keys(macros).length > 0) {
+    return renderMarkraMathToString(range.tex, range.kind, macros);
+  }
+  const key = `${range.kind}\u0000${range.tex}`;
+  const cached = renderedMath.get(key);
+  if (cached !== undefined) return cached;
+  const html = renderMarkraMathToString(range.tex, range.kind, macros);
+  // 这个公式自己定义了宏，结果不能单独复用。
+  if (Object.keys(macros).length > 0) return html;
+  if (renderedMath.size >= renderedMathLimit) renderedMath.clear();
+  renderedMath.set(key, html);
+  return html;
 }
 
 interface MathRenderEntry {

@@ -1,5 +1,11 @@
 import { syntaxTree } from "@codemirror/language";
-import type { EditorState, Extension, Range, Text } from "@codemirror/state";
+import {
+  EditorSelection,
+  EditorState,
+  type Extension,
+  type Range,
+  type Text,
+} from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -12,7 +18,6 @@ import {
   revealActiveLine,
   selectionChangeAffectsReveal,
   sourceDragSelectionExtension,
-  type RevealContext,
   type RevealPolicy,
   type RevealScope,
 } from "./policy.ts";
@@ -24,6 +29,7 @@ import {
 } from "./renderers.ts";
 import {
   isFootnoteDefinitionNode,
+  markdownLinkDestinationUrlNode,
   readMarkdownLinkDestination,
   readMarkdownLinkReferences,
   resolveAutolinkTarget,
@@ -205,6 +211,15 @@ const listMarkerSelectionPlugin = ViewPlugin.fromClass(
     }
 
     update(update: ViewUpdate) {
+      // 只有选中范围才会盖住列表标记。光标移动且原来也没有高亮时，不用重扫。
+      if (
+        !update.docChanged &&
+        !update.viewportChanged &&
+        this.decorations.size === 0 &&
+        update.state.selection.ranges.every((range) => range.empty)
+      ) {
+        return;
+      }
       if (
         update.docChanged ||
         update.selectionSet ||
@@ -261,7 +276,7 @@ function hasUnclosedInlineDestination(
 
   if (
     container.name === "Image" &&
-    !container.getChild("URL") &&
+    !markdownLinkDestinationUrlNode(container) &&
     /^!\[(?:\\.|[^\]\\])*\]$/u.test(
       state.sliceDoc(container.from, container.to),
     )
@@ -338,8 +353,11 @@ class LinkIconWidget extends WidgetType {
 
 const linkIconWidget = new LinkIconWidget();
 
-function isLinkDestination(name: string, parentName: string | undefined) {
-  return name === "URL" && parentName === "Link";
+function isLinkDestination(node: MarkraSyntaxNode) {
+  const parent = node.parent;
+  if (node.name !== "URL" || parent?.name !== "Link") return false;
+  const destination = markdownLinkDestinationUrlNode(parent);
+  return destination !== null && destination.from === node.from && destination.to === node.to;
 }
 
 function isFootnoteLinkSyntax(state: EditorView["state"], node: MarkraSyntaxNode) {
@@ -382,7 +400,6 @@ function buildDecorations(
   hideHeadingMarkersOnFocus: boolean,
   taskCheckboxes: boolean,
   resolveLinkTarget: LivePreviewConfig["resolveLinkTarget"],
-  typedBoundary: number | null,
 ) {
   const { state } = view;
   const wikiLinkExists = state.facet(wikiLinkAvailability);
@@ -397,16 +414,6 @@ function buildDecorations(
   const rendererClaimedNodes = new Set<string>();
   const tree = syntaxTree(state);
   const titleLine = state.doc.lineAt(tree.topNode.firstChild?.from ?? 0).number;
-  const isRevealed = (context: RevealContext) =>
-    reveal(context) ||
-    (
-      context.scope === "node-boundary" &&
-      typedBoundary === context.to &&
-      view.hasFocus &&
-      state.selection.ranges.some(
-        (selection) => selection.empty && selection.head === typedBoundary,
-      )
-    );
   // 列表项里折到下一行的正文（续行）和 HTML 里的 <li> 段落一样排：缩进到列表文字的左缘，
   // 行首用来表示归属的空格不显示。嵌套子项、代码块等不是本项段落的行各管各的。
   const decorateListContinuations = (
@@ -435,7 +442,7 @@ function buildDecorations(
       if (!inParagraph || owner?.from !== item.from || owner.to !== item.to) continue;
       decoratedListLines.add(line.from);
       const hidden = Math.min(indent, contentColumn);
-      const sourceVisible = hidden > 0 && isRevealed({
+      const sourceVisible = hidden > 0 && reveal({
         view,
         state,
         from: line.from,
@@ -521,7 +528,7 @@ function buildDecorations(
         },
         node: node.node as MarkraSyntaxNode,
         revealed(scope = "node") {
-          return isRevealed({
+          return reveal({
             view,
             state,
             from: node.from,
@@ -595,7 +602,7 @@ function buildDecorations(
       const line = state.doc.lineAt(node.from);
       const listAttributes = listLineAttributes(line.text);
       const listMark = node.node.getChild("ListMark");
-      const sourceVisible = isRevealed({
+      const sourceVisible = reveal({
         view,
         state,
         from: listMark?.from ?? line.from,
@@ -721,7 +728,7 @@ function buildDecorations(
       const linkUrl = node.name === "URL"
         ? node.node
         : linkLike
-          ? node.node.getChild("URL")
+          ? markdownLinkDestinationUrlNode(node.node as MarkraSyntaxNode)
           : null;
       const linkSource = linkLike
         ? readMarkdownLinkDestination(state, node.node, referenceTargets)
@@ -729,7 +736,7 @@ function buildDecorations(
       const linkHref = linkSource
         ? resolveLinkHref(node.name, linkSource, view, resolveLinkTarget)
         : null;
-      const linkRevealed = linkLike && isRevealed({
+      const linkRevealed = linkLike && reveal({
         view,
         state,
         from: node.from,
@@ -823,7 +830,7 @@ function buildDecorations(
       !isUncommittedSetextMark &&
       (HIDEABLE_MARKS.has(node.name) ||
         isReferenceLinkLabel ||
-        isLinkDestination(node.name, parentName));
+        isLinkDestination(node.node as MarkraSyntaxNode));
 
     let revealFrom = node.from;
     let revealTo = node.to;
@@ -878,7 +885,7 @@ function buildDecorations(
     if (
       isHideable &&
       node.from < node.to &&
-      !isRevealed({
+      !reveal({
         view,
         state,
         from: revealFrom,
@@ -999,39 +1006,19 @@ function previewPlugin(config: LivePreviewConfig): Extension {
     class {
       decorations: DecorationSet;
       composing: boolean;
-      typedBoundary: number | null;
 
       constructor(view: EditorView) {
-        this.typedBoundary = null;
         this.decorations = buildDecorations(
           view,
           reveal,
           hideHeadingMarkersOnFocus,
           taskCheckboxes,
           resolveLinkTarget,
-          this.typedBoundary,
         );
         this.composing = view.composing;
       }
 
       update(update: ViewUpdate) {
-        const typedInput = update.transactions.some(
-          (transaction) =>
-            transaction.docChanged && transaction.isUserEvent("input"),
-        );
-        if (typedInput && update.state.selection.main.empty) {
-          // Only the node completed by this keyboard transaction keeps its
-          // closing delimiter visible. Existing content at the same cursor
-          // boundary must still render normally when a document is opened.
-          this.typedBoundary = update.state.selection.main.head;
-        } else if (
-          update.docChanged ||
-          update.selectionSet ||
-          update.focusChanged
-        ) {
-          this.typedBoundary = null;
-        }
-
         const compositionEnded = this.composing && !update.view.composing;
         this.composing = update.view.composing;
         syncCompositionUi(update.view, this.composing);
@@ -1082,7 +1069,6 @@ function previewPlugin(config: LivePreviewConfig): Extension {
             hideHeadingMarkersOnFocus,
             taskCheckboxes,
             resolveLinkTarget,
-            this.typedBoundary,
           );
         }
       }
@@ -1107,9 +1093,29 @@ function previewPlugin(config: LivePreviewConfig): Extension {
   );
 }
 
+// 点渲染链接右边的空白时，CodeMirror 可能把光标放进被隐藏的 `](url)` 中间。
+// 链接随即展开源码，光标卡在 `]` 和 `(` 之间，挪到链接末尾，和 Typora 一致。
+const linkEndPointerSelection = EditorState.transactionFilter.of((transaction) => {
+  if (transaction.docChanged || !transaction.isUserEvent("select.pointer")) return transaction;
+  const selection = transaction.newSelection;
+  if (selection.ranges.length !== 1 || !selection.main.empty) return transaction;
+  const head = selection.main.head;
+  let link: MarkraSyntaxNode | null = syntaxTree(transaction.startState).resolveInner(head, 1) as MarkraSyntaxNode;
+  while (link && link.name !== "Link") link = link.parent;
+  if (!link) return transaction;
+  const marks = link.getChildren("LinkMark");
+  const labelTo = marks[1]?.from;
+  if (marks.length < 4 || labelTo === undefined || head <= labelTo || head >= link.to) return transaction;
+  const before = transaction.startState.selection.main;
+  // 源码已经展开时，用户点哪里就放哪里。
+  if (before.empty && before.head >= link.from && before.head <= link.to) return transaction;
+  return [transaction, { selection: EditorSelection.cursor(link.to), sequential: true }];
+});
+
 export function livePreview(config: LivePreviewConfig = {}): Extension {
   return [
     sourceDragSelectionExtension,
+    linkEndPointerSelection,
     blockSpacingExtension(config.paragraphSpacing),
     previewPlugin(config),
     listMarkerSelectionPlugin,

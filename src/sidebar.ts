@@ -564,6 +564,10 @@ export function createSidebar(getBook: () => Notebook, actions: {
   const folderIconTemplate = document.createElement('span');
   folderIconTemplate.className = 'sidebar-icon'; folderIconTemplate.ariaHidden = 'true';
   folderIconTemplate.innerHTML = folderIcon;
+  // 缩略图地址去掉笔记库版本号 v=，用来判断前后是不是同一张图。
+  function withoutRevision(url: string) {
+    return url.replace(/([?&])v=[^&#]*&?/u, '$1');
+  }
   function cleanupThumbnail(id: string) {
     const cleanup = thumbnailCleanups.get(id);
     if (cleanup) { thumbnailCleanups.delete(id); cleanup(); }
@@ -699,12 +703,21 @@ export function createSidebar(getBook: () => Notebook, actions: {
     if (picture) {
       if (row.dataset.picture !== picture || hasPlaceholder) {
         cleanupThumbnail(note.id);
-        for (const el of row.querySelectorAll('.note-row-thumbnail')) el.remove();
-        const image = document.createElement('img'); image.className = 'note-row-thumbnail';
-        image.alt = ''; image.loading = 'lazy'; image.decoding = 'async'; image.draggable = false;
-        // 图片读不到时只去掉缩略图，行本身照常显示。
-        image.onerror = () => { image.remove(); delete row.dataset.thumbnail; };
-        row.dataset.thumbnail = ''; row.dataset.picture = picture; row.append(image);
+        // 任何一篇笔记保存后笔记库版本号都会变，缩略图地址里的 v= 也跟着变。
+        // 还是同一张图时沿用原来的 <img> 只换 src，新图加载完之前浏览器继续显示旧图，列表不会闪。
+        const sameImage = !hasPlaceholder && row.dataset.picture !== undefined &&
+          withoutRevision(row.dataset.picture) === withoutRevision(picture);
+        let image = sameImage ? row.querySelector<HTMLImageElement>('img.note-row-thumbnail') : null;
+        for (const el of row.querySelectorAll('.note-row-thumbnail')) if (el !== image) el.remove();
+        if (!image) {
+          image = document.createElement('img'); image.className = 'note-row-thumbnail';
+          image.alt = ''; image.loading = 'lazy'; image.decoding = 'async'; image.draggable = false;
+          // 图片读不到时只去掉缩略图，行本身照常显示。
+          const failed = image;
+          failed.onerror = () => { failed.remove(); delete row.dataset.thumbnail; };
+          row.append(image);
+        }
+        row.dataset.thumbnail = ''; row.dataset.picture = picture;
         const cleanup = actions.mountThumbnail?.(note, image, row, picture);
         if (cleanup) thumbnailCleanups.set(note.id, cleanup);
         else image.src = picture;

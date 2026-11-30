@@ -42,7 +42,10 @@ export function findRemoteImages(source: string): RemoteImageMatch[] {
   tree.iterate({
     enter(node) {
       if (node.name !== 'Image') return;
-      const urlNode = node.node.getChild('URL');
+      const openingDestination = node.node.getChildren('LinkMark')[2];
+      const urlNode = openingDestination
+        ? node.node.getChildren('URL').find(url => url.from >= openingDestination.to)
+        : null;
       if (!urlNode) return;
       const raw = source.slice(urlNode.from, urlNode.to);
       const trimmed = raw.trim();

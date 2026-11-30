@@ -17,6 +17,8 @@ export type Preferences = DailyNoteSettings & {
   alwaysOnTop: boolean;
   /** 桌面上在菜单栏（Windows 通知区域、Linux 托盘）显示轻羽，默认打开。 */
   menuBar: boolean;
+  /** 是否发送匿名使用统计（仅统计启动与功能热度，不含任何笔记内容）。 */
+  telemetry: boolean;
   sortCheckedItems: boolean;
   todayOpenOnLaunch: boolean;
   previewWidth: number;
@@ -27,7 +29,7 @@ export type Preferences = DailyNoteSettings & {
   cloudSyncAccount: string;
 };
 export const defaults: Preferences = {
-  version: 1, language: 'system', appearance: 'system', theme: 'default', buttonDisplay: 'always', alwaysOnTop: false, menuBar: true,
+  version: 1, language: 'system', appearance: 'system', theme: 'default', buttonDisplay: 'always', alwaysOnTop: false, menuBar: true, telemetry: true,
   sortCheckedItems: true, previewWidth: 1000,
   todayFolder: '', todayTitle: 'long', todayOpenOnLaunch: false,
   previewFont: 'system', previewFontSize: mobile ? 17 : 16,
@@ -39,6 +41,7 @@ export function parsePreferences(value: unknown): Preferences {
   if (p.version !== 1 || !(p.language === 'system' || isAppLanguage(p.language)) || !['system', 'light', 'dark'].includes(p.appearance)
     || typeof p.theme !== 'string' || !Object.hasOwn(themeNames, p.theme)
     || !['always', 'hover'].includes(p.buttonDisplay) || typeof p.alwaysOnTop !== 'boolean' || typeof p.menuBar !== 'boolean'
+    || typeof p.telemetry !== 'boolean'
     || typeof p.sortCheckedItems !== 'boolean'
     || !dailyTitleStyles.includes(p.todayTitle) || typeof p.todayOpenOnLaunch !== 'boolean'
     || typeof p.todayFolder !== 'string' || p.todayFolder.length > 500 || /[\x00-\x1f]/.test(p.todayFolder)

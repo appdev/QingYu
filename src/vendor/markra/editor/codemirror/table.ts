@@ -2159,6 +2159,12 @@ class TableWidget extends WidgetType {
         editMathSource(replacement, markdown);
       }
     };
+    // 同一个表格实例重新画 DOM 时，先摘掉上一份 DOM 挂在 document 上的监听。
+    this.runtime.inlineSourceDocument?.removeEventListener(
+      "mousedown",
+      this.runtime.inlineSourceMouseDownHandler!,
+      true,
+    );
     this.runtime.inlineSourceDocument = document;
     this.runtime.inlineSourceMouseDownHandler = inlineSourceMouseDownHandler;
     document.addEventListener("mousedown", inlineSourceMouseDownHandler, true);

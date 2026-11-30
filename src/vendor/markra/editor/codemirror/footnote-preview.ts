@@ -11,7 +11,7 @@ import {
 } from "@codemirror/view";
 import { defineMarkraPlugin } from "./plugin.ts";
 import { cursorInsideRange, selectionChangeAffectsReveal } from "./policy.ts";
-import { syntaxTreeChanged, updateChangesStayAfter } from "./changes.ts";
+import { memoizeBySyntax, syntaxTreeChanged, updateChangesStayAfter } from "./changes.ts";
 
 interface FootnoteDefinition {
   readonly content: string;
@@ -251,10 +251,15 @@ interface FootnoteDecorationState {
   readonly lastRangeTo: number;
 }
 
+// 脚注的位置只取决于文档，光标移动时沿用上次的扫描结果。
+const readFootnotes = memoizeBySyntax((state) => {
+  const definitions = readFootnoteDefinitions(state);
+  return { definitions, references: readFootnoteReferences(state, definitions) };
+});
+
 function buildFootnoteDecorations(view: CodeMirrorView): FootnoteDecorationState {
   const ranges: Range<Decoration>[] = [];
-  const definitions = readFootnoteDefinitions(view.state);
-  const references = readFootnoteReferences(view.state, definitions);
+  const { definitions, references } = readFootnotes(view.state);
 
   for (const reference of references) {
     if (cursorInsideRange(view, reference.from, reference.to)) continue;

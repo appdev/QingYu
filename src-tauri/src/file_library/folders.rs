@@ -33,7 +33,7 @@ fn directory_identity(path: &Path) -> Result<[u64; 2]> {
     Err("当前平台尚未接入可恢复的文件夹移动".into())
 }
 
-fn folder_name(value: &str) -> Result<&str> {
+pub(super) fn folder_name(value: &str) -> Result<&str> {
     let value = value.trim();
     if value.is_empty()
         || value.len() > 240

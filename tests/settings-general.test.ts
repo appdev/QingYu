@@ -103,14 +103,15 @@ it('sets, unlocks and resets the sync password from Storage & Sync', async () =>
 it('starts and stops the desktop MCP service and copies its current authenticated config', async () => {
   const token = 'synthetic-token';
   const ipc = vi.mocked(invoke), implementation = ipc.getMockImplementation()!;
-  let running = false, startFails = true, port = 49151;
+  let running = false, allowDelete = false, startFails = true, port = 49151;
   ipc.mockImplementation(async (command, args) => {
     if (command !== 'local_mcp') return implementation(command, args);
-    const { enabled } = args as { enabled?: boolean };
+    const { enabled, allowDelete: nextAllowDelete } = args as { enabled?: boolean; allowDelete?: boolean };
     if (enabled && startFails) { startFails = false; throw '无法启动 MCP 服务'; }
     if (enabled) port++;
     running = enabled ?? running;
-    return (running ? { url: `http://127.0.0.1:${port}/mcp`, token } : null) as never;
+    if (nextAllowDelete !== undefined) allowDelete = nextAllowDelete;
+    return (running ? { url: `http://127.0.0.1:${port}/mcp`, token, allowDelete } : null) as never;
   });
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
@@ -121,6 +122,7 @@ it('starts and stops the desktop MCP service and copies its current authenticate
     view.select('ai');
     const page = root.querySelector('#settings-panel-ai')!;
     const toggle = page.querySelector('button')!;
+    const deleteSwitch = page.querySelector<HTMLInputElement>('#settings-mcp-delete')!;
     const reveal = page.querySelector<HTMLButtonElement>('#settings-mcp-reveal')!;
     const copy = page.querySelector<HTMLButtonElement>('#settings-mcp-copy')!;
     const copyAi = page.querySelector<HTMLButtonElement>('#settings-mcp-copy-ai')!;
@@ -132,6 +134,8 @@ it('starts and stops the desktop MCP service and copies its current authenticate
       clientChoice.dispatchEvent(new Event('change'));
     }
     await vi.waitFor(() => expect(toggle.disabled).toBe(false));
+    expect(deleteSwitch.disabled).toBe(true);
+    expect(deleteSwitch.checked).toBe(false);
     expect(reveal.disabled).toBe(true);
     expect(copy.disabled).toBe(true);
     expect(copyAi.disabled).toBe(true);
@@ -140,6 +144,12 @@ it('starts and stops the desktop MCP service and copies its current authenticate
     expect(copy.disabled).toBe(true);
     toggle.click();
     await vi.waitFor(() => expect(toggle.textContent).toBe('停止服务'));
+    expect(deleteSwitch.disabled).toBe(false);
+    expect(deleteSwitch.checked).toBe(false);
+    deleteSwitch.checked = true;
+    deleteSwitch.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(allowDelete).toBe(true));
+    expect(deleteSwitch.checked).toBe(true);
     expect(page.textContent).toContain('运行中 · http://127.0.0.1:49152/mcp');
     expect(page.textContent).toContain('点击「复制配置」获取含完整令牌的 TOML 配置');
     expect(preview.value).toContain('http://127.0.0.1:49152/mcp');

@@ -417,6 +417,6 @@ it('copies the link from the shared marker and reports success or a clipboard fa
   await copyShareLink(url);
   expect(document.querySelectorAll('.share-web-notice')).toHaveLength(1);
   expect(document.querySelector('.share-web-notice')!.textContent).toBe('无法复制链接，请检查剪贴板权限');
-  await vi.advanceTimersByTimeAsync(3200);
+  await vi.advanceTimersByTimeAsync(4500);
   expect(document.querySelector('.share-web-notice')).toBeNull();
 });

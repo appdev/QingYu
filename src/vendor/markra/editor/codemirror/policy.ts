@@ -151,8 +151,9 @@ export const revealActiveLine: RevealPolicy = ({
   }
 
   if (scope === "node-boundary") {
+    // 和 Typora 一样，光标贴着链接两端时也展开源码，包括紧跟在 `)` 后面。
     return cursors.some(
-      (selection) => selection.head >= from && selection.head < to,
+      (selection) => selection.head >= from && selection.head <= to,
     );
   }
 

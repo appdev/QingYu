@@ -577,6 +577,9 @@ svg.markra-media-viewer-media { background: var(--paper); padding: 16px; box-siz
   .markra-media-viewer-dialog, .markra-media-viewer-media, .markra-media-viewer-toolbar { animation: none; }
   .markra-media-viewer-canvas { transition: none; }
 }
+@media (prefers-reduced-transparency: reduce) {
+  .markra-media-viewer-dialog { background: var(--mode-dark); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
 html[data-mobile] .markra-media-viewer-content { padding: calc(max(16px, var(--safe-area-top)) + 40px) 16px calc(96px + var(--safe-area-bottom)); }
 html[data-mobile] .markra-media-viewer-media { max-width: calc(100vw - 32px); max-height: calc(100dvh - 180px - var(--safe-area-top) - var(--safe-area-bottom)); }
 /* 手机上图片名称在顶部正中，白字一行，太长省略。 */

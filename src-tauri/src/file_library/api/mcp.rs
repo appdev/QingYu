@@ -117,7 +117,7 @@ async fn exchange(
             }})
         }
         "ping" => json!({}),
-        "tools/list" => json!({"tools": tools(write)}),
+        "tools/list" => json!({"tools": tools(write, state.allow_delete.load(Ordering::Relaxed))}),
         "tools/call" => {
             let params = &request["params"];
             let Some(tool) = params["name"].as_str() else {
@@ -149,12 +149,12 @@ async fn exchange(
     Json(json!({"jsonrpc":"2.0","id":id,"result":result})).into_response()
 }
 
-fn tools(write: bool) -> Vec<Value> {
+fn tools(write: bool, allow_delete: bool) -> Vec<Value> {
     let tool = |name, description, properties: Value, required: &[&str], read_only| {
         json!({
             "name":name, "description":description,
             "inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},
-            "annotations":{"readOnlyHint":read_only, "destructiveHint":name == "update_note"}
+            "annotations":{"readOnlyHint":read_only, "destructiveHint":matches!(name, "update_note" | "trash_note")}
         })
     };
     let mut tools = vec![
@@ -182,12 +182,35 @@ fn tools(write: bool) -> Vec<Value> {
         ),
     ];
     if write {
+        tools.push(tool(
+            "create_folder",
+            "Create a folder in QingYu. Omit parentId or pass \"default\" to create a top-level folder.",
+            json!({"name":{"type":"string"},"parentId":{"type":"string"}}),
+            &["name"],
+            false,
+        ));
         tools.push(tool("create_note", "Create a Markdown note in a folder returned by list_folders.",
             json!({"folderId":{"type":"string"},"title":{"type":"string"},"source":{"type":"string"}}),
             &["folderId","title","source"], false));
+        tools.push(tool(
+            "create_memo",
+            "Create a quick memo (随记) in the memo folder, creating the 随记 folder if needed. Supports Markdown text, #tags, and task lists.",
+            json!({"source":{"type":"string"},"title":{"type":"string"},"pinned":{"type":"boolean"}}),
+            &["source"],
+            false,
+        ));
         tools.push(tool("update_note", "Replace a note's Markdown using its current version from read_note. Re-read and reconcile if the version changed.",
             json!({"id":{"type":"string"},"version":{"type":"string"},"title":{"type":"string"},"source":{"type":"string"}}),
             &["id","version","source"], false));
+        if allow_delete {
+            tools.push(tool(
+                "trash_note",
+                "Move a note or memo (随记) to the Trash. Only available when delete permission is enabled in QingYu MCP settings.",
+                json!({"id":{"type":"string"},"version":{"type":"string"}}),
+                &["id"],
+                false,
+            ));
+        }
     }
     tools
 }
@@ -220,7 +243,9 @@ async fn call(state: Arc<Service>, write: bool, tool: &str, args: Value) -> ApiR
         "list_folders" => return Err(ApiError::bad_request("This tool takes no arguments")),
         "search_notes" => return Ok(notes(state, Ok(Query(arguments(args)?))).await?.0),
         "read_note" => read(state, RoutePath(arguments::<NoteId>(args)?.id)).await?,
+        "create_folder" if write => create_folder(state, Ok(Json(arguments(args)?))).await?,
         "create_note" if write => create(state, Ok(Json(arguments(args)?))).await?,
+        "create_memo" if write => create_memo(state, Ok(Json(arguments(args)?))).await?,
         "update_note" if write => {
             let UpdateArgs {
                 id,
@@ -243,7 +268,8 @@ async fn call(state: Arc<Service>, write: bool, tool: &str, args: Value) -> ApiR
             )
             .await?
         }
-        "create_note" | "update_note" => {
+        "trash_note" if write => trash_note(state, arguments(args)?).await?,
+        "create_folder" | "create_note" | "create_memo" | "update_note" | "trash_note" => {
             return Err(ApiError(
                 StatusCode::FORBIDDEN,
                 "read_only_token",

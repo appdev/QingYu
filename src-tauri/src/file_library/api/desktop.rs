@@ -10,14 +10,17 @@ pub(crate) struct LocalMcp(pub(in crate::file_library) tokio::sync::Mutex<Option
 pub(in crate::file_library) struct Listener {
     pub(in crate::file_library) root: PathBuf,
     connection: Connection,
+    allow_delete: Arc<AtomicBool>,
     shutdown: oneshot::Sender<()>,
     task: JoinHandle<()>,
 }
 
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Connection {
     url: String,
     token: String,
+    allow_delete: bool,
 }
 
 fn library_config_path(config: &Path, root: &Path, extension: &str) -> PathBuf {
@@ -42,9 +45,10 @@ fn token_for_library(config: &Path, root: &Path) -> Result<String> {
     }
 }
 
-fn set_auto_start(config: &Path, root: &Path, enabled: bool) -> Result<()> {
-    let path = library_config_path(config, root, "enabled");
+fn set_flag(config: &Path, root: &Path, extension: &str, enabled: bool) -> Result<()> {
+    let path = library_config_path(config, root, extension);
     if enabled {
+        fs::create_dir_all(config).map_err(error)?;
         fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -56,6 +60,20 @@ fn set_auto_start(config: &Path, root: &Path, enabled: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn set_auto_start(config: &Path, root: &Path, enabled: bool) -> Result<()> {
+    set_flag(config, root, "enabled", enabled)
+}
+
+fn read_allow_delete(config: &Path, root: &Path) -> Result<bool> {
+    library_config_path(config, root, "allow-delete")
+        .try_exists()
+        .map_err(error)
+}
+
+fn set_allow_delete(config: &Path, root: &Path, enabled: bool) -> Result<()> {
+    set_flag(config, root, "allow-delete", enabled)
 }
 
 pub(in crate::file_library) async fn restore(
@@ -82,9 +100,15 @@ async fn start(store: DiskLibrary, config: PathBuf, port: u16) -> Result<Listene
     let url = format!("http://{}/mcp", listener.local_addr().map_err(error)?);
     let root = store.root.clone();
     let library = root.clone();
-    let token = tokio::task::spawn_blocking(move || token_for_library(&config, &library))
-        .await
-        .map_err(error)??;
+    let (token, allow_delete_enabled) = tokio::task::spawn_blocking(move || {
+        Ok::<_, String>((
+            token_for_library(&config, &library)?,
+            read_allow_delete(&config, &library)?,
+        ))
+    })
+    .await
+    .map_err(error)??;
+    let allow_delete = Arc::new(AtomicBool::new(allow_delete_enabled));
     let state = Arc::new(Service {
         store: Mutex::new(store),
         token: Some(token_hash(&token)?),
@@ -93,6 +117,7 @@ async fn start(store: DiskLibrary, config: PathBuf, port: u16) -> Result<Listene
         sync: None,
         config: None,
         account: Default::default(),
+        allow_delete: allow_delete.clone(),
     });
     let (shutdown, stopped) = oneshot::channel();
     let task = tokio::spawn(async move {
@@ -104,7 +129,12 @@ async fn start(store: DiskLibrary, config: PathBuf, port: u16) -> Result<Listene
     });
     Ok(Listener {
         root,
-        connection: Connection { url, token },
+        connection: Connection {
+            url,
+            token,
+            allow_delete: allow_delete_enabled,
+        },
+        allow_delete,
         shutdown,
         task,
     })
@@ -124,6 +154,7 @@ pub(crate) async fn local_mcp(
     state: tauri::State<'_, LocalMcp>,
     library: tauri::State<'_, FileLibrary>,
     enabled: Option<bool>,
+    allow_delete: Option<bool>,
 ) -> Result<Option<Connection>> {
     if window.label() != "settings" {
         return Err("请在轻羽设置中管理 MCP".into());
@@ -154,6 +185,25 @@ pub(crate) async fn local_mcp(
                 set_auto_start(&config, &store.root, false)?;
             }
             stop(&mut running).await;
+        }
+    }
+    if let Some(allow) = allow_delete {
+        let config = window.app_handle().path().app_config_dir().map_err(error)?;
+        let root = running
+            .as_ref()
+            .map(|listener| listener.root.clone())
+            .or_else(|| {
+                library
+                    .0
+                    .lock()
+                    .ok()
+                    .and_then(|guard| guard.as_ref().map(|store| store.root.clone()))
+            })
+            .ok_or("请先打开笔记库")?;
+        set_allow_delete(&config, &root, allow)?;
+        if let Some(listener) = running.as_mut() {
+            listener.allow_delete.store(allow, Ordering::Relaxed);
+            listener.connection.allow_delete = allow;
         }
     }
     Ok(running.as_ref().map(|listener| listener.connection.clone()))

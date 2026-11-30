@@ -647,7 +647,7 @@ export class Notebook {
 }
 
 export type NoteOrder = { key: 'updatedAt' | 'createdAt' | 'title'; reverse: boolean; grouped: boolean };
-export const defaultNoteOrder: NoteOrder = { key: 'updatedAt', reverse: false, grouped: true };
+export const defaultNoteOrder: NoteOrder = { key: 'createdAt', reverse: false, grouped: true };
 const titleCollator = new Intl.Collator(undefined, { numeric: true });
 function compareNotes(order: NoteOrder, a: Note, b: Note) {
   const pinned = Number(Boolean(b.pinned && !b.trashed)) - Number(Boolean(a.pinned && !a.trashed));

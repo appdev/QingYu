@@ -1,6 +1,7 @@
 import { syntaxTree } from "@codemirror/language";
 import { EditorSelection, Prec, type EditorState, type Text } from "@codemirror/state";
 import { EditorView, keymap, type EditorView as CodeMirrorView } from "@codemirror/view";
+import { memoizeBySyntax } from "./changes.ts";
 import { defineMarkraPlugin } from "./plugin.ts";
 import type { MarkraSyntaxNode } from "./renderers.ts";
 import { unescapeMarkdown } from "./syntax.ts";
@@ -72,7 +73,7 @@ export function isFootnoteDefinitionNode(state: EditorState, node: MarkraSyntaxN
   return label !== null && /^\[\^[^\]\s]+\]$/u.test(state.sliceDoc(label.from, label.to));
 }
 
-export function readMarkdownLinkReferences(state: EditorState) {
+function scanMarkdownLinkReferences(state: EditorState): ReadonlyMap<string, string> {
   const references = new Map<string, string>();
 
   syntaxTree(state).iterate({
@@ -93,13 +94,28 @@ export function readMarkdownLinkReferences(state: EditorState) {
   return references;
 }
 
+// 实时预览每次重建都要查引用式链接，光标移动不会改变引用表。
+export const readMarkdownLinkReferences = memoizeBySyntax(scanMarkdownLinkReferences);
+
+export function markdownLinkDestinationUrlNode(
+  node: MarkraSyntaxNode,
+): MarkraSyntaxNode | null {
+  if (node.name === "URL") return node;
+  if (node.name === "Link" || node.name === "Image") {
+    const openingDestination = node.getChildren("LinkMark")[2];
+    if (!openingDestination) return null;
+    return node.getChildren("URL").find((url) => url.from >= openingDestination.to) ?? null;
+  }
+  return node.getChild("URL");
+}
+
 export function readMarkdownLinkDestination(
   state: EditorState,
   node: MarkraSyntaxNode,
   references = readMarkdownLinkReferences(state),
 ) {
   if (node.name === "URL" && isFootnoteDefinitionNode(state, node)) return null;
-  const url = node.name === "URL" ? node : node.getChild("URL");
+  const url = markdownLinkDestinationUrlNode(node);
   if (url) {
     const source = unescapeMarkdown(state.sliceDoc(url.from, url.to).trim());
     return source || null;
@@ -248,7 +264,7 @@ function revealLinkSourceAt(
 ) {
   const node = linkNodeAt(view.state, position);
   if (!node) return false;
-  const url = node.name === "URL" ? node : node.getChild("URL");
+  const url = markdownLinkDestinationUrlNode(node);
   const marks = node.name === "Link" ? node.getChildren("LinkMark") : [];
   const labelFrom = marks[0]?.to;
   const labelTo = marks[1]?.from;

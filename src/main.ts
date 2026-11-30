@@ -50,6 +50,7 @@ import { connectShareInbox } from './share-inbox';
 import { isLocalAsset } from './server-assets';
 import type { PictureRange, PictureRequest } from './note-picture';
 import { translatedLabel, bindLabels, localizeStatus, localizeSyncError, uiText, workflowText, type WorkflowMessage } from './ui-language';
+import { trackEvent } from './telemetry';
 
 const localizeLabels = bindLabels(document);
 localizeLabels();
@@ -164,7 +165,7 @@ function refreshAfterSync(previous: Note | undefined) {
   }
   sidebar?.refresh();
 }
-const syncSession = createSyncSession(notebook, () => setStatus('笔记库同步完成'), () => {
+const syncSession = createSyncSession(notebook, () => { setStatus('笔记库同步完成'); trackEvent('feature.sync.completed'); }, () => {
   if (notebook.loadError) throw new Error('笔记目录尚未读取成功，请先恢复目录访问或更改笔记位置');
   if (document.body.dataset.libraryBusy === 'true') throw new Error('笔记位置正在更改，请稍后同步');
   return saveDraft(true);
@@ -653,6 +654,7 @@ async function createNote(folderId: string, title = '') {
     await notebook.createNote(folderId, title);
     showCurrentNote(true);
     focusEditor();
+    trackEvent('feature.note.created');
     return true;
   } catch (error) { setStatus(error instanceof Error ? error.message : String(error), true); return false; }
 }
@@ -670,6 +672,7 @@ async function openTodayNote() {
     view.dispatch({ selection: { anchor: view.state.doc.length }, scrollIntoView: true });
     richEditor.focus();
     setStatus(created ? '已创建今日笔记' : '已打开今日笔记');
+    trackEvent('feature.today.opened', { created: String(created) });
   } catch (error) { setStatus(error instanceof Error ? error.message : String(error), true); }
   finally { openingToday = false; }
 }
@@ -725,6 +728,7 @@ function shareNote(anchor: HTMLElement, note: Note, source = note.source, select
   const shareStore = { get: () => book.data.notes.find(other => other.id === id)?.share,
     set: (share: NoteShare) => book.setShare(id, share).then(() => { if (notebook === book) { sidebar?.refresh(); updateShareMarker(); } }) };
   showShare(anchor, picture?.title ?? noteTitle({ ...note, source }), text, message => setStatus(message, true), picture, JSON.stringify([notebook.root, note.id]), shareStore);
+  trackEvent('feature.share.opened');
 }
 $('#share-button').onclick = event => {
   shareNote(event.currentTarget as HTMLElement, notebook.current, sourceForSave(), richEditor.pictureSelection());
@@ -772,7 +776,10 @@ function currentWritingEditor() {
   return showingNote && !view.state.readOnly && !richEditor.composing ? view : null;
 }
 function runTypography(editor = currentWritingEditor()) {
-  if (editor && !mobile) void optimizeTypography(editor, (message, error) => setStatus(message, error));
+  if (editor && !mobile) {
+    trackEvent('feature.typography.optimized');
+    void optimizeTypography(editor, (message, error) => setStatus(message, error));
+  }
 }
 const moveItemButtons = ([true, false] as const).map(up => {
   const button = document.createElement('button');
@@ -1151,6 +1158,7 @@ function toggleQuickOpen() {
   const cell = previous?.closest('.cm-markra-table') ? richEditor.captureTableFormat() : undefined;
   const root = notebook.root;
   closeMenu();
+  trackEvent('feature.quickOpen.opened');
   quickOpen = openQuickOpen({
     library: { ...notebook.data, notes: regularNotes(notebook.data) },
     commands() {
@@ -1208,6 +1216,7 @@ function chooseImport(directory: boolean) {
     if (!files.length) return;
     void notebook.importUploads(files).then(() => {
       showCurrentNote(Boolean(notebook.current)); sidebar?.revealCurrent(); setStatus('已导入笔记');
+      trackEvent('feature.import.used', { kind: directory ? 'folder' : 'files' });
     }).catch(error => setStatus(error instanceof Error ? error.message : String(error), true));
   };
   input.click();
@@ -1422,6 +1431,13 @@ sidebar = createSidebar(() => notebook, {
 if (mobile) mountGlassButton($<HTMLButtonElement>('#new-note-button'));
 showCurrentNote(showingNote);
 $('#app-shell').removeAttribute('data-starting');
+if (!documentWindow) {
+  trackEvent('app.launched', {
+    appearance: preferences.value.appearance,
+    theme: preferences.value.theme,
+    todayOnLaunch: String(preferences.value.todayOpenOnLaunch),
+  });
+}
 window.addEventListener('ui-language-change', () => {
   localizeLabels();
   if (lastSyncState) renderSyncState(lastSyncState);

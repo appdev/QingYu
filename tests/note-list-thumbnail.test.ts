@@ -74,8 +74,8 @@ it.each([false, true])('marks shared notes before the date (native=%s)', native 
 
 it('pins one date heading at a time and swaps it for the next one in place', async () => {
   const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# 今天的笔记');
-  const day = 864e5;
-  book.data.notes.push({ ...book.current!, id: 'old', title: '旧笔记', source: '# 旧笔记', updatedAt: Date.now() - 40 * day });
+  const oldDate = Date.now() - 40 * 864e5;
+  book.data.notes.push({ ...book.current!, id: 'old', title: '旧笔记', source: '# 旧笔记', createdAt: oldDate, updatedAt: oldDate });
   createSidebar(() => book, { async select() { return true; }, async create() { return true; }, async save() { return true; }, reload() {}, error: vi.fn() });
   const list = document.querySelector<HTMLElement>('#notes-list')!, pane = document.querySelector<HTMLElement>('#notes-pane')!;
   const headings = [...list.querySelectorAll<HTMLElement>('.notes-year')];
@@ -99,6 +99,7 @@ it('pins one date heading at a time and swaps it for the next one in place', asy
 });
 
 it('reuses untouched rows and thumbnail elements when saving a note reorders the list', async () => {
+  localStorage.setItem('qingyu.note-order.v1', JSON.stringify({ key: 'updatedAt', reverse: false, grouped: true }));
   const day = 864e5;
   const now = Date.now();
   const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# 第一篇\n\n![](a.png)');

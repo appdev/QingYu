@@ -425,21 +425,23 @@ export function mountSettings(root: HTMLElement, syncSource: SyncClient | undefi
   const previewWidth = setting('general', 'previewWidth', ['noteWidth'], ['noteWidthHint'], [600, 800, 1000, 1200, 1400, 0].map(width => [width, width ? `${width} px` : ['fillWindow']]));
   editorGroup.append(previewWidth.closest('.settings-row')!);
   generalPage.append(editorGroup);
+  const telemetry = setting('general', 'telemetry', ['匿名使用统计'], ['仅统计应用启动和常用功能，不收集任何笔记内容。']);
+  generalPage.append(settingsList(telemetry.closest('.settings-row')!));
   const mcpPage = pages.get('ai');
   // MCP 页各端共用：客户端在本机启停服务、令牌由本机生成；服务器笔记库的服务常驻在服务器上，令牌由部署方提供
-  type McpConnection = { url: string; token: string };
+  type McpConnection = { url: string; token: string; allowDelete?: boolean };
   const mcpHost = clientAccount ? {
     toggle: true, initial: undefined as McpConnection | undefined,
     hint: '本机 AI 工具可读取和编辑当前笔记库。服务地址变化后，请重新复制配置。' as const,
     aiHint: '复制的内容包含访问令牌，请只交给信任的工具。' as const,
-    read: (enabled?: boolean) => invoke<McpConnection | null>('local_mcp', { enabled }),
+    read: (enabled?: boolean, allowDelete?: boolean) => invoke<McpConnection | null>('local_mcp', { enabled, allowDelete }),
   } : serverLibrary ? (() => {
     const server = { url: new URL('/mcp', location.href).href, token: '' };
     return {
       toggle: false, initial: server as McpConnection | undefined,
       hint: 'MCP 服务由服务器部署方管理。客户端通过 Authorization 请求头发送 Bearer 令牌，复制后请把令牌占位换成部署方提供的令牌。' as const,
       aiHint: '令牌需要向部署方获取。' as const,
-      read: async (_enabled?: boolean) => server as McpConnection | null,
+      read: async (_enabled?: boolean, _allowDelete?: boolean) => server as McpConnection | null,
     };
   })() : undefined;
   if (mcpPage && mcpHost) {
@@ -454,6 +456,16 @@ export function mountSettings(root: HTMLElement, syncSource: SyncClient | undefi
     toggle.disabled = true; toggle.textContent = translatedLabel('启动服务');
     const state = row('ai', ['MCP 服务'], ['正在读取状态…'], host.toggle ? toggle : document.createElement('span')).querySelector('small')!;
     state.classList.add('settings-mcp-address');
+    let deleteControl: HTMLInputElement | undefined;
+    if (host.toggle) {
+      deleteControl = document.createElement('input');
+      deleteControl.type = 'checkbox';
+      deleteControl.setAttribute('role', 'switch');
+      deleteControl.className = 'settings-control';
+      deleteControl.id = 'settings-mcp-delete';
+      deleteControl.disabled = true;
+      row('ai', ['允许删除笔记和随记'], ['默认关闭。开启后，AI 可将笔记和随记移到废纸篓。'], deleteControl);
+    }
     hint('ai', [host.hint]);
     mcpPage.insertAdjacentHTML('beforeend', `
       <section class="settings-mcp-panel" aria-labelledby="settings-mcp-heading">
@@ -520,6 +532,10 @@ export function mountSettings(root: HTMLElement, syncSource: SyncClient | undefi
       state.textContent = connection ? formatLabel('运行中 · {url}', { url: connection.url })
         : checked ? uiText('app.aiAgentProcessStatusCancelled') : workflowText(statusKey);
       toggle.textContent = workflowText(connection ? '停止服务' : '启动服务');
+      if (deleteControl) {
+        deleteControl.checked = Boolean(connection?.allowDelete);
+        deleteControl.disabled = busy || !connection;
+      }
       setMcpMessage(messageSource);
       const { path, format } = clients[client.selectedIndex];
       reveal.disabled = copy.disabled = copyAi.disabled = busy || !connection;
@@ -529,21 +545,25 @@ export function mountSettings(root: HTMLElement, syncSource: SyncClient | undefi
       target.textContent = host.toggle ? formatLabel('点击「复制配置」获取含完整令牌的 {format} 配置，并合并到 {path}。', { format, path })
         : formatLabel('点击「复制配置」获取 {format} 配置，填入令牌后合并到 {path}。', { format, path });
     }
-    async function updateMcp(enabled?: boolean) {
+    async function updateMcp(enabled?: boolean, allowDelete?: boolean) {
       if (busy) return;
       busy = toggle.disabled = true;
-      showToken = false;
+      if (deleteControl) deleteControl.disabled = true;
+      if (enabled !== undefined) showToken = false;
       clearCopy(); renderConfig();
       try {
-        connection = await host.read(enabled);
+        connection = await host.read(enabled, allowDelete);
         checked = true;
       } catch (error) {
         setMcpMessage(error instanceof Error ? error.message : String(error));
-        if (enabled === undefined) { checked = false; statusKey = '无法读取状态'; }
+        if (enabled === undefined && allowDelete === undefined) { checked = false; statusKey = '无法读取状态'; }
       } finally {
         busy = toggle.disabled = false;
         renderConfig();
       }
+    }
+    if (deleteControl) {
+      deleteControl.onchange = () => { void updateMcp(undefined, deleteControl!.checked); };
     }
     async function copyConfig(forAi: boolean) {
       if (busy || !connection) return;

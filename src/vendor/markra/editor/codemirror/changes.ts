@@ -28,6 +28,20 @@ export function syntaxTreeChanged(
   return syntaxTree(startState) !== syntaxTree(state);
 }
 
+// 有些结果只看文档和语法树，和光标无关，比如链接引用表、脚注、HTML 范围。
+// 每次移动光标都整篇重扫太浪费，按文档对象记住，语法树换了再重算。
+export function memoizeBySyntax<T>(compute: (state: EditorState) => T) {
+  const cache = new WeakMap<EditorState["doc"], { tree: ReturnType<typeof syntaxTree>; value: T }>();
+  return (state: EditorState) => {
+    const tree = syntaxTree(state);
+    const cached = cache.get(state.doc);
+    if (cached?.tree === tree) return cached.value;
+    const value = compute(state);
+    cache.set(state.doc, { tree, value });
+    return value;
+  };
+}
+
 export function updateOnlyInsertsPlainText(update: ViewUpdate) {
   if (
     !update.docChanged ||

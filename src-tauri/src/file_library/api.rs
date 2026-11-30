@@ -12,7 +12,13 @@ use axum::{
 };
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::{net::SocketAddr, sync::Arc};
+use std::{
+    net::SocketAddr,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
 use subtle::ConstantTimeEq;
 
 const MAX_BODY: usize = 4 * 1024 * 1024;
@@ -73,6 +79,7 @@ struct Service {
     /// 当前客户端的配置目录：轻羽账号会话、同步设置。和笔记所在的数据目录分开。
     config: Option<PathBuf>,
     account: crate::client_account::ClientAccount,
+    allow_delete: Arc<AtomicBool>,
 }
 
 fn token_hash(token: &str) -> std::result::Result<[u8; 32], &'static str> {
@@ -100,6 +107,9 @@ impl Service {
         {
             return Err("Read-only and read/write tokens must be different".into());
         }
+        let allow_delete = environment("API_ALLOW_DELETE")
+            .and_then(|value| value.into_string().ok())
+            .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
         Ok(Arc::new(Self {
             store: Mutex::new(DiskLibrary::open(root, None)?),
             token,
@@ -108,6 +118,7 @@ impl Service {
             sync: None,
             config: None,
             account: Default::default(),
+            allow_delete: Arc::new(AtomicBool::new(allow_delete)),
         }))
     }
 }
@@ -170,7 +181,7 @@ async fn authorize(State(state): State<Arc<Service>>, request: Request, next: Ne
 
 fn router(state: Arc<Service>) -> Router {
     let api = Router::new()
-        .route("/v1/folders", get(folders))
+        .route("/v1/folders", get(folders).post(create_folder))
         .route("/v1/notes", get(notes).post(create))
         .route("/v1/notes/{id}", get(read).put(update))
         .fallback(|| async { ApiError::not_found() })
@@ -221,36 +232,215 @@ struct FolderInfo {
     parent_id: Option<String>,
 }
 
+fn folder_info(all: &[Folder], folder: &Folder) -> FolderInfo {
+    let parent = folder
+        .path
+        .rsplit_once('/')
+        .map_or("", |(parent, _)| parent);
+    FolderInfo {
+        id: folder.id.clone(),
+        name: folder.name.clone(),
+        path: folder.path.clone(),
+        parent_id: if folder.path.is_empty() {
+            None
+        } else {
+            all.iter()
+                .find(|f| f.path == parent)
+                .map(|f| f.id.clone())
+        },
+    }
+}
+
 async fn folders(State(state): State<Arc<Service>>) -> ApiResult<Json<serde_json::Value>> {
     with_store(state, |store| {
         let mut folders = store
             .data
             .folders
             .iter()
-            .map(|folder| {
-                let parent = folder
-                    .path
-                    .rsplit_once('/')
-                    .map_or("", |(parent, _)| parent);
-                FolderInfo {
-                    id: folder.id.clone(),
-                    name: folder.name.clone(),
-                    path: folder.path.clone(),
-                    parent_id: if folder.path.is_empty() {
-                        None
-                    } else {
-                        store
-                            .data
-                            .folders
-                            .iter()
-                            .find(|f| f.path == parent)
-                            .map(|f| f.id.clone())
-                    },
-                }
-            })
+            .map(|folder| folder_info(&store.data.folders, folder))
             .collect::<Vec<_>>();
         folders.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(Json(json!({"items": folders})))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateFolder {
+    name: String,
+    parent_id: Option<String>,
+}
+
+async fn create_folder(
+    State(state): State<Arc<Service>>,
+    body: std::result::Result<Json<CreateFolder>, JsonRejection>,
+) -> ApiResult<Response> {
+    let body = payload(body)?;
+    let valid_name = folders::folder_name(&body.name)
+        .map_err(|_| ApiError::bad_request("Invalid folder name"))?
+        .to_owned();
+    let parent_id = body.parent_id.unwrap_or_else(|| "default".into());
+    with_store(state, move |store| {
+        let parent = store
+            .data
+            .folders
+            .iter()
+            .find(|folder| folder.id == parent_id)
+            .ok_or_else(ApiError::not_found)?
+            .clone();
+        let target_path = relative(&parent.path, &valid_name);
+        if store
+            .data
+            .folders
+            .iter()
+            .any(|folder| folder.path.eq_ignore_ascii_case(&target_path))
+            || checked(&store.root, &target_path)
+                .map_err(|_| ApiError::bad_request("Invalid folder name"))?
+                .exists()
+        {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "folder_exists",
+                "A folder or file with that name already exists".into(),
+            ));
+        }
+        store
+            .folder_change("create", &parent_id, &valid_name, None)
+            .map_err(|reason| {
+                eprintln!("API folder create failed: {reason}");
+                ApiError(
+                    StatusCode::CONFLICT,
+                    "storage_conflict",
+                    "The folder cannot be created; read the library again before retrying".into(),
+                )
+            })?;
+        let created = store
+            .data
+            .folders
+            .iter()
+            .find(|folder| folder.path == target_path)
+            .ok_or_else(ApiError::internal)?;
+        let info = folder_info(&store.data.folders, created);
+        Ok((StatusCode::CREATED, Json(json!(info))).into_response())
+    })
+    .await
+}
+
+const MEMO_FOLDER_NAME: &str = "随记";
+
+fn find_memo_folder_id(folders: &[Folder]) -> Option<String> {
+    let is_root = |f: &&Folder| f.id != "default" && !f.path.is_empty() && !f.path.contains('/');
+    folders
+        .iter()
+        .filter(is_root)
+        .find(|f| f.name.trim() == MEMO_FOLDER_NAME)
+        .or_else(|| {
+            folders
+                .iter()
+                .filter(is_root)
+                .find(|f| f.name.trim().eq_ignore_ascii_case("jots"))
+        })
+        .map(|f| f.id.clone())
+}
+
+fn memo_timestamp_title() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    #[cfg(unix)]
+    {
+        let mut tm = std::mem::MaybeUninit::<libc::tm>::uninit();
+        let raw = secs as libc::time_t;
+        // SAFETY: `raw` and `tm` are valid pointers for `localtime_r`.
+        let ok = unsafe { !libc::localtime_r(&raw, tm.as_mut_ptr()).is_null() };
+        if ok {
+            // SAFETY: `localtime_r` succeeded and initialized `tm`.
+            let tm = unsafe { tm.assume_init() };
+            return format!(
+                "{:04}-{:02}-{:02} {:02}-{:02}-{:02}",
+                tm.tm_year + 1900,
+                tm.tm_mon + 1,
+                tm.tm_mday,
+                tm.tm_hour,
+                tm.tm_min,
+                tm.tm_sec
+            );
+        }
+    }
+    chrono::DateTime::from_timestamp(secs, 0)
+        .map(|dt| dt.format("%Y-%m-%d %H-%M-%S").to_string())
+        .unwrap_or_else(|| format!("memo-{secs}"))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateMemo {
+    source: String,
+    title: Option<String>,
+    #[serde(default)]
+    pinned: bool,
+}
+
+async fn create_memo(
+    State(state): State<Arc<Service>>,
+    body: std::result::Result<Json<CreateMemo>, JsonRejection>,
+) -> ApiResult<Response> {
+    let body = payload(body)?;
+    if body.source.trim().is_empty() {
+        return Err(ApiError::bad_request("Memo content cannot be empty"));
+    }
+    let title = match body.title.as_deref().map(str::trim) {
+        Some(custom) if !custom.is_empty() => custom.to_owned(),
+        _ => memo_timestamp_title(),
+    };
+    validate_input(Some(&title), &body.source)?;
+    with_store(state, move |store| {
+        let folder_id = match find_memo_folder_id(&store.data.folders) {
+            Some(id) => id,
+            None => {
+                store
+                    .folder_change("create", "default", MEMO_FOLDER_NAME, None)
+                    .map_err(|reason| {
+                        eprintln!("API memo folder create failed: {reason}");
+                        ApiError(
+                            StatusCode::CONFLICT,
+                            "storage_conflict",
+                            "The memo folder could not be created".into(),
+                        )
+                    })?;
+                find_memo_folder_id(&store.data.folders).ok_or_else(ApiError::internal)?
+            }
+        };
+        let mut next = store.data.clone();
+        let id = id();
+        let time = now();
+        next.notes.push(Note {
+            id: id.clone(),
+            folder_id,
+            source: body.source,
+            title: Some(title),
+            created_at: time,
+            updated_at: time,
+            pinned: body.pinned,
+            trashed: false,
+            conflict_of: None,
+            path: String::new(),
+            read_only: false,
+            filename: None,
+            share: None,
+            follow_title: None,
+        });
+        commit(store, next, "create")?;
+        let mut response = document(find_note(store, &id)?, StatusCode::CREATED)?;
+        response.headers_mut().insert(
+            header::LOCATION,
+            format!("/api/v1/notes/{id}")
+                .parse()
+                .map_err(|_| ApiError::internal())?,
+        );
+        Ok(response)
     })
     .await
 }
@@ -395,6 +585,64 @@ struct CreateNote {
 struct UpdateNote {
     source: String,
     title: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TrashNote {
+    id: String,
+    version: Option<String>,
+}
+
+async fn trash_note(State(state): State<Arc<Service>>, args: TrashNote) -> ApiResult<Response> {
+    if !state.allow_delete.load(Ordering::Relaxed) {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "delete_disabled",
+            "Deleting notes and memos via MCP is disabled in settings".into(),
+        ));
+    }
+    let TrashNote { id, version } = args;
+    with_store(state, move |store| {
+        let old = find_note(store, &id)?;
+        let old_info = note_info(old)?;
+        if let Some(expected) = version {
+            if old_info.version != expected {
+                return Err(ApiError(
+                    StatusCode::PRECONDITION_FAILED,
+                    "version_conflict",
+                    "The document changed; read it again before deleting".into(),
+                ));
+            }
+        }
+        if old.read_only {
+            return Err(ApiError(
+                StatusCode::FORBIDDEN,
+                "read_only_document",
+                "This document cannot be deleted".into(),
+            ));
+        }
+        let mut next = store.data.clone();
+        let note = next
+            .notes
+            .iter_mut()
+            .find(|note| note.id == id && !note.trashed)
+            .ok_or_else(ApiError::not_found)?;
+        note.trashed = true;
+        note.updated_at = now();
+        commit(store, next, "edit")?;
+        Ok((
+            StatusCode::OK,
+            Json(json!({
+                "id": old_info.id,
+                "title": old_info.title,
+                "path": old_info.path,
+                "trashed": true,
+            })),
+        )
+            .into_response())
+    })
+    .await
 }
 
 fn validate_input(title: Option<&str>, source: &str) -> ApiResult<()> {

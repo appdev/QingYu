@@ -1,5 +1,5 @@
 import { syntaxTree } from "@codemirror/language";
-import type { Range } from "@codemirror/state";
+import type { EditorState, Range } from "@codemirror/state";
 import {
   Decoration,
   EditorView,
@@ -15,7 +15,7 @@ import {
 } from "../raw-html-sanitize.ts";
 import { defineMarkraPlugin } from "./plugin.ts";
 import { cursorInsideRange, selectionChangeAffectsReveal } from "./policy.ts";
-import { syntaxTreeChanged, updateChangesStayAfter } from "./changes.ts";
+import { memoizeBySyntax, syntaxTreeChanged, updateChangesStayAfter } from "./changes.ts";
 import { createHtmlTableWidget, type HtmlTableLabels } from "./html-table-widget.ts";
 import { htmlSourceEditing, revealHtmlSource } from "./html-source.ts";
 
@@ -97,15 +97,15 @@ function inlineHtmlBoundary(
   return { from, kind, parentFrom, parentTo, source, tagName, to };
 }
 
-function blockHtmlRanges(view: CodeMirrorView) {
+function blockHtmlRanges(state: EditorState) {
   const ranges: CodeMirrorHtmlRange[] = [];
-  syntaxTree(view.state).iterate({
+  syntaxTree(state).iterate({
     enter(node) {
       if (node.name !== "HTMLBlock") return;
       ranges.push({
         block: true,
         from: node.from,
-        source: view.state.sliceDoc(node.from, node.to),
+        source: state.sliceDoc(node.from, node.to),
         to: node.to,
       });
       return false;
@@ -122,19 +122,19 @@ function overlaps(
 }
 
 function inlineHtmlRanges(
-  view: CodeMirrorView,
+  state: EditorState,
   blocks: readonly CodeMirrorHtmlRange[],
 ) {
   const ranges: CodeMirrorHtmlRange[] = [];
   const groups = new Map<string, InlineHtmlBoundary[]>();
-  syntaxTree(view.state).iterate({
+  syntaxTree(state).iterate({
     enter(node) {
       if (node.name !== "HTMLTag") return;
       if (blocks.some((block) => overlaps(node, block))) return;
       const parent = node.node.parent;
       if (!parent) return;
       const boundary = inlineHtmlBoundary(
-        view.state.sliceDoc(node.from, node.to),
+        state.sliceDoc(node.from, node.to),
         node.from,
         node.to,
         parent.from,
@@ -169,9 +169,9 @@ function inlineHtmlRanges(
       }
       ranges.push({
         block: opening.source.includes("\n") ||
-          view.state.sliceDoc(opening.from, boundary.to).includes("\n"),
+          state.sliceDoc(opening.from, boundary.to).includes("\n"),
         from: opening.from,
-        source: view.state.sliceDoc(opening.from, boundary.to),
+        source: state.sliceDoc(opening.from, boundary.to),
         to: boundary.to,
       });
     }
@@ -253,15 +253,20 @@ function addBlockReplacement(
   }
 }
 
+// HTML 片段的范围只取决于文档，光标移动时不再整篇遍历语法树。
+const readHtmlRanges = memoizeBySyntax((state) => {
+  const blocks = blockHtmlRanges(state);
+  return [...blocks, ...inlineHtmlRanges(state, blocks)].sort(
+    (left, right) => left.from - right.from,
+  );
+});
+
 function buildRawHtmlDecorations(
   view: CodeMirrorView,
   options: RawHtmlPreviewPluginOptions,
 ) {
   const ranges: Range<Decoration>[] = [];
-  const blocks = blockHtmlRanges(view);
-  const htmlRanges = [...blocks, ...inlineHtmlRanges(view, blocks)].sort(
-    (left, right) => left.from - right.from,
-  );
+  const htmlRanges = readHtmlRanges(view.state);
   const editing = view.state.field(htmlSourceEditing, false);
 
   for (const range of htmlRanges) {

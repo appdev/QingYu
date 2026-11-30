@@ -141,6 +141,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           APPLE_SIGNING_IDENTITY: '-'
+          VITE_TELEMETRYDECK_APP_ID: ${{ secrets.VITE_TELEMETRYDECK_APP_ID }}
         with:
           releaseId: ${{ needs.prepare.outputs.release-id }}
           releaseDraft: true
@@ -175,6 +176,8 @@ jobs:
           rustup target add aarch64-linux-android
       - run: npm ci
       - name: Build Android arm64 release APK
+        env:
+          VITE_TELEMETRYDECK_APP_ID: ${{ secrets.VITE_TELEMETRYDECK_APP_ID }}
         run: npm run tauri -- android build --ci --target aarch64 --apk -- --locked
       - name: Sign and verify APK
         env:
@@ -225,9 +228,11 @@ jobs:
           ref: ${{ needs.prepare.outputs.commit }}
           persist-credentials: false
       - name: Build, smoke-test, and archive Docker image
+        env:
+          VITE_TELEMETRYDECK_APP_ID: ${{ secrets.VITE_TELEMETRYDECK_APP_ID }}
         run: |
           image="qingyu-api:${RELEASE_TAG#v}"
-          docker build -f Dockerfile.api -t "$image" .
+          docker build -f Dockerfile.api --build-arg VITE_TELEMETRYDECK_APP_ID -t "$image" .
           test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = "linux/$ARCH"
           container=$(docker run -d -p 127.0.0.1:8787:8787 -e QINGYU_WEB_PASSWORD=release-smoke-test "$image")
           trap 'docker rm -fv "$container" >/dev/null' EXIT

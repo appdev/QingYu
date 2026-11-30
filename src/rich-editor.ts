@@ -470,7 +470,10 @@ export function createRichEditor(parent: HTMLElement, onChange: (changes: Change
           if (!standalone || editor.state.doc !== before || editor.compositionStarted) return;
           const { line } = standalone;
           const to = text === undefined && line.to < before.length ? line.to + 1 : line.to;
-          editor.dispatch({ changes: { from: line.from, to, insert: text ?? '' }, selection: { anchor: line.from + (text?.length ?? 0) },
+          // 光标贴着链接会展开源码，改完样式后放到下一行行首，让链接保持渲染。
+          const end = line.from + (text?.length ?? 0);
+          const caret = text !== undefined && to < before.length ? end + 1 : end;
+          editor.dispatch({ changes: { from: line.from, to, insert: text ?? '' }, selection: { anchor: caret },
             userEvent: 'link.restyle', annotations: isolateHistory.of('full') });
         }
         const menuItems = (alternatives: MenuItem[] = []): MenuItem[] => {

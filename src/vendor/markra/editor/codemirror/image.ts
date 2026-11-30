@@ -9,6 +9,7 @@ import {
 } from "@codemirror/view";
 import { createLucideIcon } from "@markra/shared";
 import { Image as ImageIcon } from "lucide";
+import { markdownLinkDestinationUrlNode } from "./links.ts";
 import { defineMarkraPlugin } from "./plugin.ts";
 import {
   createMediaViewerEnlargeIcon,
@@ -128,7 +129,7 @@ function imageDetails(
   node: MarkraSyntaxNode,
 ): ImageDetails | null {
   const marks = node.getChildren("LinkMark");
-  const url = node.getChild("URL");
+  const url = markdownLinkDestinationUrlNode(node);
   const openingLabel = marks[0];
   const closingLabel = marks[1];
   if (!url || !openingLabel || !closingLabel) return null;
