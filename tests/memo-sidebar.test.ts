@@ -2,7 +2,7 @@
 import './fixtures/chinese-ui';
 import { readFileSync } from 'node:fs';
 import { EditorView } from '@codemirror/view';
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { createMemoView } from '../src/memo-view';
 import { allMemos, memoNotes } from '../src/memo';
 import { Notebook, NoteSaveConflict } from '../src/notebook';
@@ -19,10 +19,17 @@ function testBook(root?: string) {
   return book;
 }
 
+function createTestMemoView(...args: Parameters<typeof createMemoView>) {
+  const view = createMemoView(...args);
+  const composer = editorOf(inputField());
+  onTestFinished(() => { view.hide(); composer.destroy(); });
+  return view;
+}
+
 function testView(getBook: () => Notebook, options: Partial<Parameters<typeof createMemoView>[1]> = {}) {
   document.body.innerHTML = '<button id="memo-search-button"></button><section id="memo-pane" hidden></section>';
   const error = vi.fn();
-  const view = createMemoView(getBook, { error, changed: () => view.refresh(), filterChanged() {},
+  const view = createTestMemoView(getBook, { error, changed: () => view.refresh(), filterChanged() {},
     openNote: async () => {}, openLink() {}, copyText: async () => {}, ...options });
   view.show(allMemos);
   return { view, error };
@@ -250,7 +257,7 @@ it('places Jots above the folder group and keeps saved jots out of the note list
   const book = new Notebook({ getItem: key => storage.get(key) ?? null, setItem: (key, value) => { storage.set(key, value); } }, '# 普通笔记');
   const jotId = await book.createMemo('带标签的记录 #生活');
   const error = vi.fn();
-  const view = createMemoView(() => book, { error, changed: () => sidebar.refresh(),
+  const view = createTestMemoView(() => book, { error, changed: () => sidebar.refresh(),
     filterChanged: filter => sidebar.memoFilterChanged(filter), openNote: async () => {}, openLink() {}, copyText: async () => {} });
   const sidebar = createSidebar(() => book, {
     memoView: view, select: async () => true, create: async () => true, save: async () => true, reload() {}, error,

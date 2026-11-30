@@ -272,12 +272,15 @@ it.each(['default', 'updatedAt'])('reuses saved rows and respects the %s order',
   const { book, notes, sidebar } = fixture();
   const rowOf = (id: string) => document.querySelector<HTMLElement>(`.note-row[data-note-id="${id}"]`)!;
   const first = rowOf(notes[0].id), second = rowOf(notes[1].id);
+  const firstSaveAt = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(firstSaveAt);
   await book.save('# 改过的标题\n新的摘要', notes[0].id);
   sidebar.noteSaved(notes[0].id);
   expect(rowOf(notes[0].id)).toBe(first);
   expect(first.querySelector('.note-row-title')!.textContent).toBe('改过的标题');
   expect(first.querySelector('.note-row-summary')!.textContent).toBe('新的摘要');
   // 创建时间排序保持原位；修改时间排序移到最前，两者都复用未变的行。
+  clock.mockReturnValue(firstSaveAt + 1);
   await book.save('# 第二篇改了', notes[3].id);
   sidebar.noteSaved(notes[3].id);
   expect(rowOf(notes[1].id)).toBe(second);
