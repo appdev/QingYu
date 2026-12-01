@@ -39,16 +39,19 @@ export function startAutoSync(client: SyncClient, blocked: () => boolean, error:
   let lastAttempt = Date.now();
   let editTimer: ReturnType<typeof setTimeout> | undefined;
   let localChanges = false;
+  let snapshotConflicts = 0;
+  const conflictBackoff = [600, 2000, 5000, 15000];
   function changed() {
     localChanges = true;
     if (pending || status.busy) return;
     clearTimeout(editTimer);
+    const delay = snapshotConflicts ? conflictBackoff[Math.min(snapshotConflicts - 1, conflictBackoff.length - 1)]! : 600;
     editTimer = setTimeout(() => {
       if (pending || status.busy) return;
       if (blocked()) { changed(); return; }
       localChanges = false;
       attempt();
-    }, 600);
+    }, delay);
   }
   const unsubscribe = client.subscribe(next => {
     status = next;
@@ -72,12 +75,16 @@ export function startAutoSync(client: SyncClient, blocked: () => boolean, error:
       if (status.busy) { await joinCurrent(); return; }
       if (syncMode(settings) === 'cloud') {
         const id = schedule?.value.autoSyncCloudAccount;
-        if (id && status.passwordRequired?.accountId !== id) await client.run(settings, id);
+        if (id && status.passwordRequired?.accountId !== id) {
+          await client.run(settings, id);
+          snapshotConflicts = 0;
+        }
         return;
       }
       if (status.passwordRequired && !status.passwordRequired.accountId) return;
       if (schedule?.value.autoSyncS3 === false || !hasS3Connection(settings)) return;
       await client.run(settings);
+      snapshotConflicts = 0;
     })().finally(() => {
       pending = undefined; lastAttempt = Date.now();
       if (localChanges) changed();
@@ -87,7 +94,11 @@ export function startAutoSync(client: SyncClient, blocked: () => boolean, error:
   const attempt = () => {
     if (blocked()) return;
     void sync().catch(reason => {
-      if (reason instanceof SyncSnapshotChanged) { changed(); return; }
+      if (reason instanceof SyncSnapshotChanged) {
+        snapshotConflicts++;
+        changed();
+        return;
+      }
       const message = reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : '自动同步失败';
       // 没登录或账号未就绪时后台静默跳过，手动同步时设置页里仍会显示原因。
       if (!accountSyncNotices.has(message)) error(message);

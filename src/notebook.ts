@@ -33,7 +33,8 @@ export function validShare(share: unknown): share is NoteShare {
 }
 export { noteTitle } from './document-text';
 type LocalNoteName = { title: string | null; filename: string | null; localTitle: string; localFilename: string };
-export type Checkpoint = { target: string; state: State; cloudBinding?: string; localNoteNames?: Record<string, LocalNoteName> } & ({ version: 1 } | {
+type LocalFolderName = { name: string; path: string | null; localName: string; localPath: string };
+export type Checkpoint = { target: string; state: State; cloudBinding?: string; localNoteNames?: Record<string, LocalNoteName>; localFolderNames?: Record<string, LocalFolderName> } & ({ version: 1 } | {
   version: 2; placeholderCount: number; placeholderDigest?: string;
 });
 export type Library = { version: 1; folders: Folder[]; notes: Note[]; activeId: string; sync?: Checkpoint };
@@ -43,6 +44,7 @@ type FileSnapshot = { library: Library; root: string; revision: number; trashed_
 /** 保存正文时，窗口里的笔记库还是最新的就只回传这一篇，别处改过才回整份快照。 */
 type SavedNote = FileSnapshot | { root: string; revision: number; note: Note };
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem'>;
+export const assetConflictError = '同步期间本地附件发生变化，已保留新文件，请再次同步';
 export class SyncSnapshotChanged extends Error {
   constructor() { super('同步期间本机笔记发生变化，已保留新内容，请再次同步'); }
 }
@@ -62,23 +64,32 @@ function initialLibrary(source: string): Library {
   return { version: 1, folders: [{ id: 'default', name: '备忘录' }], notes: [{ id, folderId: 'default', source, createdAt: now, updatedAt: now }], activeId: id };
 }
 
-export function validLibrary(value: unknown): value is Library {
-  if (!value || typeof value !== 'object') return false;
+export function libraryValidationError(value: unknown): string | null {
+  if (!value || typeof value !== 'object') return 'library is not an object';
   const data = value as Library;
-  if (data.version !== 1 || !Array.isArray(data.folders) || !data.folders.length || !Array.isArray(data.notes)) return false;
+  if (data.version !== 1) return `unsupported library version: ${String(data.version)}`;
+  if (!Array.isArray(data.folders) || !data.folders.length) return 'library has no folders';
+  if (!Array.isArray(data.notes)) return 'library notes is not an array';
   const folders = new Set<string>(), notes = new Set<string>();
   for (const folder of data.folders) {
-    if (!folder || typeof folder.id !== 'string' || !folder.id || folder.id.length > 500 || folders.has(folder.id) || typeof folder.name !== 'string' || !folder.name.trim()) return false;
+    if (!folder || typeof folder.id !== 'string' || !folder.id || folder.id.length > 500) return `invalid folder id: ${JSON.stringify(folder?.id)}`;
+    if (folders.has(folder.id)) return `duplicate folder id: "${folder.id}"`;
+    if (typeof folder.name !== 'string' || !folder.name.trim()) return `folder "${folder.id}" has invalid name: ${JSON.stringify(folder.name)}`;
     folders.add(folder.id);
   }
   for (const note of data.notes) {
-    if (!note || typeof note.id !== 'string' || !note.id || note.id.length > 500 || notes.has(note.id) || !folders.has(note.folderId) || typeof note.source !== 'string' ||
-        !Number.isFinite(note.createdAt) || !Number.isFinite(note.updatedAt) || !Number.isFinite(new Date(note.createdAt).getTime()) || !Number.isFinite(new Date(note.updatedAt).getTime()) ||
-        (note.conflictOf !== undefined && (typeof note.conflictOf !== 'string' || !note.conflictOf)) ||
-        (note.title !== undefined && (typeof note.title !== 'string' || !note.title.trim() || note.title.length > 500 || /[\r\n\0]/.test(note.title))) ||
-        (note.pinned !== undefined && typeof note.pinned !== 'boolean') || (note.trashed !== undefined && typeof note.trashed !== 'boolean') ||
-        (note.share !== undefined && !validShare(note.share)) ||
-        (note.followTitle !== undefined && (typeof note.followTitle !== 'string' || note.followTitle.length > 500))) return false;
+    if (!note || typeof note.id !== 'string' || !note.id || note.id.length > 500) return `invalid note id: ${JSON.stringify(note?.id)}`;
+    if (notes.has(note.id)) return `duplicate note id: "${note.id}"`;
+    if (!folders.has(note.folderId)) return `note "${note.id}" (${JSON.stringify(note.title ?? note.filename ?? '')}) references missing folder "${String(note.folderId)}"`;
+    if (typeof note.source !== 'string') return `note "${note.id}" has non-string source`;
+    if (!Number.isFinite(note.createdAt) || !Number.isFinite(new Date(note.createdAt).getTime())) return `note "${note.id}" has invalid createdAt: ${String(note.createdAt)}`;
+    if (!Number.isFinite(note.updatedAt) || !Number.isFinite(new Date(note.updatedAt).getTime())) return `note "${note.id}" has invalid updatedAt: ${String(note.updatedAt)}`;
+    if (note.conflictOf !== undefined && (typeof note.conflictOf !== 'string' || !note.conflictOf)) return `note "${note.id}" has invalid conflictOf: ${JSON.stringify(note.conflictOf)}`;
+    if (note.title !== undefined && (typeof note.title !== 'string' || !note.title.trim() || note.title.length > 500 || /[\r\n\0]/.test(note.title))) return `note "${note.id}" has invalid title: ${JSON.stringify(note.title)}`;
+    if (note.pinned !== undefined && typeof note.pinned !== 'boolean') return `note "${note.id}" has invalid pinned: ${String(note.pinned)}`;
+    if (note.trashed !== undefined && typeof note.trashed !== 'boolean') return `note "${note.id}" has invalid trashed: ${String(note.trashed)}`;
+    if (note.share !== undefined && !validShare(note.share)) return `note "${note.id}" has invalid share: ${JSON.stringify(note.share)}`;
+    if (note.followTitle !== undefined && (typeof note.followTitle !== 'string' || note.followTitle.length > 500)) return `note "${note.id}" has invalid followTitle: ${JSON.stringify(note.followTitle)}`;
     notes.add(note.id);
   }
   if (data.sync !== undefined) {
@@ -87,9 +98,178 @@ export function validLibrary(value: unknown): value is Library {
         typeof sync.target !== 'string' || !sync.target || !state || typeof state.deviceId !== 'string' ||
         !state.deviceId || (state.vaultId !== null && typeof state.vaultId !== 'string') || !state.hashCache || typeof state.hashCache !== 'object' ||
         (base !== null && (!base || base.version !== 3 || typeof base.snapshotId !== 'string' || typeof base.vaultId !== 'string' || !base.files || typeof base.files !== 'object' ||
-          Object.values(base.files).some(entry => !entry || !/^[a-f0-9]{64}$/.test(entry.hash) || !Number.isFinite(entry.size) || entry.size < 0 || !Number.isFinite(entry.mtime))))) return false;
+          Object.values(base.files).some(entry => !entry || !/^[a-f0-9]{64}$/.test(entry.hash) || !Number.isFinite(entry.size) || entry.size < 0 || !Number.isFinite(entry.mtime))))) return 'invalid sync checkpoint state';
   }
-  return !notes.size ? data.activeId === '' : notes.has(data.activeId);
+  if (!notes.size ? data.activeId !== '' : !notes.has(data.activeId)) return `invalid activeId: ${JSON.stringify(data.activeId)}`;
+  return null;
+}
+
+export function validLibrary(value: unknown): value is Library {
+  return libraryValidationError(value) === null;
+}
+
+function logicalFolder(folder: Folder, names?: Record<string, LocalFolderName>): Folder {
+  const alias = names && Object.hasOwn(names, folder.id) ? names[folder.id] : undefined;
+  if (!alias || alias.localName !== folder.name || alias.localPath !== (folder.path ?? '')) return folder;
+  const { path: _path, ...rest } = folder;
+  return { ...rest, name: alias.name, ...(alias.path !== null ? { path: alias.path } : {}) };
+}
+
+function logicalNote(note: Note, names?: Record<string, LocalNoteName>): Note {
+  const alias = names && Object.hasOwn(names, note.id) ? names[note.id] : undefined;
+  return alias && alias.localTitle === note.title && alias.localFilename === note.filename
+    ? { ...note, title: alias.title ?? undefined, filename: alias.filename ?? undefined } : note;
+}
+
+function canonicalFolder(folder: Folder, names?: Record<string, LocalFolderName>) {
+  const resolved = logicalFolder(folder, names);
+  return { id: resolved.id, name: resolved.name, ...(resolved.path !== undefined ? { path: resolved.path } : {}) };
+}
+
+function canonicalNote(note: Note, names?: Record<string, LocalNoteName>, includeLocal = false) {
+  const meta = logicalNote(note, names);
+  return {
+    id: meta.id, folderId: meta.folderId, createdAt: meta.createdAt, updatedAt: meta.updatedAt, source: meta.source,
+    ...(meta.conflictOf ? { conflictOf: meta.conflictOf } : {}),
+    ...(meta.title !== undefined ? { title: meta.title } : {}),
+    ...(meta.pinned !== undefined ? { pinned: meta.pinned } : {}),
+    ...(meta.trashed !== undefined ? { trashed: meta.trashed } : {}),
+    ...(meta.filename ? { filename: meta.filename } : {}),
+    ...(meta.share ? { share: meta.share } : {}),
+    ...(meta.followTitle !== undefined ? { followTitle: meta.followTitle } : {}),
+    ...(includeLocal && meta.path !== undefined ? { path: meta.path } : {}),
+    ...(includeLocal && meta.readOnly !== undefined ? { readOnly: meta.readOnly } : {}),
+  };
+}
+
+function diffItemIds<T extends { id: string }>(
+  before: readonly T[], after: readonly T[],
+  normalizeBefore: (item: T) => unknown, normalizeAfter: (item: T) => unknown = normalizeBefore,
+) {
+  const previous = new Map(before.map(item => [item.id, JSON.stringify(normalizeBefore(item))]));
+  const next = new Map(after.map(item => [item.id, JSON.stringify(normalizeAfter(item))]));
+  const changed = new Set<string>();
+  for (const [id, value] of previous) if (next.get(id) !== value) changed.add(id);
+  for (const id of next.keys()) if (!previous.has(id)) changed.add(id);
+  return changed;
+}
+
+function hasIntersection(a: ReadonlySet<string>, b: ReadonlySet<string>) {
+  for (const id of a) if (b.has(id)) return true;
+  return false;
+}
+
+function folderPathKey(folder: Folder) {
+  return (folder.path ?? folder.name).toLowerCase();
+}
+
+function isNestedPath(child: string, parent: string) {
+  if (!parent) return false;
+  const prefix = parent.toLowerCase() + '/';
+  return child.toLowerCase().startsWith(prefix);
+}
+
+/** 同步期间本地发生了不重叠的改动时，以 merged 为底叠加本地改动 L，保留未改动条目的逻辑名与别名映射。 */
+export function mergeConcurrentSync(expected: Library, current: Library, merged: Library, assets?: AssetSync): Library | null {
+  if (JSON.stringify(current.sync) !== JSON.stringify(expected.sync)) return null;
+  const localFolderIds = diffItemIds(expected.folders, current.folders, folder => canonicalFolder(folder));
+  const localNoteIds = diffItemIds(expected.notes, current.notes, note => canonicalNote(note, undefined, true));
+  const remoteFolderIds = diffItemIds(
+    expected.folders, merged.folders,
+    folder => canonicalFolder(folder, expected.sync?.localFolderNames),
+    folder => canonicalFolder(folder),
+  );
+  const remoteNoteIds = diffItemIds(
+    expected.notes, merged.notes,
+    note => canonicalNote(note, expected.sync?.localNoteNames),
+    note => canonicalNote(note),
+  );
+  if (hasIntersection(localFolderIds, remoteFolderIds) || hasIntersection(localNoteIds, remoteNoteIds)) return null;
+
+  // 本地路径发生变化的文件夹（改名、移动、删除）不能是本次同步附件路径的前缀，也不能成为远端新增/修改子文件夹的祖先。
+  const expectedFolders = new Map(expected.folders.map(folder => [folder.id, folder]));
+  const currentFolders = new Map(current.folders.map(folder => [folder.id, folder]));
+  const mergedFolders = new Map(merged.folders.map(folder => [folder.id, folder]));
+  const changedLocalPaths = new Set<string>();
+  const deletedLocalPaths: string[] = [];
+  for (const id of localFolderIds) {
+    const before = expectedFolders.get(id), after = currentFolders.get(id);
+    if (before && !after) {
+      if (before.path) { changedLocalPaths.add(before.path); deletedLocalPaths.push(before.path); }
+    } else if (before && after && (before.path ?? '') !== (after.path ?? '')) {
+      if (before.path) changedLocalPaths.add(before.path);
+      if (after.path) changedLocalPaths.add(after.path);
+    }
+  }
+  if (changedLocalPaths.size && assets) {
+    const assetPaths = [
+      ...assets.writes.map(item => item.path),
+      ...assets.deletes.map(item => item.path),
+      ...Object.keys(assets.placeholders),
+    ];
+    for (const folderPath of changedLocalPaths) {
+      if (assetPaths.some(path => isNestedPath(path, folderPath))) return null;
+    }
+  }
+  const deletedRemotePaths: string[] = [];
+  for (const id of remoteFolderIds) {
+    const before = expectedFolders.get(id), after = mergedFolders.get(id);
+    if (before && !after && before.path) deletedRemotePaths.push(before.path);
+    if (after?.path && deletedLocalPaths.some(deleted => isNestedPath(after.path!, deleted))) return null;
+  }
+  for (const id of localFolderIds) {
+    const after = currentFolders.get(id);
+    if (after?.path && deletedRemotePaths.some(deleted => isNestedPath(after.path!, deleted))) return null;
+  }
+
+  // 以 merged 为底，将 L 中的条目从 current 覆写、新增或删除；插入前将仍匹配本机别名的条目还原为逻辑名，避免 Rust 重建别名表时丢失别名。
+  const folderAliases = current.sync?.localFolderNames;
+  const noteAliases = current.sync?.localNoteNames;
+  const folders: Folder[] = [];
+  const placedFolders = new Set<string>();
+  for (const folder of merged.folders) {
+    if (localFolderIds.has(folder.id)) {
+      const replacement = currentFolders.get(folder.id);
+      if (replacement) { folders.push(logicalFolder(replacement, folderAliases)); placedFolders.add(replacement.id); }
+    } else {
+      folders.push(folder);
+      placedFolders.add(folder.id);
+    }
+  }
+  for (const folder of current.folders) {
+    if (localFolderIds.has(folder.id) && !placedFolders.has(folder.id)) folders.push(logicalFolder(folder, folderAliases));
+  }
+
+  const currentNotes = new Map(current.notes.map(note => [note.id, note]));
+  const notes: Note[] = [];
+  const placedNotes = new Set<string>();
+  for (const note of merged.notes) {
+    if (localNoteIds.has(note.id)) {
+      const replacement = currentNotes.get(note.id);
+      if (replacement) { notes.push(logicalNote(replacement, noteAliases)); placedNotes.add(replacement.id); }
+    } else {
+      notes.push(note);
+      placedNotes.add(note.id);
+    }
+  }
+  const addedLocalNotes = current.notes
+    .filter(note => localNoteIds.has(note.id) && !placedNotes.has(note.id))
+    .map(note => logicalNote(note, noteAliases));
+  if (addedLocalNotes.length) notes.unshift(...addedLocalNotes);
+
+  // 校验同父目录下无同名文件夹（按磁盘大小写不敏感规则比较路径）。
+  const folderKeys = new Set<string>();
+  for (const folder of folders) {
+    const key = folderPathKey(folder);
+    if (folderKeys.has(key)) return null;
+    folderKeys.add(key);
+  }
+
+  const activeId = current.activeId && notes.some(note => note.id === current.activeId && !note.trashed)
+    ? current.activeId
+    : notes.some(note => note.id === merged.activeId) ? merged.activeId : notes[0]?.id ?? '';
+  const next: Library = { version: 1, folders, notes, activeId };
+  return validLibrary(next) ? next : null;
 }
 
 export class Notebook {
@@ -125,7 +305,7 @@ export class Notebook {
   }
   get current() { return this.data.notes.find(note => note.id === this.data.activeId)!; }
   get root() { return this.disk?.root; }
-  get assetRevision() { return this.disk?.revision ?? 0; }
+  get revision() { return this.disk?.revision ?? 0; }
   get hasNoteHistory() { return Boolean((this.disk || this.remote) && !this.external && !this.loadError); }
   noteVersions(noteId: string) {
     return this.remote?.noteVersions(noteId) ?? invoke<NoteVersion[]>('library_note_versions', { noteId });
@@ -555,12 +735,12 @@ export class Notebook {
     if (!this.disk) return {};
     return invoke('library_asset_placeholders', { root: this.disk.root, revision: this.disk.revision });
   }
-  async readAsset(asset: AssetStat, location: { root: string | undefined; revision: number }): Promise<Uint8Array> {
-    const bytes = await invoke<ArrayBuffer | number[]>('library_read_asset', { ...location, asset });
+  async readAsset(asset: AssetStat, location: { root: string | undefined }): Promise<Uint8Array> {
+    const bytes = await invoke<ArrayBuffer | number[]>('library_read_asset', { root: location.root, asset });
     return new Uint8Array(bytes);
   }
-  stageAsset(batch: string, bytes: Uint8Array, location: { root: string | undefined; revision: number }): Promise<StagedAsset> {
-    return invoke('library_stage_asset', { ...location, batch, encoded: encodeAsset(bytes) });
+  stageAsset(batch: string, bytes: Uint8Array, location: { root: string | undefined }): Promise<StagedAsset> {
+    return invoke('library_stage_asset', { root: location.root, batch, encoded: encodeAsset(bytes) });
   }
   async readStagedAsset(batch: string, asset: StagedAsset): Promise<Uint8Array> {
     const bytes = await invoke<ArrayBuffer | number[]>('library_read_staged_asset', { batch, asset });
@@ -580,30 +760,49 @@ export class Notebook {
     this.adopt(await invoke<FileSnapshot>('library_delete_asset_placeholder', { root, revision: this.disk.revision, path, hash }));
   }); }
   commitSync(library: Library, checkpoint: Checkpoint, expected: Library, assets?: AssetSync,
-    location = { root: this.root, revision: this.assetRevision }, published?: State, ready = true) { return this.run(async () => {
+    location = { root: this.root, revision: this.revision }, published?: State, ready = true) { return this.run(async () => {
     if (this.external) throw new Error('外部文件不在 S3 同步范围内');
     if (this.remote) throw new Error('Web 使用服务器笔记库，S3 同步请在桌面端操作');
     if (this.root !== location.root) throw new SyncSnapshotChanged();
     const current = this.data;
-    if (!ready || JSON.stringify({ ...current, activeId: expected.activeId }) !== JSON.stringify(expected)
-      || (current.activeId === expected.activeId && this.assetRevision !== location.revision)) {
+    const recordPublished = async () => {
       // Record what this device published without acknowledging remote changes it has yet to apply.
       if (published && JSON.stringify(current.sync) === JSON.stringify(expected.sync)) {
         const previous = current.sync?.target === checkpoint.target ? current.sync : undefined;
         await this.commit({ ...current, sync: { ...(previous ?? { version: 1, target: checkpoint.target, cloudBinding: checkpoint.cloudBinding }), state: published } });
       }
-      if (!ready) throw new Error('当前输入尚未保存，已保留本机内容，请完成输入后再次同步');
-      throw new SyncSnapshotChanged();
+    };
+    if (!ready) {
+      await recordPublished();
+      throw new Error('当前输入尚未保存，已保留本机内容，请完成输入后再次同步');
     }
-    const activeId = current.activeId !== expected.activeId && library.notes.some(note => note.id === current.activeId && !note.trashed)
-      ? current.activeId : library.activeId;
-    const next = { ...library, activeId, sync: checkpoint };
+    const unchanged = JSON.stringify({ ...current, activeId: expected.activeId }) === JSON.stringify(expected);
+    let base: Library;
+    if (unchanged) {
+      const activeId = current.activeId !== expected.activeId && library.notes.some(note => note.id === current.activeId && !note.trashed)
+        ? current.activeId : library.activeId;
+      base = { ...library, activeId };
+    } else {
+      const rebased = mergeConcurrentSync(expected, current, library, assets);
+      if (!rebased) {
+        await recordPublished();
+        throw new SyncSnapshotChanged();
+      }
+      base = rebased;
+    }
+    const next = { ...base, sync: checkpoint };
     if (!validLibrary(next)) throw new Error('同步结果格式无效，未覆盖本机笔记');
     const finish = this.onSyncApply?.();
     let applied = false;
     try {
       await this.commit(next, 'sync', assets);
       applied = true;
+    } catch (error) {
+      if (error === assetConflictError || (error instanceof Error && error.message === assetConflictError)) {
+        await recordPublished();
+        throw new SyncSnapshotChanged();
+      }
+      throw error;
     } finally { finish?.(applied); }
   }); }
   importFiles(directory = false) { return this.run(async () => {

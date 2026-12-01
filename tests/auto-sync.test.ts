@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { connectCloudAutoSync, startAutoSync } from '../src/auto-sync';
+import { SyncSnapshotChanged } from '../src/notebook';
 import type { SyncStatus, SyncClient } from '../src/sync-session';
 import type { S3Settings } from '../src/sync-store';
 import type { Preferences, PreferenceStore } from '../src/preferences';
@@ -190,4 +191,28 @@ it('syncs once after a local change without its own timer when the deployment sc
   auto.changed(); auto.changed();
   await vi.advanceTimersByTimeAsync(600);
   expect(client.run).toHaveBeenCalledTimes(1);
+});
+it('backs off on consecutive SyncSnapshotChanged errors and resets after a successful sync', async () => {
+  const { auto, client, error } = fixture();
+  vi.mocked(client.run)
+    .mockRejectedValueOnce(new SyncSnapshotChanged())
+    .mockRejectedValueOnce(new SyncSnapshotChanged())
+    .mockRejectedValueOnce(new SyncSnapshotChanged())
+    .mockRejectedValueOnce(new SyncSnapshotChanged())
+    .mockResolvedValueOnce(undefined);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(client.run).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(599); expect(client.run).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1); expect(client.run).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1999); expect(client.run).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1); expect(client.run).toHaveBeenCalledTimes(3);
+  await vi.advanceTimersByTimeAsync(4999); expect(client.run).toHaveBeenCalledTimes(3);
+  await vi.advanceTimersByTimeAsync(1); expect(client.run).toHaveBeenCalledTimes(4);
+  await vi.advanceTimersByTimeAsync(14999); expect(client.run).toHaveBeenCalledTimes(4);
+  await vi.advanceTimersByTimeAsync(1); expect(client.run).toHaveBeenCalledTimes(5);
+  expect(error).not.toHaveBeenCalled();
+  // After success, backoff resets to 600ms.
+  auto.changed();
+  await vi.advanceTimersByTimeAsync(600);
+  expect(client.run).toHaveBeenCalledTimes(6);
 });

@@ -41,14 +41,15 @@ export function createServerSyncClient(): SyncClient {
     if (status.busy && !server.busy && !server.error && !testing) dispatchEvent(new Event('web-sync-finished'));
     lastServer = JSON.stringify(server);
     if (held && held.server !== lastServer) held = undefined;
+    const rawError = held ? (held.error ? held.message : undefined) : (server.error ? server.message : undefined);
     const message = held?.message ?? (server.error ? cloudErrorMessage(server.message) : server.message);
-    emit({ busy: server.busy || testing, error: held?.error ?? server.error, message, lastSyncedAt: server.lastSyncedAt ?? undefined,
+    emit({ busy: server.busy || testing, error: held?.error ?? server.error, message, rawError, lastSyncedAt: server.lastSyncedAt ?? undefined,
       lastSyncedAccount: server.lastSyncedAccount ?? undefined, unavailable: server.unavailable });
     return server;
   }
   function hold(message: string, error: boolean) {
     held = { server: lastServer, message, error };
-    emit({ message, error });
+    emit({ message, error, rawError: error ? message : undefined });
   }
   async function poll() {
     clearTimeout(timer);
@@ -94,7 +95,7 @@ export function createServerSyncClient(): SyncClient {
         return result;
       } catch (reason) {
         const code = reason instanceof Error ? reason.message : String(reason);
-        throw new Error(cloudErrorMessage(code));
+        throw Object.assign(new Error(cloudErrorMessage(code)), { rawError: code });
       }
     },
     async load() { return { ...emptyProfile, ...await call<S3Settings | null>('/profile') }; },
@@ -104,7 +105,7 @@ export function createServerSyncClient(): SyncClient {
       if (status.busy) throw new Error('同步正在进行，请稍候');
       testing = true;
       held = { server: lastServer, message: '正在测试 S3 连接…', error: false };
-      emit({ busy: true, error: false, message: held.message });
+      emit({ busy: true, error: false, message: held.message, rawError: undefined });
       try {
         await call('/test', 'POST', settings);
         hold('连接测试成功：读取、写入、条件写入和删除均正常', false);
@@ -124,7 +125,7 @@ export function createServerSyncClient(): SyncClient {
         await new Promise(resolve => setTimeout(resolve, 1000));
         const server = await poll();
         if (server && !server.busy) {
-          if (server.error) throw new Error(status.message);
+          if (server.error) throw Object.assign(new Error(status.message), { rawError: server.message });
           return;
         }
       }

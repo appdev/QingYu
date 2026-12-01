@@ -728,6 +728,221 @@ fn sync_preserves_distinct_notes_with_the_same_logical_filename() {
         store = open(temp.path());
     }
 }
+
+#[test]
+fn sync_preserves_distinct_folders_and_files_with_the_same_path() {
+    let temp = tempfile::tempdir().unwrap();
+    // Simulate a user or third-party tool creating a folder with a markdown file and a file colliding with another folder name.
+    fs::create_dir_all(temp.path().join("轻羽开发")).unwrap();
+    fs::write(temp.path().join("轻羽开发/local.md"), "local note").unwrap();
+    fs::write(temp.path().join("占用文件"), "not a directory").unwrap();
+    let mut store = open(temp.path());
+    let local_folder = store
+        .data
+        .folders
+        .iter()
+        .find(|f| f.path == "轻羽开发")
+        .unwrap()
+        .clone();
+    let remote_folder = Folder {
+        id: "remote-folder".into(),
+        name: "轻羽开发".into(),
+        path: "轻羽开发".into(),
+    };
+    let remote_child = Folder {
+        id: "remote-child".into(),
+        name: "子目录".into(),
+        path: "轻羽开发/子目录".into(),
+    };
+    let file_colliding_folder = Folder {
+        id: "remote-file-collision".into(),
+        name: "占用文件".into(),
+        path: "占用文件".into(),
+    };
+    let checkpoint = serde_json::json!({ "version": 1, "target": "test", "state": {} });
+    for text in ["remote v1", "remote v2"] {
+        let mut next = store.data.clone();
+        next.folders.retain(|f| {
+            f.id != remote_folder.id
+                && f.id != remote_child.id
+                && f.id != file_colliding_folder.id
+        });
+        next.folders.push(remote_folder.clone());
+        next.folders.push(remote_child.clone());
+        next.folders.push(file_colliding_folder.clone());
+        next.notes.retain(|n| n.id != "remote-note" && n.id != "child-note");
+        next.notes.push(Note {
+            id: "remote-note".into(),
+            folder_id: remote_folder.id.clone(),
+            source: text.into(),
+            created_at: 1.0,
+            updated_at: now(),
+            conflict_of: None,
+            title: Some("remote".into()),
+            pinned: false,
+            trashed: false,
+            path: String::new(),
+            filename: Some("remote.md".into()),
+            read_only: false,
+            share: None,
+            follow_title: None,
+        });
+        next.notes.push(Note {
+            id: "child-note".into(),
+            folder_id: remote_child.id.clone(),
+            source: text.into(),
+            created_at: 1.0,
+            updated_at: now(),
+            conflict_of: None,
+            title: Some("child".into()),
+            pinned: false,
+            trashed: false,
+            path: String::new(),
+            filename: Some("child.md".into()),
+            read_only: false,
+            share: None,
+            follow_title: None,
+        });
+        next.sync = Some(checkpoint.clone());
+        store.commit(next, "sync").unwrap();
+
+        // Local folder and colliding file remain intact.
+        assert_eq!(
+            fs::read_to_string(temp.path().join("轻羽开发/local.md")).unwrap(),
+            "local note"
+        );
+        assert_eq!(
+            fs::read_to_string(temp.path().join("占用文件")).unwrap(),
+            "not a directory"
+        );
+        assert!(store.data.folders.iter().any(|f| f.id == local_folder.id && f.path == "轻羽开发"));
+
+        // Remote folders are disambiguated cleanly, including nested child folders.
+        let imported = store.data.folders.iter().find(|f| f.id == remote_folder.id).unwrap();
+        assert_eq!(imported.path, "轻羽开发 1");
+        assert_eq!(imported.name, "轻羽开发 1");
+        let imported_child = store.data.folders.iter().find(|f| f.id == remote_child.id).unwrap();
+        assert_eq!(imported_child.path, "轻羽开发 1/子目录");
+        let imported_file_collision = store.data.folders.iter().find(|f| f.id == file_colliding_folder.id).unwrap();
+        assert_eq!(imported_file_collision.path, "占用文件 1");
+        assert_eq!(
+            fs::read_to_string(temp.path().join("轻羽开发 1/remote.md")).unwrap(),
+            text
+        );
+        assert_eq!(
+            fs::read_to_string(temp.path().join("轻羽开发 1/子目录/child.md")).unwrap(),
+            text
+        );
+
+        let aliases = &store.data.sync.as_ref().unwrap()["localFolderNames"];
+        assert_eq!(aliases[&remote_folder.id]["path"], "轻羽开发");
+        assert_eq!(aliases[&remote_folder.id]["localPath"], "轻羽开发 1");
+        assert_eq!(aliases[&remote_child.id]["path"], "轻羽开发/子目录");
+        assert_eq!(aliases[&remote_child.id]["localPath"], "轻羽开发 1/子目录");
+        assert_eq!(aliases[&file_colliding_folder.id]["path"], "占用文件");
+        assert_eq!(aliases[&file_colliding_folder.id]["localPath"], "占用文件 1");
+
+        store = open(temp.path());
+    }
+}
+
+#[test]
+fn scan_reassigns_trashed_note_when_its_folder_is_deleted_externally() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("临时目录")).unwrap();
+    fs::write(temp.path().join("临时目录/note.md"), "hello").unwrap();
+    let mut store = open(temp.path());
+    let folder_id = store
+        .data
+        .folders
+        .iter()
+        .find(|f| f.path == "临时目录")
+        .unwrap()
+        .id
+        .clone();
+    // Move the note to Trash while keeping its original folder_id.
+    let mut next = store.data.clone();
+    let note = next.notes.iter_mut().find(|n| n.folder_id == folder_id).unwrap();
+    let note_id = note.id.clone();
+    note.trashed = true;
+    store.commit(next, "trash").unwrap();
+    // Delete the folder externally (e.g. via Finder / CLI).
+    fs::remove_dir_all(temp.path().join("临时目录")).unwrap();
+    let reopened = open(temp.path());
+    let trashed = reopened.data.notes.iter().find(|n| n.id == note_id).unwrap();
+    assert!(trashed.trashed);
+    assert_eq!(trashed.folder_id, "default");
+    assert!(reopened.data.folders.iter().any(|f| f.id == trashed.folder_id));
+}
+
+#[test]
+fn failed_sync_commit_does_not_leave_new_directories_behind_and_deleted_folder_notes_trash_cleanly() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("待删目录")).unwrap();
+    fs::write(temp.path().join("待删目录/bye.md"), "bye").unwrap();
+    let mut store = open(temp.path());
+    let old_folder = store
+        .data
+        .folders
+        .iter()
+        .find(|f| f.path == "待删目录")
+        .unwrap()
+        .clone();
+    let old_note_id = store
+        .data
+        .notes
+        .iter()
+        .find(|n| n.folder_id == old_folder.id)
+        .unwrap()
+        .id
+        .clone();
+
+    // 1. A sync commit that fails validation after folder planning must not leave directories on disk.
+    let mut failing = store.data.clone();
+    failing.folders.push(Folder {
+        id: "new-remote-folder".into(),
+        name: "不应该残留".into(),
+        path: "不应该残留".into(),
+    });
+    // Force a failure during commit by duplicating a note ID.
+    let dup = failing.notes[0].clone();
+    failing.notes.push(dup);
+    assert!(store.commit(failing, "sync").is_err());
+    assert!(!temp.path().join("不应该残留").exists());
+
+    // 2. A sync commit that deletes both a folder and its note moves the local note to Trash cleanly.
+    let mut deleting = store.data.clone();
+    deleting.folders.retain(|f| f.id != old_folder.id);
+    deleting.notes.retain(|n| n.id != old_note_id);
+    deleting.active_id = deleting.notes.first().map_or(String::new(), |n| n.id.clone());
+    store.commit(deleting, "sync").unwrap();
+    let trashed = store.data.notes.iter().find(|n| n.id == old_note_id).unwrap();
+    assert!(trashed.trashed);
+    assert_eq!(trashed.folder_id, "default");
+    assert!(temp.path().join("Trash/bye.md").exists());
+    // The deleted folder became empty after its note moved to Trash, so sync removes it on disk.
+    assert!(!temp.path().join("待删目录").exists());
+    // Reopening must not resurrect the deleted folder.
+    let reopened = open(temp.path());
+    assert!(!reopened.data.folders.iter().any(|f| f.path == "待删目录"));
+}
+
+#[test]
+fn sync_removes_deleted_empty_folders_but_keeps_non_empty_ones() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("空目录/子目录")).unwrap();
+    fs::write(temp.path().join("空目录/.DS_Store"), b"finder").unwrap();
+    fs::create_dir_all(temp.path().join("有未知文件")).unwrap();
+    fs::write(temp.path().join("有未知文件/extra.bin"), b"keep").unwrap();
+    let mut store = open(temp.path());
+    let mut next = store.data.clone();
+    next.folders.retain(|f| f.path.is_empty());
+    store.commit(next, "sync").unwrap();
+
+    assert!(!temp.path().join("空目录/子目录").exists());
+    assert!(!temp.path().join("空目录").exists());
+    assert!(temp.path().join("有未知文件/extra.bin").exists());
+}
 #[test]
 fn import_keeps_utf16_and_big5_bytes_and_modified_existing_file_is_not_recreated() {
     let root = tempfile::tempdir().unwrap();
@@ -1053,4 +1268,97 @@ fn own_saves_do_not_look_like_external_changes() {
     assert!(!store.disk_unchanged());
     store.reconcile(None).unwrap();
     assert!(store.disk_unchanged());
+}
+
+#[test]
+fn sync_commit_keeps_local_note_and_folder_aliases_after_concurrent_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = DiskLibrary::open(dir.path().into(), None).unwrap();
+    // 首次同步写入两个同逻辑路径的文件夹与两篇同逻辑名的笔记，触发本地后缀并记录 localFolderNames / localNoteNames。
+    let mut initial = store.data.clone();
+    initial.folders.push(Folder {
+        id: "f1".into(),
+        name: "项目".into(),
+        path: "项目".into(),
+    });
+    initial.folders.push(Folder {
+        id: "f2".into(),
+        name: "项目".into(),
+        path: "项目".into(),
+    });
+    initial.notes = vec![
+        Note {
+            id: "n1".into(),
+            folder_id: "default".into(),
+            title: Some("日报".into()),
+            filename: Some("日报.md".into()),
+            source: "第一篇".into(),
+            created_at: 1.0,
+            updated_at: 1.0,
+            conflict_of: None,
+            pinned: false,
+            trashed: false,
+            path: String::new(),
+            read_only: false,
+            share: None,
+            follow_title: None,
+        },
+        Note {
+            id: "n2".into(),
+            folder_id: "default".into(),
+            title: Some("日报".into()),
+            filename: Some("日报.md".into()),
+            source: "第二篇旧正文".into(),
+            created_at: 2.0,
+            updated_at: 2.0,
+            conflict_of: None,
+            pinned: false,
+            trashed: false,
+            path: String::new(),
+            read_only: false,
+            share: None,
+            follow_title: None,
+        },
+    ];
+    initial.active_id = "n1".into();
+    initial.sync = Some(serde_json::json!({ "version": 1, "target": "t", "state": {} }));
+    store.commit(initial, "sync").unwrap();
+    let n2_local_filename = store.data.notes.iter().find(|n| n.id == "n2").unwrap().filename.clone().unwrap();
+    let f2_local_path = store.data.folders.iter().find(|f| f.id == "f2").unwrap().path.clone();
+    assert_ne!(n2_local_filename, "日报.md");
+    assert_ne!(f2_local_path, "项目");
+    assert!(store.data.sync.as_ref().unwrap()["localNoteNames"].get("n2").is_some());
+    assert!(store.data.sync.as_ref().unwrap()["localFolderNames"].get("f2").is_some());
+
+    // 同步期间本地仅修改了 n2 的正文。
+    let at = store.root.to_string_lossy().into_owned();
+    store
+        .save_note_body(&at, "n2", "第二篇旧正文", "第二篇新正文".into(), "edit")
+        .unwrap();
+
+    // 合并后的 sync 提交：n2 与 f2 均保留逻辑名（由 mergeConcurrentSync 还原），next.sync 为不含别名表的 checkpoint。
+    let mut next = store.data.clone();
+    let f2 = next.folders.iter_mut().find(|f| f.id == "f2").unwrap();
+    f2.name = "项目".into();
+    f2.path = "项目".into();
+    let n2 = next.notes.iter_mut().find(|n| n.id == "n2").unwrap();
+    n2.title = Some("日报".into());
+    n2.filename = Some("日报.md".into());
+    let n1 = next.notes.iter_mut().find(|n| n.id == "n1").unwrap();
+    n1.source = "第一篇远端更新".into();
+    next.sync = Some(serde_json::json!({ "version": 1, "target": "t", "state": {} }));
+    store.commit(next, "sync").unwrap();
+
+    let saved_n2 = store.data.notes.iter().find(|n| n.id == "n2").unwrap();
+    assert_eq!(saved_n2.source, "第二篇新正文");
+    assert_eq!(saved_n2.filename.as_deref(), Some(n2_local_filename.as_str()));
+    let note_alias = &store.data.sync.as_ref().unwrap()["localNoteNames"]["n2"];
+    assert_eq!(note_alias["filename"].as_str(), Some("日报.md"));
+    assert_eq!(note_alias["localFilename"].as_str(), Some(n2_local_filename.as_str()));
+
+    let saved_f2 = store.data.folders.iter().find(|f| f.id == "f2").unwrap();
+    assert_eq!(saved_f2.path, f2_local_path);
+    let folder_alias = &store.data.sync.as_ref().unwrap()["localFolderNames"]["f2"];
+    assert_eq!(folder_alias["path"].as_str(), Some("项目"));
+    assert_eq!(folder_alias["localPath"].as_str(), Some(f2_local_path.as_str()));
 }

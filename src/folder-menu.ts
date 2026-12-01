@@ -89,7 +89,8 @@ export function createFolderMenu(getBook: () => Notebook, actions: {
       if (text === '复制文件夹' && type !== 'folder' && actions.mobile) return false;
       return !(actions.mobile && ['在 Finder 中显示', '在终端中打开', '在新窗口打开', '上移', '下移'].includes(text));
     });
-    const findRow = () => [...document.querySelectorAll<HTMLElement>('.folder-row')].find(row =>
+    // 「随记」行也没有 folderId，不排除的话「全部笔记」会找到它头上。
+    const findRow = () => [...document.querySelectorAll<HTMLElement>('.folder-row:not([data-memo-filter])')].find(row =>
       (row.dataset.folderId || null) === id && (row.dataset.trash === 'true') === (type === 'trash'));
     const restoreFocus = () => findRow()?.focus({ preventScroll: true });
     const run = (action: Parameters<Notebook['folderAction']>[0], value?: string) =>

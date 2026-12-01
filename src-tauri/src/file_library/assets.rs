@@ -30,7 +30,6 @@ pub struct AssetRemoval {
 }
 #[derive(Deserialize)]
 pub struct AssetSync {
-    before: Vec<AssetStat>,
     writes: Vec<Asset>,
     deletes: Vec<AssetRemoval>,
     #[serde(default)]
@@ -140,6 +139,8 @@ pub(super) fn scan_assets(root: &Path) -> Result<Vec<AssetStat>> {
     Ok(files)
 }
 
+pub(super) const ASSET_CONFLICT: &str = "同步期间本地附件发生变化，已保留新文件，请再次同步";
+
 pub(super) fn read_asset(root: &Path, expected: &AssetStat) -> Result<Vec<u8>> {
     use std::io::Read;
     if !valid_path(&expected.path) {
@@ -163,7 +164,7 @@ pub(super) fn read_asset(root: &Path, expected: &AssetStat) -> Result<Vec<u8>> {
             return Ok(bytes);
         }
     }
-    Err("同步期间本地附件发生变化，已保留新文件，请再次同步".into())
+    Err(ASSET_CONFLICT.into())
 }
 
 pub(super) fn operations(
@@ -174,9 +175,6 @@ pub(super) fn operations(
     next: &mut Library,
 ) -> Result<Vec<Operation>> {
     let current = scan_assets(root)?;
-    if current != sync.before {
-        return Err("同步期间本地附件发生变化，已保留新文件，请再次同步".into());
-    }
     let before: HashMap<_, _> = current
         .iter()
         .map(|asset| (asset.path.as_str(), asset))
@@ -184,10 +182,10 @@ pub(super) fn operations(
     let mut changed = HashSet::new();
     let mut staged_paths = HashSet::new();
     let read_expected = |path: &str, hash: &str| -> Result<Vec<u8>> {
-        let stat = before.get(path).ok_or("附件已不存在，请再次同步")?;
+        let stat = before.get(path).ok_or(ASSET_CONFLICT)?;
         let bytes = read_asset(root, stat)?;
         if format!("{:x}", Sha256::digest(&bytes)) != hash {
-            return Err("同步期间本地附件发生变化，已保留新文件，请再次同步".into());
+            return Err(ASSET_CONFLICT.into());
         }
         Ok(bytes)
     };
@@ -229,7 +227,7 @@ pub(super) fn operations(
                     identity,
                 }));
             }
-            None => return Err("本地附件已存在，未覆盖文件".into()),
+            None => return Err(ASSET_CONFLICT.into()),
         }
     }
     for AssetRemoval { path, hash } in &sync.deletes {
@@ -237,7 +235,7 @@ pub(super) fn operations(
             return Err("附件路径重复，未覆盖本地文件".into());
         }
         if !before.contains_key(path.as_str()) {
-            return Err("附件已不存在，请再次同步".into());
+            return Err(ASSET_CONFLICT.into());
         }
         let target = format!(".qingyu/asset-trash/{}/{path}", id());
         fs::create_dir_all(checked(root, &target)?.parent().ok_or("附件回收目录无效")?)
@@ -371,7 +369,6 @@ pub async fn library_read_asset(
     window: tauri::WebviewWindow,
     state: State<'_, FileLibrary>,
     root: String,
-    revision: u64,
     asset: AssetStat,
 ) -> Result<tauri::ipc::Response> {
     if window.label() != "main" {
@@ -379,7 +376,7 @@ pub async fn library_read_asset(
     }
     let lock = state.0.lock().map_err(error)?;
     let store = lock.as_ref().ok_or("请先打开笔记库")?;
-    if store.root.to_string_lossy() != root || store.revision != revision {
+    if store.root.to_string_lossy() != root {
         return Err("笔记位置或版本已变化，请重新同步".into());
     }
     Ok(tauri::ipc::Response::new(read_asset(&store.root, &asset)?))
@@ -392,7 +389,6 @@ pub struct AssetStage(Mutex<Option<StageSession>>);
 #[cfg(feature = "app")]
 struct StageSession {
     batch: String,
-    revision: u64,
     root: PathBuf,
     files: StageFiles,
     _lock: FileLock,
@@ -405,7 +401,6 @@ pub async fn library_stage_asset(
     state: State<'_, FileLibrary>,
     staging: State<'_, AssetStage>,
     root: String,
-    revision: u64,
     batch: String,
     encoded: String,
 ) -> Result<StagedAsset> {
@@ -415,7 +410,7 @@ pub async fn library_stage_asset(
     let bytes = decode_asset(encoded)?;
     let lock = state.0.lock().map_err(error)?;
     let store = lock.as_ref().ok_or("请先打开笔记库")?;
-    if store.root.to_string_lossy() != root || store.revision != revision {
+    if store.root.to_string_lossy() != root {
         return Err("笔记位置或版本已变化，请重新同步".into());
     }
     let mut active = staging.0.lock().map_err(error)?;
@@ -424,14 +419,13 @@ pub async fn library_stage_asset(
         let lock = try_lock(lock).map_err(|_| "笔记库正在暂存其他同步附件，请稍后重试")?;
         *active = Some(StageSession {
             batch: batch.clone(),
-            revision,
             root: store.root.clone(),
             files: StageFiles::new(&store.root),
             _lock: lock,
         });
     }
     let session = active.as_mut().ok_or("附件暂存会话不存在")?;
-    if session.batch != batch || session.root != store.root || session.revision != revision {
+    if session.batch != batch || session.root != store.root {
         return Err("笔记库正在暂存其他同步附件，请稍后重试".into());
     }
     session.files.write(&bytes)
@@ -504,7 +498,7 @@ mod tests {
     }
     fn commit(
         store: &mut DiskLibrary,
-        before: Vec<AssetStat>,
+        _before: Vec<AssetStat>,
         writes: Vec<Asset>,
         deletes: Vec<AssetRemoval>,
     ) -> Result<()> {
@@ -513,7 +507,6 @@ mod tests {
             "sync",
             &HashMap::new(),
             Some(&AssetSync {
-                before,
                 writes,
                 deletes,
                 placeholders: Default::default(),
@@ -666,7 +659,6 @@ mod tests {
         let operations = operations(
             dir.path(),
             &AssetSync {
-                before: previous.clone(),
                 writes: vec![replacement],
                 deletes: vec![AssetRemoval {
                     path: "b.pdf".into(),
@@ -741,5 +733,33 @@ mod tests {
         drop(lock);
         DiskLibrary::open(dir.path().into(), None).unwrap();
         assert!(!dir.path().join(staged.path).exists());
+    }
+    #[test]
+    fn commit_allows_unrelated_new_local_asset_and_rejects_conflict_on_target_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = DiskLibrary::open(dir.path().into(), None).unwrap();
+        let mut stage = StageFiles::new(dir.path());
+        let remote = asset(&mut stage, ".attachments/remote.png", &[1, 2, 3]);
+        // Concurrent local import creates an unrelated attachment after sync scanned `before`.
+        fs::create_dir_all(dir.path().join(".attachments/local-uuid")).unwrap();
+        fs::write(dir.path().join(".attachments/local-uuid/pic.png"), &[9, 9]).unwrap();
+        commit(&mut store, vec![], vec![remote], vec![]).unwrap();
+        assert_eq!(fs::read(dir.path().join(".attachments/remote.png")).unwrap(), &[1, 2, 3]);
+        assert_eq!(fs::read(dir.path().join(".attachments/local-uuid/pic.png")).unwrap(), &[9, 9]);
+
+        // Conflicting write to a path that already exists on disk fails with ASSET_CONFLICT.
+        let conflicting = asset(&mut stage, ".attachments/local-uuid/pic.png", &[7, 7]);
+        let err = commit(&mut store, vec![], vec![conflicting], vec![]).unwrap_err();
+        assert_eq!(err, ASSET_CONFLICT);
+    }
+    #[test]
+    fn read_asset_returns_conflict_when_size_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".attachments/doc.pdf");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, &[1, 2, 3]).unwrap();
+        let stat = scan_assets(dir.path()).unwrap().pop().unwrap();
+        fs::write(&path, &[1, 2, 3, 4]).unwrap();
+        assert_eq!(read_asset(dir.path(), &stat).unwrap_err(), ASSET_CONFLICT);
     }
 }

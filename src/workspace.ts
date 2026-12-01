@@ -17,7 +17,7 @@ export async function setupWorkspace(windowLabel: string, actions: {
   const queue: (string | undefined)[] = [];
   function save() {
     return saving ??= (async () => {
-      while (document.body.dataset.libraryBusy === 'true' || document.body.dataset.syncBusy === 'true') await new Promise(resolve => setTimeout(resolve, 50));
+      while (document.body.dataset.libraryBusy === 'true') await new Promise(resolve => setTimeout(resolve, 50));
       return actions.save();
     })().finally(() => { saving = undefined; });
   }

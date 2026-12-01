@@ -55,7 +55,7 @@ html.darkmode #memo-pane { --memo-card: var(--card, var(--paper)); }
 .memo-quick-pill[aria-pressed=true] { border-color: transparent; background: color-mix(in srgb, var(--brand) 14%, transparent); color: var(--brand); font-weight: 600; }
 .memo-highlight { padding: 0 2px; border-radius: 3px; background: color-mix(in srgb, var(--brand) 22%, transparent); color: inherit; }
 .memo-input {
-  --memo-input-height: 46px; --markra-editor-font-family: var(--font); --markra-code-font-family: var(--code-font);
+  --memo-input-height: 72px; --markra-editor-font-family: var(--font); --markra-code-font-family: var(--code-font);
   --text-primary: var(--ink); --text-secondary: var(--muted); --text-muted: var(--muted); --accent: var(--brand);
   --border-default: var(--line); --surface-main: var(--memo-card, var(--paper)); --surface-hover: var(--control-hover);
   color: var(--ink); font: 15px/1.6 var(--font);
@@ -64,16 +64,18 @@ html.darkmode #memo-pane { --memo-card: var(--card, var(--paper)); }
 .memo-input .cm-editor { font: inherit; background: transparent; }
 .memo-input .cm-editor.cm-focused, .memo-input .cm-editor :is(.cm-scroller, .cm-content):focus { outline: none; }
 .memo-input .cm-editor .cm-scroller { font: inherit; max-height: 50vh; overflow-x: hidden; overflow-y: auto; }
-.memo-input .cm-editor .cm-cursorLayer { overflow: hidden; }
-.memo-input .cm-editor .cm-cursor { width: 0; }
-.memo-input .cm-editor .cm-content { box-sizing: border-box; width: 100%; min-height: var(--memo-input-height); padding: 11px 16px; }
+.memo-input .cm-editor .cm-cursor { border-left-color: var(--editor-ink); }
+.memo-input .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground,
+.memo-input .cm-editor :is(.cm-selectionBackground, .cm-content ::selection) { background: var(--selection); }
+.memo-input .cm-editor :is(.cm-markra-code-line, .cm-markra-inline-code) ::selection,
+.memo-input .cm-editor :is(.cm-markra-code-line, .cm-markra-inline-code)::selection { background: var(--selection) !important; }
+.memo-input .cm-editor .cm-content { width: 100%; min-height: var(--memo-input-height); padding: 11px 16px; }
 .memo-input .cm-editor .cm-line { padding-inline: 0; min-height: 0; }
 /* 随记没有正式笔记的大标题概念，避免第一行输入 #标签 时触发一级标题字号。 */
 .memo-input .cm-editor .cm-line.cm-markra-note-title { font-size: inherit; font-weight: inherit; line-height: inherit; }
 .memo-input .cm-editor .cm-placeholder { color: color-mix(in srgb, var(--muted) 92%, var(--memo-card)); }
 /* 正文编辑器在末尾留 6rem 方便点到最后一行，随记的输入框不需要。 */
 .memo-input .cm-editor .cm-markra-trailing-space { display: none; }
-.memo-composer .memo-input, .memo-edit .memo-input { --memo-input-height: 72px; }
 /* 输入框始终展开：收起再展开会让下面的卡片来回跳，工具行也会在点加号时消失。 */
 .memo-composer-tools { min-height: 28px; margin: 4px 12px 10px; display: flex; align-items: center; gap: 8px; }
 .memo-composer-tools .memo-add { flex: none; width: 28px; padding: 0; }
@@ -139,7 +141,8 @@ html.darkmode #memo-pane { --memo-card: var(--card, var(--paper)); }
 }
 .memo-warning { color: var(--error); font-size: 13px; margin: 10px 0 0; }
 .memo-edit-actions { display: flex; justify-content: flex-end; gap: 8px; margin-block-start: 8px; }
-.memo-edit .memo-input .cm-editor .cm-content { padding: 0; }
+.memo-edit .memo-input { margin-inline: -1px; }
+.memo-edit .memo-input .cm-editor .cm-content { padding: 0 1px; }
 .memo-edit .memo-meta { margin-block-end: 6px; }
 
 .memo-day { display: flex; flex-direction: column; gap: 10px; margin-block-start: 10px; }

@@ -8,11 +8,16 @@ import { openSettings } from '../src/open-settings';
 import type { SyncClient } from '../src/sync-session';
 import { version } from '../package.json';
 
-vi.hoisted(() => { vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {} })); });
+const stubMatchMedia = vi.hoisted(() => {
+  const stub = () => vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {} }));
+  stub(); return stub;
+});
 const platform = vi.hoisted(() => ({ native: false }));
 vi.mock('../src/preferences', async importOriginal => ({ ...await importOriginal<typeof import('../src/preferences')>(), mobile: true, get native() { return platform.native; } }));
 vi.mock('@tauri-apps/api/core', async importOriginal => ({ ...await importOriginal<typeof import('@tauri-apps/api/core')>(), invoke: vi.fn() }));
 beforeEach(() => {
+  // 版本检查的用例会 unstubAllGlobals，设置页挂载时还要用到 matchMedia
+  stubMatchMedia();
   localStorage.clear(); preferences.update({}, true); document.body.replaceChildren(); history.replaceState(null, '');
   Object.defineProperties(HTMLDialogElement.prototype, {
     showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
@@ -86,7 +91,6 @@ it('requests Android local-network access only after a user selects the S3 autho
 it('omits the former source editor controls on mobile', async () => {
   const root = document.createElement('div'); document.body.append(root);
   const view = mountSettings(root, client, vi.fn()); await view.loaded; view.select('general');
-  expect(root.querySelector('#settings-panel-general [name=previewWidth]')).not.toBeNull();
   expect(root.querySelector('[name=defaultMode], [name=lineWrap]')).toBeNull();
   expect(root.querySelector<HTMLSelectElement>('[name=assetDownload]')!.value).toBe('on-demand');
   view.destroy();
@@ -283,6 +287,35 @@ it('dismisses outside clicks without changing preferences and supports keyboard 
   await vi.waitFor(() => expect(root.querySelector('.settings-select-popup')).toBeNull());
   expect(preferences.value.previewWidth).toBe(1000);
   view.destroy();
+});
+
+it.each([[false, true], [true, false]])('hides the note width group on phones only (tablet: %s)', (tablet, hidden) => {
+  let change: (() => void) | undefined;
+  const query = { matches: tablet, addEventListener: vi.fn((_: string, listener: () => void, options: AddEventListenerOptions) => {
+    change = listener; options.signal?.addEventListener('abort', () => { change = undefined; });
+  }) };
+  const media = vi.spyOn(window, 'matchMedia').mockImplementation(text => (text === '(min-width: 780px)' ? query : { matches: false, addEventListener() {} }) as unknown as MediaQueryList);
+  const root = document.body.appendChild(document.createElement('div'));
+  const view = mountSettings(root, client, vi.fn());
+  try {
+    const general = root.querySelector('#settings-panel-general')!;
+    const width = general.querySelector('[name=previewWidth]')!;
+    const group = width.closest('.client-list') as HTMLElement;
+    const heading = group.previousElementSibling as HTMLElement;
+    expect(heading.dataset.i18n).toBe('settings.categories.editor');
+    expect(group.hidden).toBe(hidden);
+    expect(heading.hidden).toBe(hidden);
+    expect(group.querySelectorAll('.settings-row')).toHaveLength(1);
+    expect(general.querySelector<HTMLElement>('[name=sortCheckedItems]')!.closest<HTMLElement>('.client-list')!.hidden).toBe(false);
+    // 平板转成竖屏窄于 780px 时也跟着藏
+    query.matches = !tablet; change!();
+    expect(group.hidden).toBe(!hidden);
+    expect(heading.hidden).toBe(!hidden);
+  } finally {
+    view.destroy();
+    media.mockRestore();
+  }
+  expect(change).toBeUndefined();
 });
 
 it('shows the bundled version and keeps disconnected and desktop-only controls out of mobile settings', () => {

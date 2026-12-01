@@ -18,11 +18,9 @@ import { accountAvailable } from './account-client';
 import { createServerSyncClient } from './server-sync-client';
 import { alertActions, showAlert } from './alert-dialog';
 import { version } from '../package.json';
+import { checkForUpdate, githubRepo } from './app-update';
 import { supportedLanguages } from './vendor/markra/shared/i18n';
 import { formatLabel, markupLabel, bindLabels, localizeStatus, localizeSyncError, translatedLabel, uiText, workflowText, type UiMessage, type WorkflowMessage } from './ui-language';
-
-const githubRepo = 'appdev/QingYu';
-const stableReleaseTag = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 export type SettingsSection = 'account' | 'general' | 'appearance' | 'shortcuts' | 'ai' | 'today' | 'storage' | 'help' | 'personal' | 'signIn' | 'sync';
 const sections: [SettingsSection, UiMessage, string?][] = [
@@ -412,7 +410,8 @@ export function mountSettings(root: HTMLElement, syncSource: SyncClient | undefi
   heading('general', '').dataset.i18n = 'checklist';
   const sortCheckedItems = setting('general', 'sortCheckedItems', ['sortCompleted'], '');
   generalPage.append(settingsList(sortCheckedItems.closest('.settings-row')!));
-  heading('general', '').dataset.i18n = 'settings.categories.editor';
+  const editorHeading = heading('general', '');
+  editorHeading.dataset.i18n = 'settings.categories.editor';
   const editorGroup = settingsList();
   if (!mobile) {
     const buttonDisplay = setting('general', 'buttonDisplay', ['toolbarVisibility'], ['toolbarVisibilityHint'], [['always', ['alwaysShow']], ['hover', ['onHover']]]);
@@ -425,6 +424,14 @@ export function mountSettings(root: HTMLElement, syncSource: SyncClient | undefi
   const previewWidth = setting('general', 'previewWidth', ['noteWidth'], ['noteWidthHint'], [600, 800, 1000, 1200, 1400, 0].map(width => [width, width ? `${width} px` : ['fillWindow']]));
   editorGroup.append(previewWidth.closest('.settings-row')!);
   generalPage.append(editorGroup);
+  // 手机上编辑区不到 600px，笔记宽度各档看起来都一样，整组藏起来；平板（780px 起）和侧栏一样按宽屏处理，保留
+  const viewport = new AbortController();
+  if (mobile) {
+    const tablet = matchMedia('(min-width: 780px)');
+    const fitEditorGroup = () => { editorHeading.hidden = editorGroup.hidden = !tablet.matches; };
+    tablet.addEventListener('change', fitEditorGroup, { signal: viewport.signal });
+    fitEditorGroup();
+  }
   const telemetry = setting('general', 'telemetry', ['匿名使用统计'], ['仅统计应用启动和常用功能，不收集任何笔记内容。']);
   generalPage.append(settingsList(telemetry.closest('.settings-row')!));
   const mcpPage = pages.get('ai');
@@ -641,24 +648,12 @@ export function mountSettings(root: HTMLElement, syncSource: SyncClient | undefi
     value.textContent = translatedLabel('正在检查…');
     let upToDate = false;
     let update: string | undefined;
-    const request = new AbortController();
-    const timeout = window.setTimeout(() => request.abort(), 10_000);
     try {
-      const response = await fetch(`https://api.github.com/repos/${githubRepo}/releases/latest`, {
-        cache: 'no-cache', signal: request.signal,
-      });
-      if (!response.ok) throw new Error(`GitHub returned ${response.status}`);
-      const { tag_name: tag } = await response.json();
-      const latest = typeof tag === 'string' ? stableReleaseTag.exec(tag) : null;
-      const current = stableReleaseTag.exec(version);
-      if (!latest || !current) throw new Error('Invalid release version');
-      const difference = latest.slice(1).map((part, index) => BigInt(part) - BigInt(current[index + 1])).find(part => part !== 0n);
-      if (difference !== undefined && difference > 0n) update = latest[0].replace(/^v/, '');
+      update = await checkForUpdate();
       upToDate = !update;
     } catch {
       // A failed request, including a private repository's 404, gives no version information.
     } finally {
-      window.clearTimeout(timeout);
       checkVersion.disabled = false;
       value.textContent = version;
     }
@@ -906,16 +901,17 @@ export function mountSettings(root: HTMLElement, syncSource: SyncClient | undefi
       return Object.fromEntries(inputs.map(input => [input.name,
         ['forcePathStyle', 'tlsVerify'].includes(input.name) ? input.value === 'true' : ['timeout', 'concurrency'].includes(input.name) ? Number(input.value) : input.value])) as S3Settings;
     }
-    let currentStatus = '', modeErrorText = '', statusFailed = false;
+    let currentStatus = '', currentRawError = '', modeErrorText = '', statusFailed = false;
     let updatePermissionLabels: (() => void) | undefined;
     const diagnostic = (value: string) => localizeStatus(value).replaceAll('[已隐藏]', workflowText('[已隐藏]'));
-    function showStatus(message: string, failed = false) {
+    function showStatus(message: string, failed = false, rawError?: string) {
       currentStatus = message;
+      currentRawError = rawError ?? message;
       statusFailed = failed;
       const label = failed ? localizeSyncError(message) : diagnostic(message);
       status.textContent = failed ? label.split('\n', 1)[0] : label; status.dataset.error = String(failed);
-      errorBlock.hidden = !failed || !message;
-      errorText.textContent = failed ? label : '';
+      errorBlock.hidden = !failed || !currentRawError;
+      errorText.textContent = failed ? currentRawError : '';
       copyError.textContent = workflowText('复制错误信息');
     }
     if (native && /Android/i.test(navigator.userAgent)) {
@@ -983,7 +979,7 @@ export function mountSettings(root: HTMLElement, syncSource: SyncClient | undefi
     refreshSyncControls = updateSyncControls;
     refreshSyncLanguage = () => {
       for (const option of interval.options) option.textContent = workflowText('{minutes} 分钟').replace('{minutes}', option.value);
-      showStatus(currentStatus, statusFailed);
+      showStatus(currentStatus, statusFailed, currentRawError);
       if (modeStatus.textContent) modeStatus.textContent = localizeSyncError(modeErrorText);
       updatePermissionLabels?.();
     };
@@ -1027,12 +1023,17 @@ export function mountSettings(root: HTMLElement, syncSource: SyncClient | undefi
     };
     function syncError(error: unknown, modeError = false) {
       let text = error instanceof Error ? error.message : typeof error === 'string' ? error : '同步失败，请重试';
-      for (const secret of [values().accessKeyId, values().secretAccessKey]) if (secret) text = text.replaceAll(secret, '[已隐藏]');
+      const rawError = error instanceof Error ? (error as Error & { rawError?: unknown }).rawError : undefined;
+      let raw = typeof rawError === 'string' ? rawError : text;
+      for (const secret of [values().accessKeyId, values().secretAccessKey]) if (secret) {
+        text = text.replaceAll(secret, '[已隐藏]');
+        raw = raw.replaceAll(secret, '[已隐藏]');
+      }
       if (modeError) {
         modeErrorText = text;
         modeStatus.textContent = localizeSyncError(text);
       } else {
-        showStatus(text, true); status.scrollIntoView?.({ block: 'nearest' });
+        showStatus(text, true, raw); status.scrollIntoView?.({ block: 'nearest' });
       }
     }
     function saveFields() {
@@ -1146,7 +1147,7 @@ export function mountSettings(root: HTMLElement, syncSource: SyncClient | undefi
       lastSyncedAccount = value.lastSyncedAccount;
       unavailable = value.unavailable;
       if (value.mode) activeMode = value.mode;
-      showStatus(value.message, value.error); if (value.busy) form.setAttribute('aria-busy', 'true'); else form.removeAttribute('aria-busy');
+      showStatus(value.message, value.error, value.rawError); if (value.busy) form.setAttribute('aria-busy', 'true'); else form.removeAttribute('aria-busy');
       updateSyncControls();
       if (finished && !value.error && (selected === 'storage' || selected === 'sync')) void updateStorageUsage();
     });
@@ -1263,5 +1264,5 @@ export function mountSettings(root: HTMLElement, syncSource: SyncClient | undefi
   window.addEventListener('settings-error', nativeError);
   updateControls(); if (preferences.error) error(preferences.error);
   if (!mobile) { tabIndicator = mountTabIndicator(navigation); select(); }
-  return { select, loaded, destroy() { disposed = true; glisseSlider?.destroy(); switchConfirmation?.close('cancel'); passwordDialog?.close(); accountPanel?.destroy(); for (const choice of choices) choice.destroy(); for (const toggle of glassToggles) toggle.destroy(); tabIndicator?.destroy(); recorder?.destroy(); if (locationListener) window.removeEventListener('focus', locationListener); unsubscribe(); unsubscribeSync(); window.removeEventListener('ui-language-change', updateControls); window.removeEventListener('settings-error', nativeError); window.removeEventListener('focus', refreshOnFocus); root.removeEventListener('keydown', navigateHistory); root.replaceChildren(); } };
+  return { select, loaded, destroy() { disposed = true; viewport.abort(); glisseSlider?.destroy(); switchConfirmation?.close('cancel'); passwordDialog?.close(); accountPanel?.destroy(); for (const choice of choices) choice.destroy(); for (const toggle of glassToggles) toggle.destroy(); tabIndicator?.destroy(); recorder?.destroy(); if (locationListener) window.removeEventListener('focus', locationListener); unsubscribe(); unsubscribeSync(); window.removeEventListener('ui-language-change', updateControls); window.removeEventListener('settings-error', nativeError); window.removeEventListener('focus', refreshOnFocus); root.removeEventListener('keydown', navigateHistory); root.replaceChildren(); } };
 }

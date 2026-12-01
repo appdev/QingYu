@@ -8,7 +8,9 @@ beforeEach(() => {
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduce'), addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('innerWidth', 1280);
 });
-afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+// 菜单挂在 <html> 下、和 body 并列，清理时要一起删掉。
+const reset = () => { document.body.replaceChildren(); for (const surface of document.querySelectorAll('.qlg-menu-surface')) surface.remove(); };
+afterEach(() => { reset(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 function open(items: MenuItem[], extra: Partial<LiquidMenuRequest> = {}) {
   const anchor = document.body.appendChild(document.createElement('button'));
@@ -142,7 +144,7 @@ it('sizes the menu for phones, tablets and desktops', () => {
   expect(Number.parseFloat(phone.style.width)).toBeCloseTo(250 * k, 3);
   expect(Number.parseFloat(phone.style.getPropertyValue('--qlg-menu-row'))).toBeCloseTo(42 * k, 3);
   expect(Number.parseFloat(phone.style.getPropertyValue('--qlg-menu-font'))).toBeCloseTo(17 * k, 3);
-  document.body.replaceChildren();
+  reset();
 
   vi.stubGlobal('innerWidth', 800);
   open([{ text: '置顶' }]);
@@ -150,7 +152,7 @@ it('sizes the menu for phones, tablets and desktops', () => {
   expect(tablet.style.width).toBe('236px');
   expect(tablet.style.getPropertyValue('--qlg-menu-row')).toBe('38px');
   expect(tablet.style.getPropertyValue('--qlg-menu-font')).toBe('16px');
-  document.body.replaceChildren();
+  reset();
 
   vi.stubGlobal('innerWidth', 1280);
   open([{ text: '置顶' }]);
@@ -206,19 +208,112 @@ it('uses the lite menu on weak devices and on devices that dropped frames before
   open([{ text: '置顶' }]);
   const weak = document.querySelector<HTMLElement>('.qlg-menu-surface')!;
   expect(weak.hasAttribute('data-lite')).toBe(true);
-  // 减少动态效果时直接落定，换上半透明的玻璃。
-  expect(weak.hasAttribute('data-landed')).toBe(true);
   expect(weak.querySelector<HTMLElement>('.qlg-menu__content')!.style.filter).toBe('none');
-  document.body.replaceChildren();
+  reset();
 
   vi.spyOn(navigator, 'hardwareConcurrency', 'get').mockReturnValue(8);
-  localStorage.removeItem('qingyu.menu.lite');
+  localStorage.removeItem('qingyu.menu.lite.v2');
   open([{ text: '置顶' }]);
   expect(document.querySelector('.qlg-menu-surface')!.hasAttribute('data-lite')).toBe(false);
-  document.body.replaceChildren();
+  reset();
 
-  localStorage.setItem('qingyu.menu.lite', '1');
+  localStorage.setItem('qingyu.menu.lite.v2', '1');
   open([{ text: '置顶' }]);
   expect(document.querySelector('.qlg-menu-surface')!.hasAttribute('data-lite')).toBe(true);
-  localStorage.removeItem('qingyu.menu.lite');
+  localStorage.removeItem('qingyu.menu.lite.v2');
+});
+
+it('mounts the menu beside <body> so body:has() rules do not restyle the page', () => {
+  open([{ text: '置顶' }]);
+  const surface = document.querySelector('.qlg-menu-surface')!;
+  expect(surface.parentElement).toBe(document.documentElement);
+  expect(document.body.contains(surface)).toBe(false);
+});
+
+// jsdom 没有 PointerEvent，用 MouseEvent 补上指针字段。
+const pointer = (type: string, target: EventTarget, x = 0, y = 0) => target.dispatchEvent(Object.assign(
+  new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true }),
+  { pointerId: 1, isPrimary: true, pointerType: 'touch' },
+));
+
+it('does not let the click after a touch selection reach what is under the menu', () => {
+  const below = document.body.appendChild(document.createElement('button'));
+  const opened = vi.fn();
+  below.addEventListener('click', opened);
+  const pin = { text: '置顶' };
+  const { request } = open([pin]);
+  const row = document.querySelector<HTMLButtonElement>('.qlg-menu__item')!;
+  document.elementFromPoint = () => row;
+  pointer('pointerdown', row);
+  pointer('pointerup', row);
+  expect(request.select).toHaveBeenCalledWith(pin);
+  // 菜单已经让出指针，补发的 click 落到下面的元素上。
+  below.click();
+  expect(opened).not.toHaveBeenCalled();
+  // 之后正常的点击不受影响。
+  pointer('pointerdown', below);
+  below.click();
+  expect(opened).toHaveBeenCalledOnce();
+});
+
+it('only dismisses on a tap outside the menu, without clicking what was tapped', () => {
+  const below = document.body.appendChild(document.createElement('button'));
+  const opened = vi.fn();
+  below.addEventListener('click', opened);
+  const { request } = open([{ text: '置顶' }]);
+  pointer('pointerdown', below);
+  expect(request.dismiss).toHaveBeenCalledOnce();
+  below.click();
+  expect(opened).not.toHaveBeenCalled();
+});
+
+it('hides a covered parent at once when the whole menu closes', () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { menu } = open([{ text: '排序方式', items: [{ text: '修改日期' }] }], { keyboard: true });
+  key('ArrowRight');
+  const [parent] = document.querySelectorAll<HTMLElement>('.qlg-menu-surface');
+  menu.close();
+  expect(parent.style.visibility).toBe('hidden');
+});
+
+it('cancels the tap gesture on touch so the row under the menu does not flash pressed', () => {
+  const pin = { text: '置顶' };
+  open([pin]);
+  const row = document.querySelector<HTMLButtonElement>('.qlg-menu__item')!;
+  document.elementFromPoint = () => row;
+  pointer('pointerdown', row);
+  pointer('pointerup', row);
+  const end = new Event('touchend', { bubbles: true, cancelable: true });
+  document.body.dispatchEvent(end);
+  expect(end.defaultPrevented).toBe(true);
+  // 处理完一次就撤掉，之后的触摸照常。
+  const next = new Event('touchend', { bubbles: true, cancelable: true });
+  document.body.dispatchEvent(next);
+  expect(next.defaultPrevented).toBe(false);
+});
+
+it('leaves the first open after launch out of the dropped-frame check', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  localStorage.removeItem('qingyu.menu.lite.v2');
+  // 每次都是 50ms 一帧，掉帧检测一看就会判成精简模式。
+  let queue: FrameRequestCallback[] = [];
+  let now = 0;
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => queue.push(callback));
+  vi.stubGlobal('cancelAnimationFrame', () => {});
+  const frames = () => { for (let i = 0; i < 15; i++) { now += 50; const due = queue; queue = []; for (const callback of due) callback(now); } };
+  // 换一份新加载的模块，模拟刚启动。
+  vi.resetModules();
+  const { showLiquidMenu: fresh } = await import('../src/liquid-menu');
+  const show = () => fresh({ items: [{ text: '置顶' }], label: '列表选项', at: { x: 10, y: 10 }, keyboard: false, iconFor: () => undefined, select() {}, dismiss() {} });
+
+  const first = show();
+  frames();
+  expect(localStorage.getItem('qingyu.menu.lite.v2')).toBeNull();
+  first.close();
+  frames();
+
+  show();
+  frames();
+  expect(localStorage.getItem('qingyu.menu.lite.v2')).toBe('1');
+  localStorage.removeItem('qingyu.menu.lite.v2');
 });

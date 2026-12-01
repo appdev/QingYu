@@ -4,7 +4,7 @@ import { createSyncSession, nativeRequest, type SyncStatus } from '../src/sync-s
 import { invoke } from '@tauri-apps/api/core';
 import { syncNotebook } from '../src/sync';
 import type { S3Settings } from '../src/sync-store';
-import type { Notebook } from '../src/notebook';
+import { SyncSnapshotChanged, type Notebook } from '../src/notebook';
 import { syncPasswordRequired } from '../src/sync-password';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../src/sync', () => ({ syncNotebook: vi.fn() }));
@@ -161,4 +161,22 @@ it('uses cloud credentials for the scoped target and never saves them as a custo
   expect(invoke).toHaveBeenCalledWith('sync_set_target', { endpoint: config.endpoint, bucket: config.bucket, prefix: 'repo/qingyu/v1/vault-v2', forcePathStyle: false, timeout: 45, tlsVerify: true });
   expect(invoke).not.toHaveBeenCalledWith('sync_save_profile', expect.anything());
   expect(await session.load()).toEqual(persisted);
+});
+
+it('reports distinct SyncSnapshotChanged notices depending on whether auto-sync is enabled', async () => {
+  persisted = { ...config, mode: 's3' };
+  vi.mocked(syncNotebook).mockRejectedValue(new SyncSnapshotChanged());
+  const autoStates: SyncStatus[] = [];
+  const autoSession = createSyncSession({} as Notebook, vi.fn(), () => true, false, undefined, () => true);
+  autoSession.subscribe(state => autoStates.push(state));
+  await expect(autoSession.run(config)).rejects.toBeInstanceOf(SyncSnapshotChanged);
+  expect(autoStates.at(-1)?.message).toBe('本地内容已更新，稍后自动重新同步');
+  expect(autoStates.at(-1)?.error).toBe(false);
+
+  const manualStates: SyncStatus[] = [];
+  const manualSession = createSyncSession({} as Notebook, vi.fn(), () => true, false, undefined, () => false);
+  manualSession.subscribe(state => manualStates.push(state));
+  await expect(manualSession.run(config)).rejects.toBeInstanceOf(SyncSnapshotChanged);
+  expect(manualStates.at(-1)?.message).toBe('本地内容已更新，请再次同步');
+  expect(manualStates.at(-1)?.error).toBe(false);
 });

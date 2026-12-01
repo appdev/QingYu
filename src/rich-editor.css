@@ -205,8 +205,13 @@ html[data-mobile] .editor-change-receipt { bottom: max(64px, var(--safe-area-bot
 :is(#rich-editor, #note-history-editor) :is(.cm-markra-list-gap:has(+ .cm-markra-code-line), .cm-markra-code-line + .cm-markra-list-gap) { line-height: 1.15; }
 /* 分隔线和文字间距（上下 2em）：和前后空行排在同一行里，不另占上下两行。 */
 :is(#rich-editor, #note-history-editor) .cm-markra-horizontal-rule { display: inline-block; vertical-align: middle; margin: 0; }
-/* 行内代码沿用正文字体，只靠底色区分。 */
-:is(#rich-editor, #note-history-editor) .cm-markra-inline-code { font-family: inherit; font-size: 1em; border-radius: 4px; padding: .12em .38em; }
+/* 行内代码沿用正文字体，只靠底色区分。
+   路径这类长串中间没有断点，不加 break-all 会整段挤到下一行，列表圆点被单独留在上一行。
+   换行后每段各自带圆角和内边距。 */
+:is(#rich-editor, #note-history-editor) .cm-markra-inline-code {
+  font-family: inherit; font-size: 1em; border-radius: 4px; padding: .12em .38em;
+  word-break: break-all; -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
 :is(#rich-editor, #note-history-editor) .cm-markra-inline-code { background: var(--code); }
 /* 代码块：上下 14px、左右 16px 内边距，8px 圆角；代码跟随正文字体，0.86em、1.6 倍行高。
    行高取整到像素，和其它行一样落在整数高度上。 */

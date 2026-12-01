@@ -167,7 +167,7 @@ async function run() {
     }>('snapshot');
     const bytes = async (operation: string, args: object) => Buffer.from(await request<string>(operation, args), 'base64');
     return syncNotebook({
-      data: library, loadError: false, root: undefined, assetRevision: revision,
+      data: library, loadError: false, root: undefined, revision,
       async readSyncAssets() { return assets; },
       async readAssetPlaceholders() { return placeholders; },
       readAsset: asset => bytes('readAsset', { asset, revision }),

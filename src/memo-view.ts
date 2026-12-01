@@ -501,7 +501,7 @@ export function createMemoView(getBook: () => Notebook, actions: {
   function clearSubmittedDraft(key: string, submitted: string) {
     if (key === draftKey) {
       if (sourceOf(composer) === submitted) {
-        composer.activate('', crypto.randomUUID());
+        composer.activate('', crypto.randomUUID(), undefined, undefined, saving || Boolean(getBook().loadError));
         updateComposer(); writeDraft(key);
       }
     } else {
@@ -928,8 +928,8 @@ export function createMemoView(getBook: () => Notebook, actions: {
   function renderTimeline() {
     if (!visible) return;
     const book = getBook(), language = locale();
-    if (renderLocale !== language || renderRoot !== book.root || renderAssetRevision !== book.assetRevision) {
-      clearCards(); renderLocale = language; renderRoot = book.root; renderAssetRevision = book.assetRevision;
+    if (renderLocale !== language || renderRoot !== book.root || renderAssetRevision !== book.revision) {
+      clearCards(); renderLocale = language; renderRoot = book.root; renderAssetRevision = book.revision;
     }
     const notes = memoNotes(book.data, filter, query);
     renderQuickFilters();

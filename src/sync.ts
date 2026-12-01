@@ -1,4 +1,4 @@
-import { SyncSnapshotChanged, type Folder, type Library, type Notebook } from './notebook';
+import { assetConflictError, SyncSnapshotChanged, type Folder, type Library, type Notebook } from './notebook';
 import * as core from './vendor/mdsync/core';
 import { SyncFiles, scope, ownedPath, notePath, metaPath, folderPath, assetPath, assetRelative, MAX_ASSET_BYTES, type AssetPlaceholder, type NoteMeta } from './sync-files';
 import { createStore, normalizeSettings, openKey, syncChunkIds, type S3Connection } from './sync-store';
@@ -105,7 +105,59 @@ async function preserveConflicts(files: SyncFiles, deps: core.Dependencies, resu
   return result.diff.conflicts.length;
 }
 
-type SyncBook = Pick<Notebook, 'data' | 'loadError' | 'root' | 'assetRevision' | 'readSyncAssets' | 'readAssetPlaceholders' | 'readAsset' | 'stageAsset' | 'readStagedAsset' | 'releaseAssetStage' | 'commitSync'>;
+async function restoreReferencedFolders(files: SyncFiles, deps: core.Dependencies, result: core.Comparison, localFolders: Map<string, string>) {
+  let restored = false;
+  const restoredFromRemote = new Set<string>();
+  for (const [path, value] of files.files) {
+    if (!path.startsWith('library/notes/') || !('bytes' in value)) continue;
+    const meta = parse<NoteMeta>(await files.read(path));
+    if (!meta?.folderId) continue;
+    const fPath = folderPath(meta.folderId);
+    if (files.files.has(fPath)) continue;
+    if (meta.trashed) {
+      let fallback = files.files.has(folderPath('default')) ? 'default' : '';
+      if (!fallback) {
+        for (const [folderKey, folderValue] of files.files) {
+          if (!folderKey.startsWith('library/folders/') || !('bytes' in folderValue)) continue;
+          const folder = parse<Folder>(await files.read(folderKey));
+          if (!folder?.id) continue;
+          if (!fallback) fallback = folder.id;
+          if (!folder.path) { fallback = folder.id; break; }
+        }
+      }
+      if (fallback) {
+        files.put(path, JSON.stringify({ ...meta, folderId: fallback }), value.mtime);
+        restored = true;
+        continue;
+      }
+    }
+    const remoteEntry = result.remote?.files[fPath];
+    if (remoteEntry) {
+      const text = await core.loadRemoteText(deps, remoteEntry.hash);
+      if (text !== null) {
+        files.put(fPath, text, 1);
+        restoredFromRemote.add(fPath);
+        restored = true;
+        continue;
+      }
+    }
+    const localFolder = localFolders.get(fPath);
+    if (localFolder) {
+      files.put(fPath, localFolder, 1);
+      restored = true;
+    }
+  }
+  if (restoredFromRemote.size && result.remote) {
+    deps.state = {
+      ...deps.state,
+      vaultId: result.remote.vaultId,
+      baseline: core.advanceBaselineForPaths(deps.state.baseline, result.remote, restoredFromRemote, result.snapshot.emptyFolders, scope),
+    };
+  }
+  return restored;
+}
+
+type SyncBook = Pick<Notebook, 'data' | 'loadError' | 'root' | 'revision' | 'readSyncAssets' | 'readAssetPlaceholders' | 'readAsset' | 'stageAsset' | 'readStagedAsset' | 'releaseAssetStage' | 'commitSync'>;
 
 export async function syncNotebook(book: SyncBook, settings: S3Connection, progress: (message: string) => void = () => undefined, beforeCommit: () => boolean | Promise<boolean> = () => true, resolveKey = openKey): Promise<{
   conflicts: number; notes: number; folders: number; assets: number; notice?: string;
@@ -122,7 +174,7 @@ export async function syncNotebook(book: SyncBook, settings: S3Connection, progr
   const canUpload = settings.canUpload !== false && !changedDirectory;
   const saved = library.sync?.target === target ? library.sync.state : null;
   let state: core.State = saved ? structuredClone(saved) : { deviceId: crypto.randomUUID(), deviceName: '轻羽 QingYu', vaultId: null, baseline: null, hashCache: {} };
-  const location = { root: book.root, revision: book.assetRevision };
+  const location = { root: book.root, revision: book.revision };
   const [assets, placeholders] = await Promise.all([book.readSyncAssets(), book.readAssetPlaceholders()]).catch(reason => {
     if (reason === staleAssetRevision && book.root === location.root) throw new SyncSnapshotChanged();
     throw reason;
@@ -132,14 +184,22 @@ export async function syncNotebook(book: SyncBook, settings: S3Connection, progr
   if (savedCount && !saved) throw new Error('请先使用原 S3 连接下载全部附件，再切换同步目标');
   const batch = crypto.randomUUID();
   let hasStage = false;
+  let assetConflict = false;
   const files = new SyncFiles(library, assets, {
-    read: asset => book.readAsset(asset, location),
+    read: asset => book.readAsset(asset, location).catch(reason => {
+      if ((reason === assetConflictError || (reason instanceof Error && reason.message === assetConflictError)) && book.root === location.root) assetConflict = true;
+      throw reason;
+    }),
     stage: bytes => {
       hasStage = true;
       return book.stageAsset(batch, bytes, location);
     },
     readStage: asset => book.readStagedAsset(batch, asset),
   });
+  const localFolders = new Map<string, string>();
+  for (const [path, value] of files.files) {
+    if (path.startsWith('library/folders/') && 'bytes' in value) localFolders.set(path, await files.read(path));
+  }
   // 占位路径上又出现了本机文件，比如从 Finder 拷进来的同名文件。
   const shadowed = new Map<string, AssetPlaceholder>();
   for (const [path, value] of Object.entries(placeholders)) {
@@ -180,7 +240,7 @@ export async function syncNotebook(book: SyncBook, settings: S3Connection, progr
         const result = await core.compare(deps);
         checkHead(result.remote);
         if (result.snapshot.skipped.length) {
-          if (book.root === location.root && book.assetRevision !== location.revision) throw new SyncSnapshotChanged();
+          if (book.root === location.root && (assetConflict || book.revision !== location.revision)) throw new SyncSnapshotChanged();
           throw new Error(`无法扫描同步文件：${result.snapshot.skipped[0]!.path}`);
         }
         state.hashCache = result.updatedCache;
@@ -247,6 +307,11 @@ export async function syncNotebook(book: SyncBook, settings: S3Connection, progr
         }
         // A changed remote after the pull is compared again rather than pushed over.
         if (result.diff.conflicts.length || result.diff.remoteChanges.length) continue;
+        if (await restoreReferencedFolders(files, deps, result, localFolders)) {
+          state = deps.state;
+          result = await compare();
+          if (result.diff.conflicts.length || result.diff.remoteChanges.length) continue;
+        }
         if (!onDemand) {
           for (const [path, value] of files.files) {
             if (!('placeholder' in value)) continue;
@@ -281,7 +346,8 @@ export async function syncNotebook(book: SyncBook, settings: S3Connection, progr
         return { conflicts: conflictCount, notes: merged.notes.length, folders: merged.folders.length, assets: count, notice };
       } catch (error) {
         if (error instanceof core.ConcurrentPushError) continue;
-        if (error === staleAssetRevision && book.root === location.root) throw new SyncSnapshotChanged();
+        if ((error === staleAssetRevision || error === assetConflictError || (error instanceof Error && error.message === assetConflictError))
+          && book.root === location.root) throw new SyncSnapshotChanged();
         throw error;
       }
     }

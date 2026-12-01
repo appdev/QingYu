@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -105,6 +106,15 @@ class MainActivity : TauriActivity() {
         .build()
     }
     ViewCompat.requestApplyInsets(content)
+  }
+
+  // wry 用 setContentView 把 WebView 放上来，这里套一层 AutofillFocusFrame，
+  // 免得密码管理器的自动填充下拉一弹出，WebView 就把键盘收起来。
+  override fun setContentView(view: View?) {
+    if (view !is WebView) return super.setContentView(view)
+    val frame = AutofillFocusFrame(this)
+    frame.addView(view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+    super.setContentView(frame)
   }
 
   override fun onWebViewCreate(webView: WebView) {

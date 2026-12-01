@@ -22,7 +22,7 @@ export async function attachmentPlaceholder(book: Notebook, noteId: string, sour
     if (parts.some(part => part.startsWith('.') && part !== '.attachments')) return;
     path = assetRelative(assetPath(parts.join('/')));
   } catch { return; }
-  const revision = book.assetRevision;
+  const revision = book.revision;
   let scan = placeholderScans.get(book);
   if (scan?.root !== root || scan.revision !== revision) {
     const entries = book.readAssetPlaceholders();
@@ -31,14 +31,14 @@ export async function attachmentPlaceholder(book: Notebook, noteId: string, sour
     void entries.catch(() => { if (placeholderScans.get(book) === scan) placeholderScans.delete(book); });
   }
   const entries = await scan.entries;
-  if (book.root === root && book.assetRevision === revision && Object.hasOwn(entries, path)) {
+  if (book.root === root && book.revision === revision && Object.hasOwn(entries, path)) {
     return { root, path, ...entries[path]! };
   }
 }
 
 export function assetBase(book: Notebook, noteId = book.current?.id) {
   if (!native || !noteId) return undefined;
-  return `${convertFileSrc(noteId, 'qingyu-asset')}?v=${book.assetRevision}`;
+  return `${convertFileSrc(noteId, 'qingyu-asset')}?v=${book.revision}`;
 }
 
 /** 某篇笔记里相对路径附件的地址：桌面走资源协议，服务器笔记库走 Web 接口。 */
@@ -46,7 +46,7 @@ export function attachmentUrl(book: Notebook, noteId: string, source: string) {
   let path: string;
   try { path = decodeURIComponent(source.split(/[?#]/)[0]); } catch { return; }
   const query = new URLSearchParams({ path });
-  if (native) return `${convertFileSrc(noteId, 'qingyu-asset')}?v=${book.assetRevision}&${query}`;
+  if (native) return `${convertFileSrc(noteId, 'qingyu-asset')}?v=${book.revision}&${query}`;
   if (book.server) return `/api/web/assets/${encodeURIComponent(noteId)}?${query}`;
 }
 

@@ -371,9 +371,10 @@ html[data-mobile] .folder-row input { -webkit-user-select: text; user-select: te
   #app-shell:not([data-mobile-page]) #new-folder-button svg { width: 16px; height: 16px; }
   #app-shell:not([data-mobile-page]) .folder-row { height: 32px; font-size: 13px; padding-right: 16px; gap: 9px; }
   #app-shell:not([data-mobile-page]) .folder-row::before { inset: 2px 8px 2px 12px; }
-  #app-shell:not([data-mobile-page]) .folder-row[aria-pressed=true]::before { background: var(--note-selection); }
+  /* note-selection 是按笔记列表底色调的，放到侧栏上几乎和底色一样（深色 #262626 对 #252525），这里改用文字色叠一层。 */
+  #app-shell:not([data-mobile-page]) .folder-row[aria-pressed=true]::before { background: color-mix(in srgb, var(--ink) 10%, transparent); }
   #app-shell:not([data-mobile-page]) .folder-entry:hover > .folder-row:not([aria-pressed=true], .renaming)::before,
-  #app-shell:not([data-mobile-page]) .folder-row:not([aria-pressed=true], .renaming):hover::before,
+  #app-shell:not([data-mobile-page]) .folder-row:not([aria-pressed=true], .renaming):hover::before { background: color-mix(in srgb, var(--ink) 5%, transparent); }
   #app-shell:not([data-mobile-page]) .note-row:not([aria-selected=true]):hover { background: color-mix(in srgb, var(--note-selection) 50%, transparent); }
   #app-shell:not([data-mobile-page]) .folder-row .sidebar-icon { width: 16px; height: 16px; }
   #app-shell:not([data-mobile-page]) .sidebar-services { padding-bottom: 84px; }
@@ -558,9 +559,11 @@ label.mobile-library-search > svg { width: 18px; height: 18px; flex: none; strok
 #app-shell[data-mobile-page] #notes-heading { font-size: 17px; }
 #app-shell[data-mobile-page] #notes-count { font-size: 13px; }
 #app-shell[data-mobile-page] #notes-list {
-  margin-top: calc(-1 * var(--notes-top)); padding: var(--notes-top) 16px 96px; scroll-padding-top: var(--notes-top);
+  /* 顶部渐变比标题栏多出 14px，列表要多让出这段，没滚动时卡片才不会被盖住。 */
+  margin-top: calc(-1 * var(--notes-top)); padding: calc(var(--notes-top) + 14px) 16px 96px; scroll-padding-top: calc(var(--notes-top) + 14px);
   scrollbar-width: auto; scrollbar-color: auto;
 }
+#app-shell[data-mobile-page] #notes-list > section:first-child > .notes-year { padding-top: 0; }
 #app-shell[data-mobile-page] #notes-list::-webkit-scrollbar-track:vertical { margin-top: var(--notes-top); }
 #app-shell[data-mobile-page] .notes-year { position: static; font-size: 20px; padding: 14px 0 12px; font-weight: 700; }
 #app-shell[data-mobile-page] #notes-list > section { margin-bottom: 12px; }
@@ -668,6 +671,7 @@ label.mobile-library-search > svg { width: 18px; height: 18px; flex: none; strok
 @media (prefers-reduced-transparency: reduce) {
   #app-shell[data-mobile-page] :is(.notes-scroll-edge, .notes-scroll-wash) { display: none; }
   #app-shell[data-mobile-page] #notes-list { margin-top: 0; padding-top: 0; scroll-padding-top: 0; }
+  #app-shell[data-mobile-page] #notes-list > section:first-child > .notes-year { padding-top: 14px; }
   #app-shell[data-mobile-page] #notes-list::-webkit-scrollbar-track:vertical { margin-top: 0; }
 }
 

@@ -305,6 +305,70 @@ fn millis(time: SystemTime) -> f64 {
 fn id() -> String {
     Uuid::new_v4().to_string()
 }
+fn unique_folder_path(
+    root: &Path,
+    directory: &str,
+    occupied: &HashSet<String>,
+) -> Result<String> {
+    for n in 1..10_000 {
+        let candidate = format!("{directory} {n}");
+        if !occupied.contains(&candidate.to_lowercase()) && !checked(root, &candidate)?.exists() {
+            return Ok(candidate);
+        }
+    }
+    Err(format!("无法为文件夹「{directory}」分配唯一路径"))
+}
+
+fn rebase_folder_path(directory: &str, remapped: &[(String, String)]) -> String {
+    let mut current = directory.to_string();
+    for (from, to) in remapped {
+        let prefix = format!("{from}/");
+        if current.len() > prefix.len()
+            && current.is_char_boundary(prefix.len())
+            && current[..prefix.len()].eq_ignore_ascii_case(&prefix)
+        {
+            current = format!("{to}/{}", &current[prefix.len()..]);
+        }
+    }
+    current
+}
+
+fn file_library_folder_leaf(directory: &str) -> String {
+    Path::new(directory)
+        .file_name()
+        .map(|n| n.to_string_lossy().replace(':', "/"))
+        .unwrap_or_else(|| directory.to_string())
+}
+
+fn remove_dir_if_empty(path: &Path) {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(path) else {
+        return;
+    };
+    let mut ds_store = None;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return;
+        };
+        if entry.file_name() == ".DS_Store"
+            && entry.file_type().is_ok_and(|kind| kind.is_file())
+        {
+            ds_store = Some(entry.path());
+            continue;
+        }
+        return;
+    }
+    if let Some(file) = ds_store {
+        let _ = fs::remove_file(file);
+    }
+    let _ = fs::remove_dir(path);
+}
+
 fn error(error: impl std::fmt::Display) -> String {
     format!("本地文件操作失败：{error}")
 }
@@ -1390,8 +1454,10 @@ impl DiskLibrary {
             let trashed = parent == "Trash" || relative.starts_with("Trash/.folders/");
             let folder_id = if trashed {
                 old.get(&relative)
-                    .map(|n| n.folder_id.clone())
-                    .unwrap_or_else(|| "default".into())
+                    .map(|n| n.folder_id.as_str())
+                    .filter(|id| folders.iter().any(|f| f.id == *id))
+                    .unwrap_or(&folders[0].id)
+                    .to_string()
             } else {
                 if folders.iter().all(|f| f.path != parent) {
                     folders.push(Folder {
@@ -1560,10 +1626,20 @@ impl DiskLibrary {
         }
         validate(&next)?;
         if intent == "sync" {
+            let fallback_folder_id = next
+                .folders
+                .iter()
+                .find(|f| f.path.is_empty())
+                .or_else(|| next.folders.first())
+                .map(|f| f.id.clone())
+                .unwrap_or_else(|| "default".into());
             for old in &self.data.notes {
                 if !next.notes.iter().any(|n| n.id == old.id) {
                     let mut old = old.clone();
                     old.trashed = true;
+                    if !next.folders.iter().any(|f| f.id == old.folder_id) {
+                        old.folder_id = fallback_folder_id.clone();
+                    }
                     next.notes.push(old);
                 }
             }
@@ -1580,17 +1656,49 @@ impl DiskLibrary {
         let committed_at = now() as u64;
         // A sync result carries logical names. Native attachment-only commits keep the existing aliases.
         let sync_names = intent == "sync"
-            && next
-                .sync
-                .as_ref()
-                .is_some_and(|sync| sync.is_object() && sync.get("localNoteNames").is_none());
+            && next.sync.as_ref().is_some_and(|sync| {
+                sync.is_object()
+                    && sync.get("localNoteNames").is_none()
+                    && sync.get("localFolderNames").is_none()
+            });
         let mut local_note_names = serde_json::Map::new();
+        let mut local_folder_names = serde_json::Map::new();
         let mut occupied: HashSet<String> = HashSet::new();
-        for folder in &mut next.folders {
+        let mut occupied_folders: HashSet<String> = self
+            .data
+            .folders
+            .iter()
+            .filter(|old| next.folders.iter().any(|f| f.id == old.id))
+            .map(|f| f.path.to_lowercase())
+            .collect();
+        let mut remapped_folders: Vec<(String, String)> = Vec::new();
+        let mut create_dirs: Vec<PathBuf> = Vec::new();
+        let mut folder_order: Vec<usize> = (0..next.folders.len()).collect();
+        if intent == "sync" {
+            folder_order.sort_by_key(|&i| next.folders[i].path.matches('/').count());
+        }
+        for index in folder_order {
+            let folder = &mut next.folders[index];
+            let requested_folder =
+                sync_names.then(|| (folder.name.clone(), folder.path.clone()));
             if let Some(old) = self.data.folders.iter().find(|f| f.id == folder.id) {
                 folder.path = old.path.clone();
+                if sync_names {
+                    let alias = self
+                        .data
+                        .sync
+                        .as_ref()
+                        .and_then(|sync| sync.get("localFolderNames"))
+                        .and_then(|names| names.get(&folder.id));
+                    if alias.is_some_and(|alias| {
+                        alias["localName"].as_str() == Some(old.name.as_str())
+                            && alias["localPath"].as_str() == Some(old.path.as_str())
+                    }) {
+                        folder.name = old.name.clone();
+                    }
+                }
             } else {
-                let directory = if intent == "sync" && !folder.path.is_empty() {
+                let mut directory = if intent == "sync" && !folder.path.is_empty() {
                     if folder.path.split('/').any(|part| {
                         part.is_empty()
                             || part == "."
@@ -1598,7 +1706,10 @@ impl DiskLibrary {
                             || part.starts_with('.')
                             || part.contains(['\\', ':'])
                     }) {
-                        return Err("远端文件夹路径无效".into());
+                        return Err(format!(
+                            "远端文件夹路径无效：\"{}\" (id={})",
+                            folder.path, folder.id
+                        ));
                     }
                     folder.path.clone()
                 } else {
@@ -1607,36 +1718,95 @@ impl DiskLibrary {
                 if directory.is_empty() {
                     return Err("请输入文件夹名称".into());
                 }
-                let path = checked(&self.root, &directory)?;
-                if path.exists()
-                    && (intent != "sync"
-                        || !path.is_dir()
-                        || self
-                            .data
-                            .folders
-                            .iter()
-                            .any(|f| f.path.eq_ignore_ascii_case(&directory)))
-                {
-                    return Err("已有同名文件夹或文件".into());
+                if intent == "sync" {
+                    directory = rebase_folder_path(&directory, &remapped_folders);
+                    // Ensure no ancestor segment is blocked by a non-directory file on disk.
+                    let segments: Vec<&str> = directory.split('/').collect();
+                    if segments.len() > 1 {
+                        let mut prefix = String::new();
+                        for segment in &segments[..segments.len() - 1] {
+                            if !prefix.is_empty() {
+                                prefix.push('/');
+                            }
+                            prefix.push_str(segment);
+                            let ancestor = checked(&self.root, &prefix)?;
+                            if ancestor.exists() && !ancestor.is_dir() {
+                                let replacement =
+                                    unique_folder_path(&self.root, &prefix, &occupied_folders)?;
+                                occupied_folders.insert(replacement.to_lowercase());
+                                remapped_folders.push((prefix.clone(), replacement));
+                                directory = rebase_folder_path(&directory, &remapped_folders);
+                                break;
+                            }
+                        }
+                    }
+                    let mut path = checked(&self.root, &directory)?;
+                    if occupied_folders.contains(&directory.to_lowercase())
+                        || (path.exists() && !path.is_dir())
+                    {
+                        let replacement =
+                            unique_folder_path(&self.root, &directory, &occupied_folders)?;
+                        remapped_folders.push((directory.clone(), replacement.clone()));
+                        directory = replacement;
+                        path = checked(&self.root, &directory)?;
+                    }
+                    if !path.exists() {
+                        create_dirs.push(path);
+                    }
+                    occupied_folders.insert(directory.to_lowercase());
+                    folder.path = directory.clone();
+                    folder.name = file_library_folder_leaf(&directory);
+                } else {
+                    let path = checked(&self.root, &directory)?;
+                    if path.exists() {
+                        return Err("已有同名文件夹或文件".into());
+                    }
+                    create_dirs.push(path);
+                    occupied_folders.insert(directory.to_lowercase());
+                    folder.path = directory;
                 }
-                fs::create_dir_all(&path).map_err(error)?;
-                folder.path = directory;
+            }
+            if let Some((req_name, req_path)) = requested_folder {
+                if req_name != folder.name || (!req_path.is_empty() && req_path != folder.path) {
+                    local_folder_names.insert(
+                        folder.id.clone(),
+                        serde_json::json!({
+                            "name": req_name,
+                            "path": if req_path.is_empty() { serde_json::Value::Null } else { req_path.into() },
+                            "localName": folder.name,
+                            "localPath": folder.path,
+                        }),
+                    );
+                }
             }
         }
         let mut ids = HashSet::new();
         for note in &mut next.notes {
             let requested_name = sync_names.then(|| (note.title.clone(), note.filename.clone()));
             if !ids.insert(note.id.clone()) {
-                return Err("笔记 ID 重复".into());
+                return Err(if intent == "sync" {
+                    format!("同步数据包含重复的笔记标识：\"{}\"", note.id)
+                } else {
+                    "笔记 ID 重复".into()
+                });
             }
             let folder = next
                 .folders
                 .iter()
                 .find(|f| f.id == note.folder_id)
-                .ok_or("笔记文件夹不存在")?;
+                .ok_or_else(|| {
+                    if intent == "sync" {
+                        format!("笔记 \"{}\" 所属文件夹 \"{}\" 不存在", note.id, note.folder_id)
+                    } else {
+                        "笔记文件夹不存在".into()
+                    }
+                })?;
             let target_folder = if note.trashed { "Trash" } else { &folder.path };
             if note.trashed {
-                fs::create_dir_all(checked(&self.root, "Trash")?).map_err(error)?;
+                let trash = checked(&self.root, "Trash")?;
+                if !trash.exists() {
+                    create_dirs.push(trash);
+                }
             }
             let old = self.data.notes.iter().find(|n| n.id == note.id);
             if let Some(old) = old {
@@ -1827,6 +1997,9 @@ impl DiskLibrary {
         if !local_note_names.is_empty() {
             next.sync.as_mut().unwrap()["localNoteNames"] = local_note_names.into();
         }
+        if !local_folder_names.is_empty() {
+            next.sync.as_mut().unwrap()["localFolderNames"] = local_folder_names.into();
+        }
         let mut destinations = HashSet::new();
         if next
             .notes
@@ -1918,7 +2091,23 @@ impl DiskLibrary {
                 false,
             )?;
         }
+        let mut created_dirs: Vec<PathBuf> = Vec::new();
         let result = (|| {
+            for dir in &create_dirs {
+                let mut missing = Vec::new();
+                let mut current = dir.as_path();
+                while !current.exists() && current != self.root {
+                    missing.push(current.to_path_buf());
+                    let Some(parent) = current.parent() else {
+                        break;
+                    };
+                    current = parent;
+                }
+                for part in missing.into_iter().rev() {
+                    fs::create_dir(&part).map_err(error)?;
+                    created_dirs.push(part);
+                }
+            }
             for operation in &transaction.operations {
                 operation.apply(&self.root)?;
             }
@@ -1933,12 +2122,36 @@ impl DiskLibrary {
             for operation in &transaction.operations {
                 operation.cleanup(&self.root)?;
             }
+            for dir in created_dirs.into_iter().rev() {
+                let _ = fs::remove_dir(&dir);
+            }
             if journaled {
                 fs::remove_file(journal).map_err(error)?;
             }
             return Err(reason);
         }
         let folders_changed = next.folders != self.data.folders;
+        let mut remove_empty_dirs: Vec<String> = if intent == "sync" {
+            self.data
+                .folders
+                .iter()
+                .filter(|old| {
+                    !old.path.is_empty()
+                        && !next.folders.iter().any(|f| {
+                            f.id == old.id || f.path.eq_ignore_ascii_case(&old.path)
+                        })
+                })
+                .map(|old| old.path.clone())
+                .collect()
+        } else {
+            vec![]
+        };
+        remove_empty_dirs.sort_by(|a, b| {
+            b.matches('/')
+                .count()
+                .cmp(&a.matches('/').count())
+                .then_with(|| b.len().cmp(&a.len()))
+        });
         self.data = next;
         self.revision = generation;
         self.remember_folder_identities();
@@ -1958,6 +2171,11 @@ impl DiskLibrary {
         }
         if journaled {
             fs::remove_file(journal).map_err(error)?;
+        }
+        for relative in &remove_empty_dirs {
+            if let Ok(path) = checked(&self.root, relative) {
+                remove_dir_if_empty(&path);
+            }
         }
         // 收尾步骤也会动文件属性，等全部做完再记指纹。
         self.remember_written_files(&transaction.operations, folders_changed);

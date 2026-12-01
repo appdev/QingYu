@@ -398,6 +398,15 @@ impl Service<'_> {
             .map(|saved| saved.account_id))
     }
 
+    // 只读磁盘上的会话和账户快照，不碰会话锁。两个文件都是整体替换写入，读到的不会是半截内容。
+    fn saved_status(&self) -> Option<AccountInfo> {
+        let account_id = load(&self.session).ok().flatten()
+            .filter(|saved| saved.session_expires_at > now())?.account_id;
+        let cache = load_private::<AccountCache>(&self.cache_path(), MAX_CACHE_BYTES).ok().flatten()?;
+        let entry = cache.info.filter(|entry| cache.account_id == account_id && entry.fresh())?;
+        entry.value.filter(|info| info.profile.id == account_id)
+    }
+
     fn cache<'a>(&self, state: &'a mut AccountState, account_id: &str) -> &'a mut AccountCache {
         if state
             .cache
@@ -887,8 +896,19 @@ impl ClientAccount {
     }
 
     pub async fn status(&self, session: PathBuf, force: bool) -> Result<Option<AccountInfo>> {
-        let mut state = self.session.lock().await;
-        let result = self.service(session)?.status(&mut state, force).await;
+        let service = self.service(session)?;
+        // 同步会拿着这把锁去请求账号服务，打开设置时排在后面要等好几秒。
+        // 锁被占用时先返回本地快照，过期了或要强制刷新再排队等。
+        let mut state = match self.session.try_lock() {
+            Ok(state) => state,
+            Err(_) => {
+                if let Some(info) = (!force).then(|| service.saved_status()).flatten() {
+                    return Ok(Some(info));
+                }
+                self.session.lock().await
+            }
+        };
+        let result = service.status(&mut state, force).await;
         if matches!(result, Ok(None)) { self.invalidate_storage(); }
         result
     }
@@ -1276,6 +1296,7 @@ mod tests {
             bytes(service.status(&mut state, false).await.unwrap()),
             1024
         );
+        assert_eq!(bytes(service.saved_status()), 1024);
         let mut reopened = AccountState::default();
         assert_eq!(
             bytes(service.status(&mut reopened, false).await.unwrap()),
@@ -1311,6 +1332,7 @@ mod tests {
         assert!(!persisted.contains("synthetic-refresh") && !persisted.contains("token"));
         service.clear_session().unwrap();
         assert!(!service.cache_path().exists());
+        assert!(service.saved_status().is_none());
         assert!(service
             .status(&mut AccountState::default(), false)
             .await

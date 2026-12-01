@@ -49,6 +49,24 @@ it('excludes a local name suffix from sync metadata but sends a real rename', as
   expect(await metadata()).toMatchObject({ title: '我改的名称', filename: '我改的名称.md' });
 });
 
+it('excludes a local folder suffix from sync metadata but sends a real folder rename', async () => {
+  const library = structuredClone(original);
+  const folder = { id: 'remote-folder', name: '轻羽开发 1', path: '轻羽开发 1' };
+  library.folders.push(folder);
+  library.sync = { version: 1, target: 'test', state: {
+    deviceId: 'test', vaultId: null, baseline: null, hashCache: {},
+  }, localFolderNames: { [folder.id]: {
+    name: '轻羽开发', path: '轻羽开发', localName: '轻羽开发 1', localPath: '轻羽开发 1',
+  } } };
+  const metadata = async () => JSON.parse(await new SyncFiles(library).read(folderPath(folder.id)));
+  expect(await metadata()).toMatchObject({ name: '轻羽开发', path: '轻羽开发' });
+  library.sync.localFolderNames![folder.id]!.path = null;
+  expect(await metadata()).toEqual({ id: folder.id, name: '轻羽开发' });
+  folder.name = '我改的文件夹';
+  folder.path = '我改的文件夹';
+  expect(await metadata()).toMatchObject({ name: '我改的文件夹', path: '我改的文件夹' });
+});
+
 class S3 {
   objects = new Map<string, { bytes: Uint8Array; etag: string }>();
   sequence = 0;
@@ -336,6 +354,9 @@ describe('full library mapping', () => {
       (files: SyncFiles) => files.files.delete(folderPath('default'))]) {
       const files = new SyncFiles(original); damage(files); expect(() => files.toLibrary('note-a')).toThrow();
     }
+    const orphaned = new SyncFiles(original);
+    orphaned.files.delete(folderPath('default'));
+    expect(() => orphaned.toLibrary('note-a')).toThrow(/references missing folder "default"/);
   });
   it('does not accept a remote ID that disagrees with its path', () => {
     const files = new SyncFiles(original); files.put(metaPath('note-a'), JSON.stringify({ id: 'other', folderId: 'default', createdAt: 1000 }));
@@ -713,6 +734,32 @@ describe('MDSync application synchronization', () => {
     expect(a.book.data.folders.some(folder => folder.name.startsWith('LOCAL'))).toBe(true);
     for (const note of a.book.data.notes) expect(a.book.data.folders.some(folder => folder.id === note.folderId)).toBe(true);
   });
+  it.each(['deleter-first', 'adder-first'] as const)('restores a deleted folder when the peer adds a note in it (%s)', async order => {
+    const [a, b] = await paired();
+    const extra = { id: 'extra-folder', name: '临时目录', path: '临时目录' };
+    a.book.data.folders.push(extra);
+    await sync(a.book); await sync(b.book);
+    // Device A deletes the folder while Device B creates a note inside it.
+    a.book.data.folders = a.book.data.folders.filter(folder => folder.id !== extra.id);
+    b.book.data.notes.push({ id: 'peer-note-in-deleted-folder', folderId: extra.id, source: 'kept note', createdAt: 2000, updatedAt: 2000, title: 'kept' });
+    if (order === 'deleter-first') {
+      await sync(a.book); await sync(b.book); await sync(a.book);
+    } else {
+      await sync(b.book); await sync(a.book); await sync(b.book);
+    }
+    for (const side of [a.book, b.book]) {
+      expect(side.data.folders.some(folder => folder.id === extra.id)).toBe(true);
+      expect(side.data.notes.some(note => note.id === 'peer-note-in-deleted-folder' && note.folderId === extra.id)).toBe(true);
+    }
+  });
+  it('repairs a trashed note whose original folder is missing on both sides', async () => {
+    const [a] = await paired();
+    a.book.data.notes.push({ id: 'trashed-orphan', folderId: 'gone-folder', source: 'old trash', createdAt: 3000, updatedAt: 3000, title: 'old', trashed: true });
+    await sync(a.book);
+    const repaired = a.book.data.notes.find(note => note.id === 'trashed-orphan');
+    expect(repaired?.trashed).toBe(true);
+    expect(repaired?.folderId).toBe('default');
+  });
   it('does not commit local content or baseline after a failed network request', async () => {
     const [a] = await paired(); await a.book.save('本机未上传修改'); const before = JSON.stringify(a.book.data);
     server.failKey = core.REMOTE_MANIFEST_KEY;
@@ -728,7 +775,8 @@ describe('MDSync application synchronization', () => {
     a.memory.fail = false; await sync(a.book); expect(a.book.current.source).toBe('远端的新内容');
   });
   it('refuses to overwrite local edits made during sync', async () => {
-    const [a] = await paired();
+    const [a, b] = await paired();
+    await b.book.save('远端对同一篇笔记的修改'); await sync(b.book);
     await expect(syncNotebook(a.book, config, message => { if (message === '正在保存同步结果…') a.book.save('同步期间的新输入'); })).rejects.toThrow('发生变化');
     expect(a.book.current.source).toBe('同步期间的新输入');
     await sync(a.book);
@@ -746,7 +794,7 @@ describe('MDSync application synchronization', () => {
       await a.book.createNote('default', '同步时创建');
       await a.book.save('新笔记的正文');
     };
-    await expect(sync(a.book)).rejects.toThrow('本机笔记发生变化');
+    await sync(a.book);
     const newId = a.book.data.activeId;
     expect(a.book.current.source).toBe('新笔记的正文');
     await sync(a.book); await sync(b.book);
@@ -781,7 +829,7 @@ describe('MDSync application synchronization', () => {
 
   it('flushes late editor input before committing and refuses an unfinished IME composition', async () => {
     const a = newBook();
-    await expect(syncNotebook(a.book, config, () => {}, async () => { await a.book.save('尚未进入笔记库的新输入'); return true; })).rejects.toThrow('发生变化');
+    await syncNotebook(a.book, config, () => {}, async () => { await a.book.save('尚未进入笔记库的新输入'); return true; });
     expect(a.book.current.source).toBe('尚未进入笔记库的新输入');
     await expect(syncNotebook(a.book, config, () => {}, () => false)).rejects.toThrow('当前输入尚未保存');
     expect(a.book.current.source).toBe('尚未进入笔记库的新输入');

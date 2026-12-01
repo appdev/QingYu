@@ -51,6 +51,7 @@ import { isLocalAsset } from './server-assets';
 import type { PictureRange, PictureRequest } from './note-picture';
 import { translatedLabel, bindLabels, localizeStatus, localizeSyncError, uiText, workflowText, type WorkflowMessage } from './ui-language';
 import { trackEvent } from './telemetry';
+import { startUpdateCheck } from './app-update';
 
 const localizeLabels = bindLabels(document);
 localizeLabels();
@@ -171,7 +172,7 @@ const syncSession = createSyncSession(notebook, () => { setStatus('笔记库同�
   return saveDraft(true);
 }, mobile, (settings, accountId) => {
   if (preferences.value.autoSyncCloudAccount === accountId) void syncSession.run(settings, accountId).catch(() => { /* The sync session reports the error. */ });
-});
+}, accountId => accountId ? preferences.value.autoSyncCloudAccount === accountId : preferences.value.autoSyncS3 !== false);
 if (native && !documentWindow) void hostAssetDownloads(notebook, syncSession.fetchAsset).catch(() => undefined);
 let thumbnailRefresh: number | undefined;
 function fetchAttachment(entry: { root: string; path: string }) {
@@ -1019,7 +1020,7 @@ async function localizeNoteRemoteImages(id: string) {
     setStatus(message, state === 'error');
     showNotice(message, state);
   };
-  if (document.body.dataset.libraryBusy === 'true' || document.body.dataset.syncBusy === 'true') {
+  if (document.body.dataset.libraryBusy === 'true') {
     notify('正在处理其他操作，请稍后再试', 'error');
     return;
   }
@@ -1077,7 +1078,7 @@ async function localizeNoteRemoteImages(id: string) {
 
 async function insertAttachments(files: File[]) {
   if (!files.length || !currentWritingEditor()) return;
-  if (document.body.dataset.libraryBusy === 'true' || document.body.dataset.syncBusy === 'true') { setStatus('正在处理其他操作，请稍后添加附件', true); return; }
+  if (document.body.dataset.libraryBusy === 'true') { setStatus('正在处理其他操作，请稍后添加附件', true); return; }
   const id = notebook.current.id;
   richEditor.captureSelection();
   try {
@@ -1471,6 +1472,7 @@ if (mobile) Object.assign(window, {
 });
 if (native && desktop) showWindowWhenPainted();
 else if (native) showAndroidWindowWhenReady();
+if (native && !documentWindow) startUpdateCheck();
 watchWebSession(async expired => {
   if (expired && notebook.server) {
     if (richEditor.composing || document.querySelector<HTMLInputElement>('#rename-note')?.dataset.composing === 'true') return false;

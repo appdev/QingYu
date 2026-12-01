@@ -199,7 +199,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
   const contextMenu = createNoteMenu(getBook, { save: actions.save, share: actions.share, error: actions.error, status: actions.status, mobile, activate: actions.select, selection: () => [...selectedNotes], folderOrder: () => folderOrder, openNoteWindow: actions.openNoteWindow, localizeRemoteImages: actions.localizeRemoteImages, noteWindow: actions.noteWindow, revealTitle() {
     if (documentColumn.inert) navigate('note');
   }, async change(mutate, reload) {
-    if (document.body.dataset.libraryBusy === 'true' || document.body.dataset.syncBusy === 'true') { actions.error('笔记库正在处理其他操作，请完成后重试'); return; }
+    if (document.body.dataset.libraryBusy === 'true') { actions.error('笔记库正在处理其他操作，请完成后重试'); return; }
     const focusedNote = document.activeElement?.closest<HTMLElement>('.note-row')?.dataset.noteId;
     document.body.dataset.libraryBusy = 'true'; shell.inert = true;
     try {
@@ -238,7 +238,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
     return true;
   } });
   async function changeFolder(run: () => Promise<void | false>) {
-    if (document.body.dataset.libraryBusy === 'true' || document.body.dataset.syncBusy === 'true') throw new Error('笔记库正在处理其他操作，请完成后重试');
+    if (document.body.dataset.libraryBusy === 'true') throw new Error('笔记库正在处理其他操作，请完成后重试');
     document.body.dataset.libraryBusy = 'true'; shell.inert = true;
     try {
       if (!await actions.save()) throw new Error('当前输入尚未保存，请完成后重试');
@@ -1082,6 +1082,10 @@ export function createSidebar(getBook: () => Notebook, actions: {
     let press: { pointerId: number; x: number; y: number; timer: number } | undefined;
     let held = false;
     function cancelPress() { if (press) window.clearTimeout(press.timer); press = undefined; }
+    function sameRow(row: Element, hit: Element | null) {
+      const next = hit?.closest<HTMLElement>('.note-row, .folder-row'), { noteId, folderId, trash } = (row as HTMLElement).dataset;
+      return next && next.dataset.noteId === noteId && next.dataset.folderId === folderId && next.dataset.trash === trash ? next : undefined;
+    }
     document.addEventListener('pointerdown', event => {
       cancelPress(); held = false;
       if (!event.isPrimary || event.pointerType !== 'touch') return;
@@ -1090,8 +1094,10 @@ export function createSidebar(getBook: () => Notebook, actions: {
       const { pointerId, clientX: x, clientY: y } = event;
       const timer = window.setTimeout(() => {
         press = undefined;
-        if (!row.isConnected) return;
-        row.dispatchEvent(new PointerEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerType: 'touch' }));
+        // 同步时侧栏会整列重建，按住的那一行可能已被换掉，按坐标找回同一行。
+        const target = row.isConnected ? row : sameRow(row, document.elementFromPoint(x, y));
+        if (!target) return;
+        target.dispatchEvent(new PointerEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerType: 'touch' }));
       }, 450);
       press = { pointerId, x, y, timer };
     }, true);
@@ -1119,7 +1125,8 @@ export function createSidebar(getBook: () => Notebook, actions: {
   };
   async function openFolderMenu(row: HTMLElement | null | undefined, position: Pick<MenuOptions, 'anchor' | 'at' | 'keyboard'>, preview = false) {
     if (getBook().external || row?.dataset.memoFilter || editingFolders() && !row?.dataset.folderId) return;
-    if (document.body.dataset.libraryBusy === 'true' || document.body.dataset.syncBusy === 'true') return;
+    // 同步期间可以直接打开并执行文件夹菜单操作，仅在本地库互斥写入（libraryBusy）时拦截。
+    if (document.body.dataset.libraryBusy === 'true') return;
     const id = row?.dataset.folderId || null;
     if (!await folderMenu.finishRename() || !await actions.save()) return;
     const target = getBook().data.folders.find(folder => folder.id === id);

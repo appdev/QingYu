@@ -30,7 +30,7 @@ export async function nativeRequest(request: Request): Promise<Response> {
 }
 
 /** unavailable：当前不能同步的原因，例如网页客户端部署时没有设置配置目录。 */
-export type SyncStatus = { busy: boolean; message: string; error: boolean; lastSyncedAt?: number; lastSyncedAccount?: string; mode?: 'cloud' | 's3'; unavailable?: string; passwordRequired?: { accountId?: string } };
+export type SyncStatus = { busy: boolean; message: string; error: boolean; rawError?: string; lastSyncedAt?: number; lastSyncedAccount?: string; mode?: 'cloud' | 's3'; unavailable?: string; passwordRequired?: { accountId?: string } };
 export interface SyncClient {
   load(): Promise<S3Settings>;
   save(settings: S3Settings): Promise<void>;
@@ -76,7 +76,8 @@ function profile(value: S3Settings): S3Settings {
   return config;
 }
 export function createSyncSession(book: Notebook, refresh: () => void, prepare: () => boolean | Promise<boolean>, mobile = false,
-  onCloudKeyUnlocked?: (settings: S3Settings, accountId: string) => void): SyncClient & {
+  onCloudKeyUnlocked?: (settings: S3Settings, accountId: string) => void,
+  autoSyncEnabled?: (accountId?: string) => boolean): SyncClient & {
   fetchAsset(path: string): Promise<string | undefined>;
 } {
   let config: S3Settings = { endpoint: '', bucket: '', region: 'us-east-1', prefix: 'qingyu/v2', accessKeyId: '', secretAccessKey: '' };
@@ -123,7 +124,11 @@ export function createSyncSession(book: Notebook, refresh: () => void, prepare: 
   }
   let status: SyncStatus = { busy: false, message: '', error: false };
   const listeners = new Set<(status: SyncStatus) => void>();
-  function publish(change: Partial<SyncStatus>) { status = { ...status, ...change }; for (const listener of listeners) listener(status); }
+  function publish(change: Partial<SyncStatus>) {
+    status = { ...status, ...change, ...(change.error === false && !('rawError' in change) ? { rawError: undefined } : {}) };
+    for (const listener of listeners) listener(status);
+  }
+  const syncFailure = (message: string, rawError: string) => Object.assign(new Error(message), { rawError });
   async function connect(connection: S3Connection) {
     const next = normalizeSettings(connection);
     await invoke('sync_set_target', { endpoint: next.endpoint, bucket: next.bucket,
@@ -234,10 +239,10 @@ export function createSyncSession(book: Notebook, refresh: () => void, prepare: 
         if (result.state === 'unlocked') publish({ passwordRequired: undefined, message: '数据仓库密钥已解锁' });
         else publish({ passwordRequired: { accountId }, message: syncPasswordRequired });
       } catch (error) {
-        const message = redact(error, connection);
-        const label = accountId ? cloudErrorMessage(message) : message;
-        publish({ error: true, message: label });
-        throw new Error(label);
+        const rawError = redact(error, connection);
+        const label = accountId ? cloudErrorMessage(rawError) : rawError;
+        publish({ error: true, message: label, rawError });
+        throw syncFailure(label, rawError);
       } finally { publish({ busy: false }); }
       if (accountId && action && action.state !== 'unlocked' && result.state === 'unlocked') onCloudKeyUnlocked?.(settings, accountId);
       return result;
@@ -256,7 +261,7 @@ export function createSyncSession(book: Notebook, refresh: () => void, prepare: 
         publish({ message: '连接测试成功：读取、写入、条件写入和删除均正常' });
       } catch (error) {
         const message = redact(error, settings);
-        publish({ error: true, message }); throw new Error(message);
+        publish({ error: true, message, rawError: message }); throw syncFailure(message, message);
       } finally { publish({ busy: false }); }
     },
     async run(settings, accountId) {
@@ -313,17 +318,17 @@ export function createSyncSession(book: Notebook, refresh: () => void, prepare: 
           message: result.notice ?? `同步完成：${result.notes} 篇笔记、${result.folders} 个文件夹、${result.assets ?? 0} 个附件${result.conflicts ? '，冲突已保留双方' : ''}` });
       } catch (error) {
         if (error instanceof SyncSnapshotChanged) {
-          publish({ message: error.message });
+          publish({ message: autoSyncEnabled?.(accountId) ? '本地内容已更新，稍后自动重新同步' : '本地内容已更新，请再次同步' });
           throw error;
         }
-        let message = redact(error, connection);
-        if (message === syncPasswordRequired) {
-          publish({ passwordRequired: { accountId }, message });
+        const rawError = redact(error, connection);
+        if (rawError === syncPasswordRequired) {
+          publish({ passwordRequired: { accountId }, message: rawError, rawError: undefined });
           return;
         }
-        if (accountId) message = cloudErrorMessage(message);
-        publish({ error: true, message });
-        throw new Error(message);
+        const message = accountId ? cloudErrorMessage(rawError) : rawError;
+        publish({ error: true, message, rawError });
+        throw syncFailure(message, rawError);
       } finally { publish({ busy: false }); }
     },
   };

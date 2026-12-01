@@ -148,6 +148,8 @@ body[data-sync-busy='true'] .statusbar #word-count { display: none; }
 html[data-mobile] .editor-history-notice { bottom: max(64px, var(--safe-area-bottom)); }
 html[data-mobile] body.keyboard-open .editor-history-notice { bottom: 12px; }
 html[data-mobile] .editor-history-notice button { min-height: 44px; }
+.app-update-notice { position: fixed; width: max-content; white-space: normal; }
+.app-update-notice button { flex: none; }
 /* 键盘上方的快捷栏：格式胶囊 216×48、收键盘按钮 48 px 圆，都是白底、无描边，
    阴影和顶部工具栏一样向四周柔和扩散。外层不能裁切，否则阴影会被截掉，横向滚动放到胶囊里面。 */
 /* 浅色用纸色，深色时纸色是纯黑，按钮会融进背景，改用抬高一级的行底色。 */

@@ -96,7 +96,7 @@ pub(in crate::file_library) enum AssetOperation {
     },
 }
 
-fn require_hash(path: &Path, hash: &str) -> Result<()> {
+fn require_hash_with(path: &Path, hash: &str, mismatch: &str) -> Result<()> {
     if !fs::metadata(path).map_err(error)?.is_file() {
         return Err("附件不是普通文件".into());
     }
@@ -106,9 +106,13 @@ fn require_hash(path: &Path, hash: &str) -> Result<()> {
     let mut digest = Sha256::new();
     let size = io::copy(&mut file, &mut digest).map_err(error)?;
     if size > MAX_FILE as u64 || format!("{:x}", digest.finalize()) != hash {
-        return Err("同步期间本地附件发生变化，已保留新文件，请再次同步".into());
+        return Err(mismatch.into());
     }
     Ok(())
+}
+
+fn require_hash(path: &Path, hash: &str) -> Result<()> {
+    require_hash_with(path, hash, "附件内容校验失败")
 }
 
 fn copy_staged(root: &Path, staged: &StagedAsset, to: &Path, time: f64) -> Result<()> {
@@ -187,7 +191,7 @@ impl AssetOperation {
         match self {
             Self::Create { path, staged, .. } => {
                 if checked(root, path)?.exists() {
-                    return Err("附件已存在，未覆盖".into());
+                    return Err(super::ASSET_CONFLICT.into());
                 }
                 require_hash(&checked(root, &staged.path)?, &staged.hash)
             }
@@ -201,11 +205,13 @@ impl AssetOperation {
                 if fs::metadata(&path).map_err(error)?.permissions().readonly() {
                     return Err("附件为只读状态，未覆盖".into());
                 }
-                require_hash(&path, &before.hash)?;
+                require_hash_with(&path, &before.hash, super::ASSET_CONFLICT)?;
                 require_hash(&checked(root, &before.path)?, &before.hash)?;
                 require_hash(&checked(root, &after.path)?, &after.hash)
             }
-            Self::Delete { path, hash, .. } => require_hash(&checked(root, path)?, hash),
+            Self::Delete { path, hash, .. } => {
+                require_hash_with(&checked(root, path)?, hash, super::ASSET_CONFLICT)
+            }
         }
     }
 

@@ -112,7 +112,7 @@ describe('file-backed Notebook contract', () => {
   it('reads attachment bytes from the captured disk revision through either IPC encoding', async () => {
     const { book } = fixture();
     await book.openFiles();
-    const location = { root: book.root, revision: book.assetRevision };
+    const location = { root: book.root, revision: book.revision };
     const asset = { path: '.attachments/test.pdf', size: 3, modified: 1 };
     const bytes = Uint8Array.of(0, 255, 128);
     vi.mocked(invoke).mockResolvedValueOnce([asset]);
@@ -121,14 +121,14 @@ describe('file-backed Notebook contract', () => {
     for (const reply of [bytes.buffer, [...bytes]]) {
       vi.mocked(invoke).mockResolvedValueOnce(reply);
       expect(await book.readAsset(asset, location)).toEqual(bytes);
-      expect(invoke).toHaveBeenLastCalledWith('library_read_asset', { ...location, asset });
+      expect(invoke).toHaveBeenLastCalledWith('library_read_asset', { root: location.root, asset });
     }
     const large = new Uint8Array(3 * 8192 + 2).fill(255);
     const staged = { path: 'stage', hash: 'hash' };
     vi.mocked(invoke).mockResolvedValueOnce(staged);
     expect(await book.stageAsset('batch', large, location)).toEqual(staged);
     expect(invoke).toHaveBeenLastCalledWith('library_stage_asset', {
-      ...location, batch: 'batch', encoded: Buffer.from(large).toString('base64'),
+      root: location.root, batch: 'batch', encoded: Buffer.from(large).toString('base64'),
     });
   });
 

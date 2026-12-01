@@ -10,6 +10,9 @@
   color: var(--qlg-fg);
   font-family: var(--qlg-font);
   touch-action: none;
+  /* QingYu: the surface sits beside <body>, so it no longer inherits the page's user-select. */
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .qlg-menu-surface[data-scrollable] {
@@ -163,15 +166,6 @@
 .qlg-menu-surface[data-desktop] .qlg-menu__item:is([data-active], :focus-visible):not(:disabled) :is(.qlg-menu__check, .qlg-menu__chevron, .qlg-menu__shortcut),
 .qlg-menu-surface[data-desktop]:not([data-idle]) .qlg-menu__item:hover:not(:disabled) :is(.qlg-menu__check, .qlg-menu__chevron, .qlg-menu__shortcut) {
   color: inherit;
-}
-
-/* QingYu: lite mode for weak devices. While the menu grows it is an opaque sheet with no backdrop
-   blur, so only transform and opacity move and the compositor runs it alone; once landed the fill
-   eases to the translucent glass (the background-color transition of .qlg-glass) and the blur comes on. */
-.qlg-menu-surface[data-lite]:not([data-landed]) > .qlg-menu.qlg-glass {
-  --qlg-glass-fill: var(--qlg-menu-fill);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
 }
 
 /* QingYu additions */

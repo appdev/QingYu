@@ -24,16 +24,39 @@ const android = /Android/i.test(globalThis.navigator?.userAgent ?? '');
 let lastPress: { x: number; y: number } | undefined;
 globalThis.document?.addEventListener('pointerdown', event => { lastPress = { x: event.clientX, y: event.clientY }; }, true);
 
+/**
+ * 菜单在按下或抬起时就处理完了，浏览器随后补发的 click 会落到菜单下面的东西上（比如打开一篇笔记）。
+ * 吞掉这一次 click；触屏上再取消 touchend 的默认行为，Android WebView 就不会把点击手势补给下面那一行，
+ * 那一行也不会闪一下按下态。手指拖走没有 click 的话，下一次按下时撤掉，不影响之后的点击。
+ */
+function swallowNextClick() {
+  const stop = (event: Event) => { event.preventDefault(); event.stopPropagation(); remove(); };
+  // 取消了 touchend 就不会再有 click，到这里就算处理完了。
+  const cancelTap = (event: TouchEvent) => { if (!event.cancelable) return; event.preventDefault(); remove(); };
+  const remove = () => {
+    window.removeEventListener('click', stop, true);
+    window.removeEventListener('touchend', cancelTap, true);
+    window.removeEventListener('pointerdown', remove, true);
+  };
+  window.addEventListener('click', stop, true);
+  window.addEventListener('touchend', cancelTap, { capture: true, passive: false });
+  // 当前这次 pointerdown 还在派发，等它结束再挂，免得马上被撤掉。
+  setTimeout(() => window.addEventListener('pointerdown', remove, true));
+}
+
 const reducedMotion = () => {
   try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; }
 };
 
 /**
- * 精简模式：弱设备上展开时不做背景模糊、条目模糊和水滴变形，只动缩放和透明度，交给合成线程，
- * 主线程卡的时候动画照样顺；落定后再换上半透明的玻璃。4 核以下或内存 4GB 以下直接用，
+ * 精简模式：弱设备上展开时不做条目模糊和水滴变形，玻璃一开始就是最终形状，只动缩放和透明度，交给合成线程，
+ * 主线程卡的时候动画照样顺。4 核以下或内存 4GB 以下直接用，
  * 其他设备展开时掉帧多了也会记下来，以后都用。
+ * 旧的键是在菜单还挂在 body 里、启动后没有预热着色器时记下的，好设备也会被误判，所以换了个新键重新测。
  */
-const LITE_KEY = 'qingyu.menu.lite';
+const LITE_KEY = 'qingyu.menu.lite.v2';
+// 每次启动后的第一次打开还有字形光栅化这类一次性开销，不算进掉帧检测。
+let opened = 0;
 function liteMode() {
   const nav = globalThis.navigator as (Navigator & { deviceMemory?: number }) | undefined;
   if ((nav?.hardwareConcurrency || 8) <= 4 || (nav?.deviceMemory || 8) <= 4) return true;
@@ -111,6 +134,69 @@ function menuMetrics(): Metrics {
       '--qlg-menu-sep': sep(21 * k, 10 * k),
     },
   };
+}
+
+/**
+ * Android WebView 第一次画玻璃、模糊、圆角裁剪这些效果时要现编 GPU 管线，真机上冷启动后第一次点开菜单卡 100ms 左右。
+ * 启动空闲时在左下角放一个几乎透明、点不到、读屏看不见的菜单，按真实尺寸把展开动画和各种条目都画一遍，管线就提前编好了。
+ */
+function prewarm() {
+  if (reducedMotion() || liteMode() || innerWidth >= 901 || document.querySelector('.qlg-menu-surface')) return;
+  const metrics = menuMetrics();
+  const surface = document.createElement('div');
+  surface.className = 'qlg-menu-surface';
+  surface.ariaHidden = 'true';
+  surface.inert = true;
+  for (const [name, value] of Object.entries(metrics.vars ?? {})) surface.style.setProperty(name, value);
+  // 完全透明或画在屏幕外的元素不会真的画，管线也就不会编，所以留一点点不透明度。
+  Object.assign(surface.style, { left: '0px', top: `${innerHeight - 160}px`, width: `${metrics.width}px`, height: '150px', opacity: '0.01', pointerEvents: 'none' });
+  const panel = document.createElement('div');
+  panel.className = 'qlg-glass qlg-menu';
+  const content = document.createElement('div');
+  content.className = 'qlg-menu__content';
+  // 条目也要画一遍：图标、对勾、箭头的描边，高亮行的底色，加粗的标题行和红字，光栅化时各要一套管线。
+  const row = (text: string, marks: { icon?: boolean; chevron?: boolean; down?: boolean; check?: boolean } = {}, state?: 'header' | 'active' | 'destructive') => {
+    const item = document.createElement('div');
+    item.className = 'qlg-menu__item';
+    if (state === 'header') item.dataset.header = '';
+    if (state === 'active') item.dataset.active = '';
+    if (state === 'destructive') item.dataset.destructive = '';
+    const part = (className: string, node: Node) => { const span = document.createElement('span'); span.className = className; span.append(node); item.append(span); };
+    if (marks.icon) part('qlg-menu__icon', svg('M3 6h7l2 2h9v12H3z', 24, 1.7));
+    part('qlg-menu__label', document.createTextNode(text));
+    if (marks.chevron) part('qlg-menu__chevron', chevron(marks.down));
+    if (marks.check) part('qlg-menu__check', tick());
+    content.append(item);
+  };
+  row('排序方式', { chevron: true, down: true }, 'header');
+  const line = document.createElement('hr');
+  line.className = 'qlg-menu__separator';
+  content.append(line);
+  row('按日期分组', { icon: true, chevron: true }, 'active');
+  row('隐藏摘要', { check: true });
+  row('移到废纸篓', {}, 'destructive');
+  surface.append(panel, content);
+  document.documentElement.append(surface);
+  // 和 openLevel 里一样改这几样：缩放、圆角、模糊半径、条目的模糊和裁剪。
+  const start = performance.now();
+  const step = (now: number) => {
+    if (!surface.isConnected) return;
+    const p = Math.min(1, (now - start) / 600);
+    panel.style.transform = `scale(${0.3 + 0.7 * p}, ${0.5 + 0.5 * p})`;
+    panel.style.borderRadius = `${32 - (32 - metrics.radius) * p}px`;
+    panel.style.setProperty('--qlg-glass-blur', panel.style.getPropertyValue('--qlg-glass-blur') ? '' : '12.001px');
+    content.style.filter = p < 1 ? `blur(${(9 * (1 - p)).toFixed(2)}px)` : 'none';
+    content.style.clipPath = `inset(0 ${20 * (1 - p)}px ${20 * (1 - p)}px 0 round ${20 - 10 * p}px)`;
+    content.style.scale = String(0.82 + 0.18 * p);
+    if (p < 1) requestAnimationFrame(step);
+    else surface.remove();
+  };
+  requestAnimationFrame(step);
+}
+if (android && typeof requestIdleCallback === 'function') {
+  const schedule = () => requestIdleCallback(prewarm, { timeout: 3000 });
+  if (document.readyState === 'complete') schedule();
+  else addEventListener('load', schedule, { once: true });
 }
 
 /** 调用方统一写 macOS 的符号（⇧⌘P），Windows 和 Linux 上换成 Ctrl+Shift+P 这种写法。 */
@@ -288,7 +374,9 @@ export function showLiquidMenu(request: LiquidMenuRequest) {
     if (metrics.desktop) { surface.dataset.desktop = ''; surface.dataset.idle = ''; }
     if (lite) surface.dataset.lite = '';
     const buttons = buildItems(entries, content, header);
-    document.body.append(surface);
+    // 挂在 <html> 下、和 body 并列：页面里有几条 body:has(...) 规则，往 body 里插节点会让整页一千多个元素
+    // 重算样式，真机上要 10ms 左右，正好是点开那一下的掉帧。菜单是 fixed 定位，用的变量都在根元素上，挂在这里没区别。
+    document.documentElement.append(surface);
 
     // 宽度取档位宽度；Windows 的快捷键文字更长，放不下时按内容撑开，但不超出视口。
     // 宽高一次量完，只触发一次布局：每行文字都不换行，宽度定下来高度也不会变。
@@ -406,23 +494,19 @@ export function showLiquidMenu(request: LiquidMenuRequest) {
         for (const button of buttons) { button.removeAttribute('role'); button.removeAttribute('aria-label'); }
       }
       if (!closing && lite) {
-        // 精简模式：一开始就是最终形状，整块从按钮的角落放大淡入，按钮同时淡出；落定后换上半透明玻璃。
+        // 精简模式：一开始就是最终形状的玻璃，整块从按钮的角落放大淡入，按钮同时淡出。
+        // 从 0.5 倍长出来时文字小得像没渲染完，所以起点放在 0.85。玻璃不中途换成别的底，免得闪一下。
         shape(1);
         reveal(1);
-        const land = () => {
-          if (closing || level.closed) return;
-          surface.dataset.landed = '';
-        };
-        if (reducedMotion() || typeof surface.animate !== 'function') { land(); return; }
+        if (reducedMotion() || typeof surface.animate !== 'function') return;
         surface.style.transformOrigin = end ? 'top right' : 'top left';
-        const { duration, easing } = metrics.desktop ? springEasing(0.24, 0.92) : springEasing(0.36, 0.74);
-        surface.animate([{ transform: 'scale(0.5)' }, { transform: 'none' }], { duration, easing });
-        surface.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'ease-out' });
+        const { duration, easing } = springEasing(0.24, 0.92);
+        surface.animate([{ transform: 'scale(0.85)' }, { transform: 'none' }], { duration, easing });
+        surface.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 100, easing: 'ease-out' });
         if (trigger) {
           // shape(1) 已经把按钮设成透明，这里从不透明淡到透明，和菜单的淡入对上。
-          triggerFade = trigger.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: 'ease-out' });
+          triggerFade = trigger.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 100, easing: 'ease-out' });
         }
-        setTimeout(land, duration);
         return;
       }
       if (closing && (metrics.desktop || lite)) {
@@ -512,7 +596,7 @@ export function showLiquidMenu(request: LiquidMenuRequest) {
     ? (() => { const box = anchor.getBoundingClientRect(); return { left: box.left, top: box.top, width: box.width, height: box.height }; })()
     : { left: request.at?.x ?? 0, top: request.at?.y ?? 0, width: 0, height: 0 };
   openLevel(request.items, from, anchor ?? null, request.keyboard);
-  if (!lite && !reducedMotion()) watchFrames();
+  if (!lite && !reducedMotion() && ++opened > 1) watchFrames();
 
   /** 展开的前 400ms 里，去掉建菜单的头两帧，还有 3 帧以上超过 34ms（60Hz 下丢了一帧多），以后就用精简模式。 */
   function watchFrames() {
@@ -551,6 +635,8 @@ export function showLiquidMenu(request: LiquidMenuRequest) {
     if (!level) {
       // 点在按钮上交给按钮自己切换开合，点在别处关掉菜单。
       if (anchor?.contains(event.target as Node)) return;
+      // 点菜单外面只关菜单，不点到下面的东西，和 iOS 一样。
+      swallowNextClick();
       request.dismiss();
       return;
     }
@@ -584,6 +670,8 @@ export function showLiquidMenu(request: LiquidMenuRequest) {
     const level = target && levelOf(target);
     if (target && level && level === top()) {
       event.preventDefault();
+      // 选中后菜单马上让出指针，抬起后补发的 click 不能落到下面去。
+      swallowNextClick();
       activate(level, target, false);
     }
   };
@@ -683,7 +771,12 @@ export function showLiquidMenu(request: LiquidMenuRequest) {
     /** 所有层一起折回各自的触发点，落定后移除。 */
     close() {
       dismissed = true;
-      for (const level of [...levels].reverse()) if (!level.closed) level.set(0);
+      for (const level of [...levels].reverse()) {
+        if (level.closed) continue;
+        // 被子菜单盖着的父菜单直接藏起来，不然子菜单淡出时它会透出来闪一下。
+        if (level.child && !level.child.closed) level.surface.style.visibility = 'hidden';
+        level.set(0);
+      }
     },
   };
 }

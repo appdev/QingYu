@@ -49,7 +49,7 @@ async function connect() {
 function showNativeError() { window.dispatchEvent(new CustomEvent('settings-error', { detail: workflowText('设置已保存，但系统窗口未能更新，请重新打开应用') })); }
 
 type Request = { id: string; action: 'load' | 'save' | 'flush' | 'sync' | 'test' | 'password'; config?: S3Settings; accountId?: string; passwordAction?: PasswordAction };
-type Reply = { id: string; config?: S3Settings; password?: PasswordInfo; error?: string };
+type Reply = { id: string; config?: S3Settings; password?: PasswordInfo; error?: string; rawError?: string };
 
 export function retrySettingsRead(send: () => void) {
   // Opening settings before the main window has registered its listener can drop the first request.
@@ -77,7 +77,11 @@ export async function hostSync(client: SyncClient) {
           reply.password = await client.password(config, accountId, passwordAction);
         } else if (action === 'save') await client.save(config); else if (action === 'test') await client.test(config); else await client.run(config, accountId);
       }
-    } catch (error) { reply.error = error instanceof Error ? error.message : '同步未完成'; }
+    } catch (error) {
+      reply.error = error instanceof Error ? error.message : '同步未完成';
+      const rawError = error instanceof Error ? (error as Error & { rawError?: unknown }).rawError : undefined;
+      if (typeof rawError === 'string') reply.rawError = rawError;
+    }
     await emitTo('settings', 'settings-sync-reply', reply);
   }, { target: 'main' });
   client.subscribe(status => { void emitTo('settings', 'settings-sync-status', status); });
@@ -89,7 +93,7 @@ export async function remoteSync(): Promise<SyncClient> {
   await listen<Reply>('settings-sync-reply', ({ payload }) => {
     const request = pending.get(payload.id); if (!request) return;
     clearTimeout(request.timer); pending.delete(payload.id);
-    if (payload.error) request.reject(new Error(payload.error)); else request.resolve(payload);
+    if (payload.error) request.reject(Object.assign(new Error(payload.error), payload.rawError ? { rawError: payload.rawError } : undefined)); else request.resolve(payload);
   }, { target: 'settings' });
   await listen<SyncStatus>('settings-sync-status', ({ payload }) => { status = payload; for (const listener of listeners) listener(status); }, { target: 'settings' });
   function request(action: Request['action'], config?: S3Settings, accountId?: string, passwordAction?: PasswordAction): Promise<Reply> {

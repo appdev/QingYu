@@ -85,7 +85,6 @@ pub(super) fn update(
         "sync",
         &HashMap::new(),
         Some(&AssetSync {
-            before: scan_assets(&store.root)?,
             writes,
             deletes: Vec::new(),
             placeholders: entries,
@@ -177,7 +176,6 @@ mod tests {
                 "sync",
                 &HashMap::new(),
                 Some(&AssetSync {
-                    before: vec![],
                     writes: vec![],
                     deletes: vec![],
                     placeholders: entries,
@@ -243,7 +241,6 @@ mod tests {
                 "sync",
                 &HashMap::new(),
                 Some(&AssetSync {
-                    before: vec![],
                     writes: vec![],
                     deletes: vec![],
                     placeholders: entries,

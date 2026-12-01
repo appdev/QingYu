@@ -19,6 +19,10 @@
 .quiet-button { padding: 0 9px; background: transparent; color: var(--muted); }
 .quiet-button:not(:disabled):is(:hover, :active) { background: var(--sand); color: var(--ink); }
 .quiet-button:disabled { opacity: .5; }
+/* 表单里会随输入切换的提交按钮用 aria-disabled：Android 上切 disabled 会让键盘收起再弹出。样子和禁用一致，悬停、按下都没反馈。 */
+:is(.button, .primary-button, .secondary-button, .quiet-button)[aria-disabled=true]:active { transform: none; }
+:is(.primary-button, .secondary-button):is([aria-disabled=true], [aria-disabled=true]:hover, [aria-disabled=true]:active) { background: var(--button-disabled); color: var(--button-disabled-ink); }
+.quiet-button:is([aria-disabled=true], [aria-disabled=true]:hover, [aria-disabled=true]:active) { background: transparent; color: var(--muted); opacity: .5; }
 /* 手机 sheet 左上角或右上角的「完成」：白色浮起胶囊，链接色粗体字，设置和图片分享共用。 */
 .floating-button { height: 44px; min-width: 74px; padding: 0 16px; border-radius: 999px; background: var(--settings-card); color: var(--link); font-size: 17px; box-shadow: 0 8px 24px var(--shadow); }
 .button-regular { height: 40px; padding: 0 18px; border-radius: 14px; font-size: 15px; }

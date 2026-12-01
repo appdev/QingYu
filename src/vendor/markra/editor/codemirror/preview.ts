@@ -1006,6 +1006,11 @@ function previewPlugin(config: LivePreviewConfig): Extension {
     class {
       decorations: DecorationSet;
       composing: boolean;
+      // 鼠标按住时先不展开光标处的源码。展开会让这一行重新排版，
+      // 而 CodeMirror 还在跟踪这次按下，会把排版变化当成拖选，选区跑到别处。
+      pointerHeld = false;
+      revealPending = false;
+      releasePointer: ((destroyed?: unknown) => void) | null = null;
 
       constructor(view: EditorView) {
         this.decorations = buildDecorations(
@@ -1016,6 +1021,10 @@ function previewPlugin(config: LivePreviewConfig): Extension {
           resolveLinkTarget,
         );
         this.composing = view.composing;
+      }
+
+      destroy() {
+        this.releasePointer?.(true);
       }
 
       update(update: ViewUpdate) {
@@ -1050,8 +1059,30 @@ function previewPlugin(config: LivePreviewConfig): Extension {
           !update.selectionSet &&
           update.transactions.length > 0 &&
           syntaxTreeChanged(update.startState, update.state);
+        const wikiChanged = update.transactions.some(transaction => transaction.effects.some(effect => effect.is(wikiLinksChanged)));
 
         if (
+          this.pointerHeld &&
+          !compositionEnded &&
+          !searchChanged &&
+          !update.docChanged &&
+          !update.viewportChanged &&
+          !reconfigured &&
+          !treeChanged &&
+          !wikiChanged &&
+          // 只拦 CodeMirror 自己跟踪鼠标产生的选区。点链接这类自己定位光标的操作照常立即展开。
+          update.transactions.every(transaction =>
+            transaction.isUserEvent("select.pointer") || !transaction.selection
+          )
+        ) {
+          if (update.selectionSet || update.focusChanged) this.revealPending = true;
+          return;
+        }
+
+        const revealPending = this.revealPending;
+        this.revealPending = false;
+        if (
+          revealPending ||
           compositionEnded ||
           searchChanged ||
           update.docChanged ||
@@ -1061,7 +1092,7 @@ function previewPlugin(config: LivePreviewConfig): Extension {
           update.viewportChanged ||
           reconfigured ||
           treeChanged ||
-          update.transactions.some(transaction => transaction.effects.some(effect => effect.is(wikiLinksChanged)))
+          wikiChanged
         ) {
           this.decorations = buildDecorations(
             update.view,
@@ -1076,6 +1107,28 @@ function previewPlugin(config: LivePreviewConfig): Extension {
     {
       decorations: (plugin) => plugin.decorations,
       eventHandlers: {
+        mousedown(event, view) {
+          if (event.button !== 0 || this.pointerHeld) return;
+          this.pointerHeld = true;
+          const win = view.dom.ownerDocument.defaultView ?? window;
+          const release = (destroyed?: unknown) => {
+            win.removeEventListener("mouseup", release, true);
+            win.removeEventListener("dragend", release, true);
+            win.removeEventListener("blur", release);
+            this.releasePointer = null;
+            if (destroyed === true) return;
+            // 捕获阶段先于 CodeMirror 收尾，等它定下最终选区再展开源码。
+            win.setTimeout(() => {
+              if (this.releasePointer) return;
+              this.pointerHeld = false;
+              if (this.revealPending) view.dispatch({});
+            });
+          };
+          win.addEventListener("mouseup", release, true);
+          win.addEventListener("dragend", release, true);
+          win.addEventListener("blur", release);
+          this.releasePointer = release;
+        },
         compositionstart(_event, view) {
           syncCompositionUi(view, true);
         },

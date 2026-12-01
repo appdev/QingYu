@@ -316,3 +316,27 @@ it('starts unconfigured sync off and exposes advanced S3 fields and a copyable r
     expect(root.querySelector('.settings-sync-error pre')?.querySelector('code')).toBeNull();
   } finally { view.destroy(); root.remove(); Reflect.deleteProperty(navigator, 'clipboard'); }
 });
+
+it('shows raw untranslated sync error details in the error box', async () => {
+  const root = document.body.appendChild(document.createElement('div'));
+  const config = { endpoint: 'https://unit.invalid', bucket: 'test', region: 'us-east-1', prefix: 'test', accessKeyId: 'id', secretAccessKey: 'secret' };
+  let notify: ((status: SyncStatus) => void) | undefined;
+  const client: SyncClient = {
+    load: async () => config,
+    save: vi.fn().mockResolvedValue(undefined),
+    test: vi.fn(),
+    flush: vi.fn(),
+    run: vi.fn(),
+    subscribe: listener => { notify = listener; listener({ busy: false, message: '', error: false }); return () => {}; },
+  };
+  const view = mountSettings(root, client, vi.fn()); await view.loaded; view.select('storage');
+  try {
+    notify?.({ busy: false, error: true, message: '轻羽云存储上传失败，请检查连接后重试', rawError: 'HTTP 502: storage_upload_failed' });
+    expect(root.querySelector('.settings-sync-status')?.textContent).toBe('轻羽云存储上传失败，请检查连接后重试');
+    expect(root.querySelector('.settings-sync-error pre')?.textContent).toBe('HTTP 502: storage_upload_failed');
+
+    notify?.({ busy: false, error: true, message: 'Failed to read "qingyu-key.json" (HTTP 403): <Error>Denied</Error>' });
+    expect(root.querySelector('.settings-sync-status')?.textContent).toBe('无法读取「qingyu-key.json」（HTTP 403）');
+    expect(root.querySelector('.settings-sync-error pre')?.textContent).toBe('Failed to read "qingyu-key.json" (HTTP 403): <Error>Denied</Error>');
+  } finally { view.destroy(); root.remove(); }
+});

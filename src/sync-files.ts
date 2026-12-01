@@ -1,5 +1,5 @@
 import type { Folder, Library, Note } from './notebook';
-import { validLibrary } from './notebook';
+import { libraryValidationError } from './notebook';
 import type { Adapter, Scope } from './vendor/mdsync/core';
 
 const encoder = new TextEncoder(), decoder = new TextDecoder('utf-8', { fatal: true });
@@ -12,7 +12,7 @@ export type AssetStat = Omit<Asset, 'bytes'> & { size: number };
 export type StagedAsset = { path: string; hash: string };
 export type AssetPlaceholder = { hash: string; size: number; mtime: number };
 export type AssetPlaceholders = Record<string, AssetPlaceholder>;
-export type AssetSync = { before: AssetStat[]; writes: { path: string; staged: StagedAsset; modified: number; previousHash?: string }[]; deletes: { path: string; hash: string }[]; placeholders: AssetPlaceholders };
+export type AssetSync = { writes: { path: string; staged: StagedAsset; modified: number; previousHash?: string }[]; deletes: { path: string; hash: string }[]; placeholders: AssetPlaceholders };
 type SyncFile = { size: number; mtime: number } & ({ bytes: Uint8Array } | { original: AssetStat } | { staged: StagedAsset } | { placeholder: string });
 type AssetIO = {
   read(asset: AssetStat): Promise<Uint8Array>;
@@ -47,7 +47,16 @@ export class SyncFiles implements Adapter {
   readonly files = new Map<string, SyncFile>();
   private dirs = new Set(['']);
   constructor(library: Library, private assets: AssetStat[] = [], private assetIO?: AssetIO) {
-    for (const folder of library.folders) this.put(folderPath(folder.id), JSON.stringify(folder), 1);
+    const folderNames = library.sync?.localFolderNames;
+    for (const folder of library.folders) {
+      const alias = folderNames && Object.hasOwn(folderNames, folder.id) ? folderNames[folder.id] : undefined;
+      let logical = folder;
+      if (alias && alias.localName === folder.name && alias.localPath === (folder.path ?? '')) {
+        const { path: _path, ...rest } = folder;
+        logical = { ...rest, name: alias.name, ...(alias.path !== null ? { path: alias.path } : {}) };
+      }
+      this.put(folderPath(folder.id), JSON.stringify(logical), 1);
+    }
     for (const note of library.notes) {
       const names = library.sync?.localNoteNames;
       const alias = names && Object.hasOwn(names, note.id) ? names[note.id] : undefined;
@@ -128,20 +137,24 @@ export class SyncFiles implements Adapter {
       if (path.startsWith('assets/')) { assetRelative(path); consumed.add(path); }
       else if ('bytes' in value && path.startsWith('library/folders/')) {
         const folder = JSON.parse(decoder.decode(value.bytes)) as Folder;
-        if (!folder || typeof folder.id !== 'string' || path !== folderPath(folder.id)) throw new Error('远端文件夹元数据无效');
+        if (!folder || typeof folder.id !== 'string' || path !== folderPath(folder.id)) throw new Error(`invalid remote folder metadata: ${path}`);
         folders.push(folder); consumed.add(path);
       } else if ('bytes' in value && path.startsWith('library/notes/')) {
         const meta = JSON.parse(decoder.decode(value.bytes)) as NoteMeta;
-        if (!meta || typeof meta.id !== 'string' || path !== metaPath(meta.id)) throw new Error('远端笔记元数据无效');
+        if (!meta || typeof meta.id !== 'string' || path !== metaPath(meta.id)) throw new Error(`invalid remote note metadata: ${path}`);
         const bodyPath = notePath(meta.id), body = this.files.get(bodyPath);
-        if (!body || !('bytes' in body)) throw new Error('远端笔记正文缺失，未替换本机笔记');
+        if (!body || !('bytes' in body)) throw new Error(`missing remote note body for "${meta.id}" (${bodyPath})`);
         notes.push({ ...noteMeta(meta), source: decoder.decode(body.bytes), updatedAt: body.mtime });
         consumed.add(path); consumed.add(bodyPath);
       }
     }
-    if (consumed.size !== this.files.size) throw new Error('远端存在无法映射的笔记，未替换本机笔记');
+    if (consumed.size !== this.files.size) {
+      const unmapped = [...this.files.keys()].filter(path => !consumed.has(path)).slice(0, 5).join(', ');
+      throw new Error(`unmapped sync files: ${unmapped}`);
+    }
     const library: Library = { version: 1, folders, notes, activeId: notes.some(note => note.id === activeId) ? activeId : notes[0]?.id ?? '' };
-    if (!validLibrary(library)) throw new Error('同步后的笔记库格式无效，未替换本机笔记');
+    const invalid = libraryValidationError(library);
+    if (invalid) throw new Error(`invalid synced library: ${invalid}`);
     return library;
   }
   async assetChanges(originalEntries: Record<string, { hash: string }>): Promise<{ sync: AssetSync; count: number }> {
@@ -175,6 +188,6 @@ export class SyncFiles implements Adapter {
       const staged = 'staged' in value ? value.staged : await this.assetIO.stage(await this.assetIO.read(value.original));
       writes.push({ path, staged, modified: value.mtime, previousHash });
     }
-    return { sync: { before: this.assets, writes, deletes, placeholders }, count: assets.length };
+    return { sync: { writes, deletes, placeholders }, count: assets.length };
   }
 }

@@ -154,7 +154,7 @@ export function mountClientAccount(pages: Record<AccountPage, HTMLElement>, tab:
             <button type="button" class="client-password-toggle" aria-pressed="false"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/><path class="eye-slash" d="m4 4 16 16"/></svg></button>
           </div>
           <p class="client-account-status" role="status"></p>
-          <button type="submit" class="button primary-button" disabled><span class="client-sign-in-spinner" aria-hidden="true"></span><span data-submit-label>${markupLabel('继续')}</span></button>
+          <button type="submit" class="button primary-button" aria-disabled="true"><span class="client-sign-in-spinner" aria-hidden="true"></span><span data-submit-label>${markupLabel('继续')}</span></button>
         </fieldset>
         <footer>
           <p data-email-step data-i18n="通过轻羽门户管理账号。">通过轻羽门户管理账号。</p>
@@ -270,6 +270,8 @@ export function mountClientAccount(pages: Record<AccountPage, HTMLElement>, tab:
   let usageRevision = 0;
   let refreshing = false;
   let busy = false, disposed = false;
+  // 只有登录请求本身才锁住登录表单；后台读账户时锁表单会让正在输入的框失去可编辑状态，键盘直接收起。
+  let signingIn = false;
   const applyLabels = [...accountSections, confirmation, redeemDialog].map(bindLabels);
   const statusCopy = new WeakMap<Element, string>();
 
@@ -284,8 +286,10 @@ export function mountClientAccount(pages: Record<AccountPage, HTMLElement>, tab:
 
   function updateSubmit() {
     // 登录请求进行中按钮保持主色并转圈，而不是变成禁用的浅色。
-    submit.toggleAttribute('data-busy', busy && signIn.open);
-    submit.disabled = busy || !(email.readOnly ? password.value : email.value.trim());
+    submit.toggleAttribute('data-busy', signingIn && signIn.open);
+    // 没填内容时只标成不可用，不切 disabled：Android WebView 会因此重启输入连接，键盘收起再弹出，面板跟着跳。
+    submit.disabled = signingIn;
+    submit.ariaDisabled = String(busy || !(email.readOnly ? password.value : email.value.trim()));
   }
 
   function showPassword(visible: boolean) {
@@ -350,7 +354,7 @@ export function mountClientAccount(pages: Record<AccountPage, HTMLElement>, tab:
   };
   signIn.addEventListener('cancel', event => {
     event.stopPropagation();
-    if (busy) event.preventDefault();
+    if (signingIn) event.preventDefault();
   });
   signIn.addEventListener('keydown', event => {
     if (event.key === 'Escape') event.stopPropagation();
@@ -362,7 +366,7 @@ export function mountClientAccount(pages: Record<AccountPage, HTMLElement>, tab:
     password.focus();
   };
   signIn.onclick = event => {
-    if (event.target !== signIn || busy) return;
+    if (event.target !== signIn || signingIn) return;
     const { left, right, top, bottom } = signIn.getBoundingClientRect();
     if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) signIn.close();
   };
@@ -377,12 +381,15 @@ export function mountClientAccount(pages: Record<AccountPage, HTMLElement>, tab:
     cancelLogout.disabled = confirmLogout.disabled = busy;
     code.disabled = cancelRedeem!.disabled = submitRedeem!.disabled = busy;
     for (const container of accountSections) {
-      for (const control of container.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input')) control.disabled = busy;
+      for (const control of container.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input')) {
+        if (!signIn.contains(control)) control.disabled = busy;
+      }
       for (const element of container.querySelectorAll<HTMLElement>('[data-account-details]')) element.hidden = !info;
       const retry = container.querySelector<HTMLElement>('[data-retry]');
       if (retry) retry.hidden = info !== undefined || busy;
     }
-    fields.disabled = busy;
+    fields.disabled = signingIn;
+    closeSignIn.disabled = signingIn;
     updateSubmit();
     const data = info?.profile;
     const name = data
@@ -543,7 +550,7 @@ export function mountClientAccount(pages: Record<AccountPage, HTMLElement>, tab:
 
   form.onsubmit = event => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || !email.readOnly && !email.value.trim()) return;
     if (!email.readOnly) {
       email.value = email.value.trim();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.value)) {
@@ -558,7 +565,7 @@ export function mountClientAccount(pages: Record<AccountPage, HTMLElement>, tab:
     if (!password.value) return;
     const username = email.value, secret = password.value;
     password.value = '';
-    updateSubmit();
+    signingIn = true;
     void run(async () => {
       setInfo(await callAccount<AccountInfo>('account_login', { username, password: secret }));
       if (disposed) return;
@@ -566,6 +573,8 @@ export function mountClientAccount(pages: Record<AccountPage, HTMLElement>, tab:
       resetSignIn();
       showMessage('已登录。');
     }, '正在登录…').then(() => {
+      signingIn = false;
+      if (!disposed) render();
       // 密码不对时留在密码框里，直接重输。
       if (!disposed && signIn.open && email.readOnly) password.focus();
     });
