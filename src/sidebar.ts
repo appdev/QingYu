@@ -1080,7 +1080,82 @@ export function createSidebar(getBook: () => Notebook, actions: {
   }
   if (!mobile) {
     // 桌面上按住笔记拖到侧栏文件夹，效果和「移动到…」相同。用指针事件自己做，WebView 里的原生拖放各平台表现不一。
-    type NoteDrag = { id: string; pointerId: number; x: number; y: number; ghost?: HTMLElement; target?: HTMLElement; expandTimer?: number; scroll?: number };
+    type NoteDrag = { id: string; pointerId: number; x: number; y: number; ghost?: HTMLElement; lift?: HTMLElement; target?: HTMLElement; expandTimer?: number; scroll?: number };
+    // 拖动卡片的几何：拿起后缩到 0.72 倍，左上角放在光标右下 (10, 8)。
+    const liftedTransform = 'translate(10px, 8px) scale(0.72)';
+    const calmMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches || typeof document.documentElement.animate !== 'function';
+    const noteRowOf = (id: string) => list.querySelector<HTMLElement>(`.note-row[data-note-id="${CSS.escape(id)}"]`);
+    const clearSources = () => { for (const row of list.querySelectorAll('[data-drag-source]')) row.removeAttribute('data-drag-source'); };
+    // 卡片做成原来那一行的样子：多选时后面叠两层，右上角标篇数。
+    const createGhost = (ids: string[], x: number, y: number) => {
+      const row = noteRowOf(ids.includes(drag!.id) ? drag!.id : ids[0]), box = row?.getBoundingClientRect();
+      const ghost = document.createElement('div'), lift = document.createElement('div'), stack = document.createElement('div'), card = document.createElement('div');
+      ghost.className = 'note-drag-ghost'; ghost.ariaHidden = 'true';
+      lift.className = 'note-drag-lift'; stack.className = 'note-drag-stack'; card.className = 'note-drag-card';
+      card.style.width = `${Math.round(Math.min(box?.width ?? 260, 300))}px`;
+      if (row) card.append(...[...row.children].map(child => child.cloneNode(true)));
+      else {
+        const note = getBook().data.notes.find(note => note.id === drag!.id);
+        const title = document.createElement('span'); title.className = 'note-row-title'; title.textContent = note ? noteTitle(note) : '';
+        card.append(title);
+      }
+      for (const depth of [2, 1]) {
+        if (ids.length <= depth) continue;
+        const layer = document.createElement('div'); layer.className = 'note-drag-layer'; layer.style.setProperty('--layer', String(depth));
+        stack.append(layer);
+      }
+      stack.append(card);
+      if (ids.length > 1) {
+        const badge = document.createElement('span'); badge.className = 'note-drag-badge';
+        badge.textContent = ids.length > 99 ? '99+' : String(ids.length);
+        stack.append(badge);
+      }
+      lift.append(stack); ghost.append(lift);
+      ghost.style.transform = `translate(${x}px, ${y}px)`;
+      // 和菜单一样挂在 <html> 下，避免触发 body:has(...) 的整页样式重算。
+      document.documentElement.append(ghost);
+      if (calmMotion() || !box) lift.style.transform = liftedTransform;
+      else lift.animate([
+        { transform: `translate(${box.left - x}px, ${box.top - y}px) scale(1)` },
+        { transform: liftedTransform },
+      ], { duration: 220, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)', fill: 'forwards' });
+      for (const id of ids) noteRowOf(id)?.setAttribute('data-drag-source', '');
+      return { ghost, lift };
+    };
+    // 放下：卡片缩进光标处消失。取消：飞回原来那一行再淡出。
+    const settleGhost = (current: NoteDrag, moved: boolean) => {
+      const { ghost, lift } = current;
+      if (!ghost || !lift) return;
+      // 放下时保持悬停时的缩小，免得卡片边缩走边往回弹；取消时恢复原大小再飞回去。
+      if (!moved) ghost.removeAttribute('data-over');
+      if (calmMotion()) { ghost.remove(); clearSources(); return; }
+      const from = getComputedStyle(lift).transform;
+      const row = moved ? null : noteRowOf(current.id), box = row?.getBoundingClientRect();
+      const listBox = list.getBoundingClientRect();
+      const home = box && box.bottom > listBox.top && box.top < listBox.bottom;
+      let animation: Animation;
+      if (moved) animation = lift.animate([
+        { transform: from, opacity: 1 }, { transform: 'translate(0, 0) scale(0.12)', opacity: 0 },
+      ], { duration: 180, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' });
+      else if (home) {
+        const to = `translate(${box.left - current.x}px, ${box.top - current.y}px) scale(1)`;
+        animation = lift.animate([
+          { transform: from, opacity: 1 }, { transform: to, opacity: 1, offset: 0.85 }, { transform: to, opacity: 0 },
+        ], { duration: 260, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)', fill: 'forwards' });
+      } else animation = lift.animate([
+        { transform: from, opacity: 1 }, { transform: from + ' scale(0.8)', opacity: 0 },
+      ], { duration: 150, easing: 'ease-out', fill: 'forwards' });
+      if (moved) clearSources();
+      void animation.finished.catch(() => undefined).then(() => { ghost.remove(); if (!moved) clearSources(); });
+    };
+    // 放进文件夹后，目标文件夹的图标轻轻弹一下，告诉用户落在了哪里。
+    const bounceFolder = (folderId: string) => {
+      if (calmMotion()) return;
+      folders.querySelector<HTMLElement>(`.folder-row[data-folder-id="${CSS.escape(folderId)}"] .sidebar-icon`)?.animate(
+        [{ transform: 'scale(1)' }, { transform: 'scale(1.3)' }, { transform: 'scale(1)' }],
+        { duration: 320, easing: 'cubic-bezier(0.3, 1.6, 0.5, 1)' },
+      );
+    };
     let drag: NoteDrag | undefined, swallowClick = false;
     const dropTarget = (x: number, y: number) => {
       const hit = document.elementFromPoint(x, y) as HTMLElement | null;
@@ -1093,6 +1168,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
       drag.target?.removeAttribute('data-drop-target');
       window.clearTimeout(drag.expandTimer); drag.expandTimer = undefined;
       drag.target = row;
+      drag.ghost?.toggleAttribute('data-over', Boolean(row));
       if (!row) return;
       row.setAttribute('data-drop-target', '');
       // 停在折叠的文件夹上一会儿就展开，方便放进子文件夹。
@@ -1126,11 +1202,12 @@ export function createSidebar(getBook: () => Notebook, actions: {
       current.target?.removeAttribute('data-drop-target');
       document.documentElement.removeAttribute('data-note-dragging');
       if (!current.ghost) return;
-      current.ghost.remove();
       swallowClick = true; window.setTimeout(() => { swallowClick = false; });
-      const folder = current.target?.dataset.folderId;
-      if (!drop || !folder || document.body.dataset.libraryBusy === 'true') return;
-      void contextMenu.moveNotes(current.id, folder).catch(reason => actions.error(reason instanceof Error ? reason.message : String(reason)));
+      const folder = drop && document.body.dataset.libraryBusy !== 'true' ? current.target?.dataset.folderId : undefined;
+      settleGhost(current, Boolean(folder));
+      if (!folder) return;
+      void contextMenu.moveNotes(current.id, folder).then(() => bounceFolder(folder))
+        .catch(reason => actions.error(reason instanceof Error ? reason.message : String(reason)));
     };
     list.addEventListener('pointerdown', event => {
       if (event.button !== 0 || event.pointerType === 'touch' || event.shiftKey || event.metaKey || event.ctrlKey || getBook().external) return;
@@ -1142,17 +1219,11 @@ export function createSidebar(getBook: () => Notebook, actions: {
       if (!drag.ghost) {
         if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5 || document.body.dataset.libraryBusy === 'true' || folders.offsetParent === null) return;
         const ids = selectedNotes.has(drag.id) ? [...selectedNotes] : [drag.id];
-        const note = getBook().data.notes.find(note => note.id === drag!.id);
-        const ghost = document.createElement('div');
-        ghost.className = 'note-drag-ghost'; ghost.ariaHidden = 'true';
-        ghost.textContent = ids.length > 1 ? uiText('notesCount').replace('{count}', ids.length.toLocaleString(document.documentElement.lang || 'zh-CN')) : note ? noteTitle(note) : '';
-        // 和菜单一样挂在 <html> 下，避免触发 body:has(...) 的整页样式重算。
-        document.documentElement.append(ghost);
+        Object.assign(drag, createGhost(ids, event.clientX, event.clientY));
         document.documentElement.setAttribute('data-note-dragging', '');
-        drag.ghost = ghost;
       }
-      drag.x = event.clientX;
-      drag.ghost.style.transform = `translate(${event.clientX + 12}px, ${event.clientY + 10}px)`;
+      drag.x = event.clientX; drag.y = event.clientY;
+      drag.ghost!.style.transform = `translate(${event.clientX}px, ${event.clientY}px)`;
       setTarget(dropTarget(event.clientX, event.clientY));
       autoScroll(event.clientX, event.clientY);
     });

@@ -51,7 +51,18 @@ body[data-library-resizing] iframe { pointer-events: none; }
 .folder-row-more svg { width: 17px; height: 17px; display: block; }
 .folder-row-more:hover { color: var(--brand); background: var(--control-fill); }
 /* 拖笔记到文件夹：跟手的标签和可放下的文件夹高亮。拖动中不显示普通悬停和「⋯」，免得和放下位置混淆；选择器要压过桌面档的 .folder-entry:hover 规则。 */
-.note-drag-ghost { position: fixed; z-index: 1000; top: 0; left: 0; max-width: 240px; padding: 5px 12px; border-radius: 14px; background: var(--paper); color: var(--ink); box-shadow: 0 4px 14px var(--shadow-raised); font: 600 13px/18px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.note-drag-ghost { position: fixed; z-index: 1000; top: 0; left: 0; pointer-events: none; }
+.note-drag-lift { transform-origin: 0 0; }
+/* 停在可放下的文件夹上时再缩一点，表示「会放进去」。 */
+.note-drag-stack { position: relative; transform-origin: 0 0; transition: transform 160ms ease-out; }
+.note-drag-ghost[data-over] .note-drag-stack { transform: scale(0.85); }
+.note-drag-card { position: relative; display: flex; flex-direction: column; gap: 1px; box-sizing: border-box; padding: 11px 10px 9px 15.5px; border-radius: 10px; background: var(--paper); box-shadow: 0 10px 28px var(--shadow-raised), 0 0 0 0.5px var(--line); text-align: left; }
+.note-drag-card .note-row-title { font-weight: 600; }
+.note-drag-card img { display: none; }
+.note-drag-layer { position: absolute; inset: 0; border-radius: 10px; background: var(--paper); box-shadow: 0 4px 12px var(--shadow-raised), 0 0 0 0.5px var(--line); transform: translate(calc(var(--layer) * 5px), calc(var(--layer) * 5px)) rotate(calc(var(--layer) * 2.5deg)); opacity: calc(1 - var(--layer) * 0.2); }
+/* 卡片整体缩到 0.72 倍，徽标按放大后的尺寸写，实际显示约 20px 圆、12px 字。 */
+.note-drag-badge { position: absolute; z-index: 1; top: -12px; right: -12px; min-width: 28px; height: 28px; padding: 0 8px; box-sizing: border-box; border-radius: 14px; background: var(--brand); color: var(--primary-ink); font: 600 17px/28px var(--font); text-align: center; font-variant-numeric: tabular-nums; box-shadow: 0 2px 6px var(--shadow-raised); }
+.note-row[data-drag-source] { opacity: 0.4; transition: opacity 150ms ease-out; }
 html[data-note-dragging], html[data-note-dragging] * { cursor: default !important; }
 html[data-note-dragging] #app-shell .folder-row-more { display: none !important; }
 html[data-note-dragging] #app-shell:not([data-mobile-page]) :is(.folder-entry > .folder-row, .folder-row):not([aria-pressed=true], [data-drop-target])::before { background: transparent; }
