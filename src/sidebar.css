@@ -43,6 +43,8 @@ body[data-library-resizing] iframe { pointer-events: none; }
 .folder-row:focus-visible:not([aria-pressed='true'])::before { box-shadow: inset 0 0 0 1px var(--brand); }
 .folder-disclosure:focus-visible { border-radius: 5px; outline: 1px solid var(--brand); outline-offset: -1px; }
 .folder-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+/* 改名框向左伸出 6px，描边也在框外，名字的省略裁剪不能套在改名框上。 */
+.folder-name:has(> .rename-folder) { overflow: visible; }
 .folder-count { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 /* 悬停时计数原地换成「⋯」：24px 点击区，17px 圆圈的右边缘和计数末位对齐，切换不做过渡。 */
 .folder-row-more { position: absolute; top: 4px; right: 8.5px; display: none; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: default; }
@@ -377,10 +379,12 @@ html[data-mobile] .folder-row input { -webkit-user-select: text; user-select: te
   #app-shell:not([data-mobile-page]) #new-folder-button svg { width: 16px; height: 16px; }
   #app-shell:not([data-mobile-page]) .folder-row { height: 32px; font-size: 13px; padding-right: 16px; gap: 9px; }
   #app-shell:not([data-mobile-page]) .folder-row::before { inset: 2px 8px 2px 12px; }
+  /* 高亮从 12px 起，箭头放在 8px 会压着高亮左边缘；右移 4px，左右离高亮边和图标都有 5px 左右。 */
+  #app-shell:not([data-mobile-page]) .folder-disclosure { left: calc(12px + var(--folder-depth, 0) * 14px); }
   /* note-selection 是按笔记列表底色调的，放到侧栏上几乎和底色一样（深色 #262626 对 #252525），这里改用文字色叠一层。 */
-  #app-shell:not([data-mobile-page]) .folder-row[aria-pressed=true]::before { background: color-mix(in srgb, var(--ink) 10%, transparent); }
+  #app-shell:not([data-mobile-page]) .folder-row[aria-pressed=true]::before { background: color-mix(in srgb, var(--ink) 15%, transparent); }
   #app-shell:not([data-mobile-page]) .folder-entry:hover > .folder-row:not([aria-pressed=true], .renaming)::before,
-  #app-shell:not([data-mobile-page]) .folder-row:not([aria-pressed=true], .renaming):hover::before { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+  #app-shell:not([data-mobile-page]) .folder-row:not([aria-pressed=true], .renaming):hover::before { background: color-mix(in srgb, var(--ink) 10%, transparent); }
   #app-shell:not([data-mobile-page]) .note-row:not([aria-selected=true]):hover { background: color-mix(in srgb, var(--note-selection) 50%, transparent); }
   #app-shell:not([data-mobile-page]) .folder-row .sidebar-icon { width: 16px; height: 16px; }
   #app-shell:not([data-mobile-page]) .sidebar-services { padding-bottom: 84px; }
