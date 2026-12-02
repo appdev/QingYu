@@ -1078,6 +1078,95 @@ export function createSidebar(getBook: () => Notebook, actions: {
     }
     await contextMenu(id, x, y, surface);
   }
+  if (!mobile) {
+    // 桌面上按住笔记拖到侧栏文件夹，效果和「移动到…」相同。用指针事件自己做，WebView 里的原生拖放各平台表现不一。
+    type NoteDrag = { id: string; pointerId: number; x: number; y: number; ghost?: HTMLElement; target?: HTMLElement; expandTimer?: number; scroll?: number };
+    let drag: NoteDrag | undefined, swallowClick = false;
+    const dropTarget = (x: number, y: number) => {
+      const hit = document.elementFromPoint(x, y) as HTMLElement | null;
+      const row = hit?.closest<HTMLElement>('.folder-row') ?? hit?.closest('.folder-entry')?.querySelector<HTMLElement>('.folder-row');
+      if (!row || !folders.contains(row) || !row.dataset.folderId || row.dataset.trash || row.dataset.memoFilter) return undefined;
+      return contextMenu.movableNotes(drag!.id, row.dataset.folderId).length ? row : undefined;
+    };
+    const setTarget = (row: HTMLElement | undefined) => {
+      if (!drag || drag.target === row) return;
+      drag.target?.removeAttribute('data-drop-target');
+      window.clearTimeout(drag.expandTimer); drag.expandTimer = undefined;
+      drag.target = row;
+      if (!row) return;
+      row.setAttribute('data-drop-target', '');
+      // 停在折叠的文件夹上一会儿就展开，方便放进子文件夹。
+      const id = row.dataset.folderId!;
+      if (row.getAttribute('aria-expanded') === 'false') drag.expandTimer = window.setTimeout(() => {
+        if (!drag || drag.target?.dataset.folderId !== id) return;
+        expanded.add(id); saveExpansion(); refresh();
+        drag.target = undefined; setTarget(folders.querySelector<HTMLElement>(`.folder-row[data-folder-id="${CSS.escape(id)}"]`) ?? undefined);
+      }, 700);
+    };
+    // 指针靠近文件夹列表上下边缘时持续滚动，文件夹多时也能拖到下面。
+    const autoScroll = (x: number, y: number) => {
+      if (!drag) return;
+      cancelAnimationFrame(drag.scroll ?? 0); drag.scroll = undefined;
+      const box = folders.getBoundingClientRect(), edge = 28;
+      const speed = y < box.top + edge ? -(box.top + edge - y) : y > box.bottom - edge ? y - (box.bottom - edge) : 0;
+      if (!speed || x < box.left || x > box.right || y < box.top - edge || y > box.bottom + edge) return;
+      const step = () => {
+        if (!drag) return;
+        folders.scrollTop += Math.max(-12, Math.min(12, speed / 2));
+        setTarget(dropTarget(drag.x, y));
+        drag.scroll = requestAnimationFrame(step);
+      };
+      drag.scroll = requestAnimationFrame(step);
+    };
+    const endDrag = (drop: boolean) => {
+      const current = drag;
+      if (!current) return;
+      drag = undefined;
+      cancelAnimationFrame(current.scroll ?? 0); window.clearTimeout(current.expandTimer);
+      current.target?.removeAttribute('data-drop-target');
+      document.documentElement.removeAttribute('data-note-dragging');
+      if (!current.ghost) return;
+      current.ghost.remove();
+      swallowClick = true; window.setTimeout(() => { swallowClick = false; });
+      const folder = current.target?.dataset.folderId;
+      if (!drop || !folder || document.body.dataset.libraryBusy === 'true') return;
+      void contextMenu.moveNotes(current.id, folder).catch(reason => actions.error(reason instanceof Error ? reason.message : String(reason)));
+    };
+    list.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || event.pointerType === 'touch' || event.shiftKey || event.metaKey || event.ctrlKey || getBook().external) return;
+      const id = (event.target as HTMLElement).closest<HTMLElement>('.note-row')?.dataset.noteId;
+      if (id) drag = { id, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+    });
+    document.addEventListener('pointermove', event => {
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      if (!drag.ghost) {
+        if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5 || document.body.dataset.libraryBusy === 'true' || folders.offsetParent === null) return;
+        const ids = selectedNotes.has(drag.id) ? [...selectedNotes] : [drag.id];
+        const note = getBook().data.notes.find(note => note.id === drag!.id);
+        const ghost = document.createElement('div');
+        ghost.className = 'note-drag-ghost'; ghost.ariaHidden = 'true';
+        ghost.textContent = ids.length > 1 ? uiText('notesCount').replace('{count}', ids.length.toLocaleString(document.documentElement.lang || 'zh-CN')) : note ? noteTitle(note) : '';
+        // 和菜单一样挂在 <html> 下，避免触发 body:has(...) 的整页样式重算。
+        document.documentElement.append(ghost);
+        document.documentElement.setAttribute('data-note-dragging', '');
+        drag.ghost = ghost;
+      }
+      drag.x = event.clientX;
+      drag.ghost.style.transform = `translate(${event.clientX + 12}px, ${event.clientY + 10}px)`;
+      setTarget(dropTarget(event.clientX, event.clientY));
+      autoScroll(event.clientX, event.clientY);
+    });
+    document.addEventListener('pointerup', event => { if (drag?.pointerId === event.pointerId) endDrag(true); });
+    document.addEventListener('pointercancel', event => { if (drag?.pointerId === event.pointerId) endDrag(false); });
+    window.addEventListener('blur', () => endDrag(false));
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && drag?.ghost) { event.preventDefault(); event.stopPropagation(); endDrag(false); }
+    }, true);
+    // 拖完松手会补发一次 click，不能让它把笔记选中或切换文件夹。
+    document.addEventListener('click', event => {
+      if (swallowClick) { swallowClick = false; event.preventDefault(); event.stopImmediatePropagation(); }
+    }, true);
+  }
   if (mobile) {
     let press: { pointerId: number; x: number; y: number; timer: number } | undefined;
     let held = false;

@@ -48,6 +48,12 @@ body[data-library-resizing] iframe { pointer-events: none; }
 .folder-row-more { position: absolute; top: 4px; right: 8.5px; display: none; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: default; }
 .folder-row-more svg { width: 17px; height: 17px; display: block; }
 .folder-row-more:hover { color: var(--brand); background: var(--control-fill); }
+/* 拖笔记到文件夹：跟手的标签和可放下的文件夹高亮。拖动中不显示普通悬停和「⋯」，免得和放下位置混淆；选择器要压过桌面档的 .folder-entry:hover 规则。 */
+.note-drag-ghost { position: fixed; z-index: 1000; top: 0; left: 0; max-width: 240px; padding: 5px 12px; border-radius: 14px; background: var(--paper); color: var(--ink); box-shadow: 0 4px 14px var(--shadow-raised); font: 600 13px/18px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+html[data-note-dragging], html[data-note-dragging] * { cursor: default !important; }
+html[data-note-dragging] #app-shell .folder-row-more { display: none !important; }
+html[data-note-dragging] #app-shell:not([data-mobile-page]) :is(.folder-entry > .folder-row, .folder-row):not([aria-pressed=true], [data-drop-target])::before { background: transparent; }
+html[data-note-dragging] #app-shell .folder-entry > .folder-row[data-drop-target][data-folder-id]::before { background: color-mix(in srgb, var(--brand) 18%, transparent); box-shadow: inset 0 0 0 2px var(--brand); }
 .folder-entry:hover:not(:has(.renaming)) .folder-row-more { display: grid; }
 .folder-entry:hover:not(:has(.renaming)) .folder-count { opacity: 0; }
 #notes-pane { position: relative; width: var(--notes-width, 297px); flex-shrink: 0; min-width: 0; min-height: 0; border-right: 1px solid var(--line); display: flex; flex-direction: column; background: var(--list); }

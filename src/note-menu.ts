@@ -253,7 +253,17 @@ export function createNoteMenu(getBook: () => Notebook, actions: {
     panel.style.setProperty('--arrow-top', `${Math.max(22, Math.min(anchor.top + anchor.height / 2 - parseFloat(panel.style.top), panel.offsetHeight - 22))}px`);
     infoPanel = panel; panel.focus();
   }
-  return async (id: string, x: number, y: number, surface?: 'move' | { anchor?: HTMLButtonElement; keyboard?: boolean; preview?: boolean; editorItems?: Item[]; restoreFocus?: () => void }) => {
+  // 拖到侧栏文件夹时用，和「移动到…」一样：拖的是选中的笔记就一起移动，否则只移动这一篇。
+  function movableNotes(id: string, folderId: string) {
+    const book = getBook();
+    if (book.external || folderId === findMemoFolder(book.data)?.id || !book.data.folders.some(folder => folder.id === folderId)) return [];
+    return selectedNotes(id).filter(note => note.trashed || folderId !== note.folderId);
+  }
+  function moveNotes(id: string, folderId: string) {
+    const notes = movableNotes(id, folderId);
+    return notes.length ? changeNotes(notes, note => getBook().moveNote(note.id, folderId)) : Promise.resolve();
+  }
+  const open = async (id: string, x: number, y: number, surface?: 'move' | { anchor?: HTMLButtonElement; keyboard?: boolean; preview?: boolean; editorItems?: Item[]; restoreFocus?: () => void }) => {
     const options = typeof surface === 'object' ? surface : undefined;
     const anchor = options?.anchor;
     const detail = Boolean(anchor || options?.editorItems);
@@ -422,4 +432,5 @@ export function createNoteMenu(getBook: () => Notebook, actions: {
       quickActions: compact && !note.trashed ? groups[0].length : 0, keyboard: options?.keyboard, onError: actions.error, restoreFocus,
     });
   };
+  return Object.assign(open, { movableNotes, moveNotes });
 }
