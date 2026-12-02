@@ -110,36 +110,50 @@ const holdImageSourceOnBlur = ViewPlugin.define(view => {
 });
 
 // 选中整张图片后点图片外面要退出选中，和点外面关闭弹窗的习惯一致。
-// 正文里：CodeMirror 会当成在选区里按下、等着拖动，松手后靠浏览器折叠选区，
-// 可图片是不可编辑的部件，浏览器不一定折叠。正文两侧的留白不属于 contentDOM，
-// CodeMirror 收不到这次按下，焦点还会跑到滚动容器上。两种情况都直接把光标放到点击位置。
-function releasesImage(event: MouseEvent, view: CodeMirrorView) {
-  return event.button === 0 && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey &&
-    !view.state.facet(EditorState.readOnly) && selectionIsSingleImage(view.state) &&
-    !(event.target as Element | null)?.closest?.(".markra-image-frame");
-}
+// 正文两侧的留白不属于 contentDOM，CodeMirror 收不到这次按下，焦点还会跑到滚动容器上，
+// 图片就一直选着，这里直接把光标放到点击位置。图片旁边的空白由图片部件自己处理（见 selectImage），
+// 正文里的文字（包括展开的源码）照常交给 CodeMirror，点源码就是在源码里放光标。
 function placeCursorAt(event: MouseEvent, view: CodeMirrorView) {
   const pos = view.posAtCoords({ x: event.clientX, y: event.clientY }, false);
   view.dispatch({ selection: EditorSelection.cursor(pos), userEvent: "select.pointer" });
 }
-const releaseImageOnOutsideClick = [
-  EditorView.domEventHandlers({
-    mousedown(event, view) {
-      if (releasesImage(event, view)) placeCursorAt(event, view);
-      return false;
-    },
-  }),
-  ViewPlugin.define(view => {
-    const onMarginDown = (event: MouseEvent) => {
-      if (view.contentDOM.contains(event.target as Node) || !releasesImage(event, view)) return;
-      event.preventDefault();
-      view.focus();
-      placeCursorAt(event, view);
-    };
-    view.scrollDOM.addEventListener("mousedown", onMarginDown);
-    return { destroy: () => view.scrollDOM.removeEventListener("mousedown", onMarginDown) };
-  }),
-];
+// 源码展开时点在源码末尾（右括号后面或这一行右边的空白），光标落在图片的结束位置。
+// 平时光标停在图片前后不展开源码，这里是在源码里点的，应该接着显示，记下这个位置。
+const keepImageSource = StateEffect.define<number>();
+const imageSourceKeptAt = StateField.define<number | null>({
+  create: () => null,
+  update(kept, transaction) {
+    for (const effect of transaction.effects) if (effect.is(keepImageSource)) return effect.value;
+    return transaction.selection || transaction.docChanged ? null : kept;
+  },
+});
+const keepSourceOnEndClick = EditorView.domEventHandlers({
+  mousedown(event, view) {
+    if (event.button !== 0 || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || event.detail > 1) return false;
+    const target = event.target as Element | null;
+    if (view.state.facet(EditorState.readOnly) || !target?.closest?.(".cm-markra-image-source-line") || target.closest(".markra-image-node")) return false;
+    const pos = view.posAtCoords({ x: event.clientX, y: event.clientY }, false);
+    let node: SyntaxNode | null = syntaxTree(view.state).resolveInner(pos, -1);
+    while (node && node.name !== "Image") node = node.parent;
+    if (!node || node.to !== pos) return false;
+    event.preventDefault();
+    view.focus();
+    view.dispatch({ selection: EditorSelection.cursor(pos), effects: keepImageSource.of(pos), userEvent: "select.pointer" });
+    return true;
+  },
+});
+
+const releaseImageOnMarginClick = ViewPlugin.define(view => {
+  const onMarginDown = (event: MouseEvent) => {
+    if (event.button !== 0 || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
+    if (view.contentDOM.contains(event.target as Node) || view.state.facet(EditorState.readOnly) || !selectionIsSingleImage(view.state)) return;
+    event.preventDefault();
+    view.focus();
+    placeCursorAt(event, view);
+  };
+  view.scrollDOM.addEventListener("mousedown", onMarginDown);
+  return { destroy: () => view.scrollDOM.removeEventListener("mousedown", onMarginDown) };
+});
 
 const imageSelectionAttributes = EditorView.editorAttributes.compute(
   ["selection", "doc"],
@@ -355,9 +369,10 @@ class ImageSourceIconWidget extends WidgetType {
 function imageSourceRevealed(view: CodeMirrorView, state: EditorState, from: number, to: number) {
   if (!view.hasFocus || state.facet(EditorState.readOnly)) return false;
   const held = state.field(imageSourceHeld, false);
+  const kept = state.field(imageSourceKeptAt, false);
   return state.selection.ranges.some((range) =>
     range.empty
-      ? range.head > from && range.head < to
+      ? range.head > from && range.head < to || range.head === to && kept === to
       : !held && range.from >= from && range.to <= to,
   );
 }
@@ -375,7 +390,8 @@ export function imageSelectionKey(state: EditorState) {
     }
   }
   // 回到窗口后再点一下同一张图片，选区没变，但源码要展开，所以把暂不展开的标记也算进去。
-  return keys.join(",") + (state.field(imageSourceHeld, false) ? "|held" : "");
+  const kept = state.field(imageSourceKeptAt, false);
+  return keys.join(",") + (state.field(imageSourceHeld, false) ? "|held" : "") + (kept != null ? `|kept:${kept}` : "");
 }
 
 class ImageWidget extends WidgetType {
@@ -743,7 +759,9 @@ export function imagePreviewPlugin(options: ImagePreviewPluginOptions = {}) {
       imageSelectionAttributes,
       imageSourceHeld,
       holdImageSourceOnBlur,
-      releaseImageOnOutsideClick,
+      imageSourceKeptAt,
+      keepSourceOnEndClick,
+      releaseImageOnMarginClick,
       imageTheme,
     ],
   });

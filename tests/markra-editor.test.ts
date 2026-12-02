@@ -1835,7 +1835,10 @@ it('keeps a selected image source folded after refocus and releases the image on
   const frame = () => root.querySelector<HTMLElement>('.markra-image-frame')!;
   const revealed = () => root.querySelector('.cm-markra-image-source') !== null;
   const settle = () => new Promise(resolve => setTimeout(resolve, 30));
-  const press = (target: Element) => target.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+  const press = (target: Element) => {
+    target.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+    target.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true, cancelable: true }));
+  };
   try {
     editor.activate(source, 'image-refocus');
     press(frame());
@@ -1862,8 +1865,18 @@ it('keeps a selected image source folded after refocus and releases the image on
     await settle();
     expect(revealed()).toBe(true);
 
-    // 点正文两侧的留白：退出选中，光标落到点击位置。
-    vi.spyOn(view, 'posAtCoords').mockReturnValue(source.length);
+    // 点源码末尾（右括号后面）：光标停在图片结束位置，源码接着显示。
+    const pointAt = vi.spyOn(view, 'posAtCoords').mockReturnValue(to);
+    press(root.querySelector('.cm-markra-image-source-line')!);
+    await settle();
+    expect(view.state.selection.main).toMatchObject({ from: to, to });
+    expect(revealed()).toBe(true);
+
+    // 再选中图片，点正文两侧的留白：退出选中，光标落到点击位置。
+    press(frame());
+    await settle();
+    expect(view.state.selection.main).toMatchObject({ from, to });
+    pointAt.mockReturnValue(source.length);
     press(view.scrollDOM);
     await settle();
     expect(view.state.selection.main.empty).toBe(true);
