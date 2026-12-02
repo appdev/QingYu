@@ -1,9 +1,10 @@
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import { EditorSelection, EditorState } from "@codemirror/state";
+import { EditorSelection, EditorState, StateEffect, StateField } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 import {
   Decoration,
   EditorView,
+  ViewPlugin,
   WidgetType,
   type EditorView as CodeMirrorView,
 } from "@codemirror/view";
@@ -86,6 +87,59 @@ function selectionIsSingleImage(state: EditorState) {
   });
   return found;
 }
+
+// 切到别的窗口再回来时，图片还选着，但不要自己弹出源码把版面往下推。
+// 失焦时记一下，回来后等用户真的动了选区（点、拖、方向键）再展开。
+const holdImageSource = StateEffect.define<boolean>();
+const imageSourceHeld = StateField.define<boolean>({
+  create: () => false,
+  update(held, transaction) {
+    for (const effect of transaction.effects) if (effect.is(holdImageSource)) held = effect.value;
+    return held && !transaction.selection;
+  },
+});
+// 不用 focusChangeEffect：试过，带了效果的焦点事务传到预览插件时 focusChanged 是 false，失焦后源码收不起来。
+// 这里在失焦后单独派发一次，CodeMirror 自己的焦点更新照常走。
+const holdImageSourceOnBlur = ViewPlugin.define(view => {
+  const onBlur = () => queueMicrotask(() => {
+    if (view.hasFocus || !selectionIsSingleImage(view.state) || view.state.field(imageSourceHeld, false)) return;
+    view.dispatch({ effects: holdImageSource.of(true) });
+  });
+  view.contentDOM.addEventListener("blur", onBlur);
+  return { destroy: () => view.contentDOM.removeEventListener("blur", onBlur) };
+});
+
+// 选中整张图片后点图片外面要退出选中，和点外面关闭弹窗的习惯一致。
+// 正文里：CodeMirror 会当成在选区里按下、等着拖动，松手后靠浏览器折叠选区，
+// 可图片是不可编辑的部件，浏览器不一定折叠。正文两侧的留白不属于 contentDOM，
+// CodeMirror 收不到这次按下，焦点还会跑到滚动容器上。两种情况都直接把光标放到点击位置。
+function releasesImage(event: MouseEvent, view: CodeMirrorView) {
+  return event.button === 0 && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey &&
+    !view.state.facet(EditorState.readOnly) && selectionIsSingleImage(view.state) &&
+    !(event.target as Element | null)?.closest?.(".markra-image-frame");
+}
+function placeCursorAt(event: MouseEvent, view: CodeMirrorView) {
+  const pos = view.posAtCoords({ x: event.clientX, y: event.clientY }, false);
+  view.dispatch({ selection: EditorSelection.cursor(pos), userEvent: "select.pointer" });
+}
+const releaseImageOnOutsideClick = [
+  EditorView.domEventHandlers({
+    mousedown(event, view) {
+      if (releasesImage(event, view)) placeCursorAt(event, view);
+      return false;
+    },
+  }),
+  ViewPlugin.define(view => {
+    const onMarginDown = (event: MouseEvent) => {
+      if (view.contentDOM.contains(event.target as Node) || !releasesImage(event, view)) return;
+      event.preventDefault();
+      view.focus();
+      placeCursorAt(event, view);
+    };
+    view.scrollDOM.addEventListener("mousedown", onMarginDown);
+    return { destroy: () => view.scrollDOM.removeEventListener("mousedown", onMarginDown) };
+  }),
+];
 
 const imageSelectionAttributes = EditorView.editorAttributes.compute(
   ["selection", "doc"],
@@ -300,10 +354,11 @@ class ImageSourceIconWidget extends WidgetType {
 // 在图片上方露出源码供直接修改。光标停在图片前后不算，免得上下移动时行高来回跳。
 function imageSourceRevealed(view: CodeMirrorView, state: EditorState, from: number, to: number) {
   if (!view.hasFocus || state.facet(EditorState.readOnly)) return false;
+  const held = state.field(imageSourceHeld, false);
   return state.selection.ranges.some((range) =>
     range.empty
       ? range.head > from && range.head < to
-      : range.from >= from && range.to <= to,
+      : !held && range.from >= from && range.to <= to,
   );
 }
 
@@ -319,7 +374,8 @@ export function imageSelectionKey(state: EditorState) {
       break;
     }
   }
-  return keys.join(",");
+  // 回到窗口后再点一下同一张图片，选区没变，但源码要展开，所以把暂不展开的标记也算进去。
+  return keys.join(",") + (state.field(imageSourceHeld, false) ? "|held" : "");
 }
 
 class ImageWidget extends WidgetType {
@@ -453,6 +509,14 @@ class ImageWidget extends WidgetType {
     const touchDevice = view.dom.ownerDocument.documentElement.hasAttribute("data-mobile");
     const selectImage = (event: MouseEvent) => {
       if (event.button !== 0 || event.ctrlKey) return;
+      // 源码展开时图片节点是整行宽的块，点图片右边的空白也会落到这里，当作点了图片外面。
+      if (!touchDevice && !frame.contains(event.target as Node)) {
+        if (event.type !== "mousedown" || state.widget.readOnly) return;
+        event.preventDefault();
+        view.focus();
+        placeCursorAt(event, view);
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       if (held || state.widget.readOnly) return;
@@ -677,6 +741,9 @@ export function imagePreviewPlugin(options: ImagePreviewPluginOptions = {}) {
         },
       }),
       imageSelectionAttributes,
+      imageSourceHeld,
+      holdImageSourceOnBlur,
+      releaseImageOnOutsideClick,
       imageTheme,
     ],
   });

@@ -1825,6 +1825,54 @@ it('opens, resizes and removes a standalone image from its context menu without 
   } finally { view.destroy(); root.remove(); }
 });
 
+it('keeps a selected image source folded after refocus and releases the image on an outside click', async () => {
+  const windowFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+  const source = '# 图片\n\n第一段\n\n![示例](/example.webp)\n\n后文';
+  const root = document.body.appendChild(document.createElement('div'));
+  const editor = createRichEditor(root, () => {});
+  const view = EditorView.findFromDOM(root.querySelector('.cm-editor')!)!;
+  const from = source.indexOf('!['), to = source.indexOf(')', from) + 1;
+  const frame = () => root.querySelector<HTMLElement>('.markra-image-frame')!;
+  const revealed = () => root.querySelector('.cm-markra-image-source') !== null;
+  const settle = () => new Promise(resolve => setTimeout(resolve, 30));
+  const press = (target: Element) => target.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+  try {
+    editor.activate(source, 'image-refocus');
+    press(frame());
+    await settle();
+    expect(view.state.selection.main).toMatchObject({ from, to });
+    expect(revealed()).toBe(true);
+
+    // 切到别的窗口再回来：图片还选着，但源码不自己弹出来。
+    windowFocus.mockReturnValue(false);
+    view.contentDOM.dispatchEvent(new FocusEvent('blur'));
+    await settle();
+    expect(view.hasFocus).toBe(false);
+    expect(revealed()).toBe(false);
+    windowFocus.mockReturnValue(true);
+    view.contentDOM.dispatchEvent(new FocusEvent('focus'));
+    await settle();
+    expect(view.hasFocus).toBe(true);
+    expect(view.state.selection.main).toMatchObject({ from, to });
+    expect(root.querySelector('.markra-image-node-selected')).not.toBeNull();
+    expect(revealed()).toBe(false);
+
+    // 再点一下图片才展开源码。
+    press(frame());
+    await settle();
+    expect(revealed()).toBe(true);
+
+    // 点正文两侧的留白：退出选中，光标落到点击位置。
+    vi.spyOn(view, 'posAtCoords').mockReturnValue(source.length);
+    press(view.scrollDOM);
+    await settle();
+    expect(view.state.selection.main.empty).toBe(true);
+    expect(view.state.selection.main.head).toBe(source.length);
+    expect(root.querySelector('.markra-image-node-selected')).toBeNull();
+    expect(revealed()).toBe(false);
+  } finally { view.destroy(); root.remove(); vi.restoreAllMocks(); }
+});
+
 it('opens the standalone image menu on a touch hold and cancels when the finger moves', () => {
   vi.useFakeTimers();
   const html = document.documentElement;
