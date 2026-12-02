@@ -240,6 +240,8 @@ html[data-mobile] .editor-change-receipt { bottom: max(64px, var(--safe-area-bot
 html[data-mobile] :is(#rich-editor, #note-history-editor) .cm-markra-image-line .markra-image-frame { -webkit-touch-callout: none; }
 :is(#rich-editor, #note-history-editor) .cm-markra-image-line .markra-image-frame:has([data-image-size=cover]) { width: 100%; }
 :is(#rich-editor, #note-history-editor) .cm-markra-image-line .cm-markra-image { border-radius: 14px; }
+/* macOS 的实况文本会识别图片里的字，双击图片时把识别出的字整片选中，盖上一层蓝色。图片只当整体选中，不让里面的字被选。 */
+:is(#rich-editor, #note-history-editor) .cm-markra-image { -webkit-user-select: none; user-select: none; }
 :is(#rich-editor, #note-history-editor) .cm-markra-image-line .cm-markra-image[data-image-size=small] { max-width: min(40cqi, 260px); max-height: 260px; }
 :is(#rich-editor, #note-history-editor) .cm-markra-image-line .cm-markra-image[data-image-size=fit] { max-height: max(60dvh, 200px); }
 :is(#rich-editor, #note-history-editor) .cm-markra-image-line .cm-markra-image[data-image-size=cover] {
@@ -263,7 +265,7 @@ img[hidden]:is(.cm-markra-image, .note-row-thumbnail, .markra-media-viewer-image
 :is(#rich-editor, #note-history-editor) .markra-image-frame:has(> .asset-image-placeholder)::after { border-radius: 8px; }
 /* 图片上不显示放大按钮：双击或右键「打开图片」打开。按钮保留给右键菜单调用。 */
 :is(#rich-editor, #note-history-editor) .markra-image-viewer-button { display: none; }
-/* 图片描边与选中态：1px 细描边，悬停压暗 6%；单击选中后盖一层 35% 的文字选中色和 2px 强调色描边。 */
+/* 图片描边与选中态：1px 细描边，悬停压暗 6%；单击选中后只换成 2px 强调色描边，不加蒙版，免得图片发灰。 */
 :is(#rich-editor, #note-history-editor) .markra-image-frame::after {
   content: ''; position: absolute; inset: 0; border-radius: 14px; pointer-events: none;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 8%, transparent);
@@ -271,8 +273,9 @@ img[hidden]:is(.cm-markra-image, .note-row-thumbnail, .markra-media-viewer-image
 :is(#rich-editor, #note-history-editor) .markra-image-frame:hover::after { background: color-mix(in srgb, var(--mode-dark) 6%, transparent); }
 /* 选中图片时和系统一样不显示插入光标。 */
 :is(#rich-editor, #note-history-editor) .cm-editor:has(.markra-image-node-selected) .cm-cursor { display: none; }
-:is(#rich-editor, #note-history-editor) .markra-image-node-selected .markra-image-frame::after {
-  background: color-mix(in srgb, var(--selection) 35%, transparent);
+:is(#rich-editor, #note-history-editor) .markra-image-node-selected .markra-image-frame::after,
+:is(#rich-editor, #note-history-editor) .markra-image-node-selected .markra-image-frame:hover::after {
+  background: none;
   box-shadow: inset 0 0 0 2px var(--brand);
 }
 :is(#rich-editor, #note-history-editor) .cm-markra-table-wrap:has(> .markra-table-scroll) {
@@ -537,7 +540,7 @@ button.note-date-chip { cursor: pointer; }
 .markra-media-viewer-content[data-dragging=true] .markra-media-viewer-canvas { transition: none; }
 .markra-media-viewer-media {
   display: block; width: auto; height: auto; max-width: calc(100vw - 96px); max-height: calc(100dvh - 152px);
-  margin: 0; border-radius: 12px; object-fit: contain; pointer-events: auto; -webkit-user-drag: none; user-select: none;
+  margin: 0; border-radius: 12px; object-fit: contain; pointer-events: auto; -webkit-user-drag: none; -webkit-user-select: none; user-select: none;
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--mode-light) 10%, transparent), 0 24px 64px color-mix(in srgb, var(--mode-dark) 45%, transparent);
   animation: media-viewer-rise .24s cubic-bezier(.2,.8,.2,1);
 }
