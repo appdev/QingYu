@@ -294,6 +294,8 @@ it('cancels the tap gesture on touch so the row under the menu does not flash pr
 
 it('leaves the first open after launch out of the dropped-frame check', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const cores = Object.getOwnPropertyDescriptor(navigator, 'hardwareConcurrency');
+  Object.defineProperty(navigator, 'hardwareConcurrency', { configurable: true, value: 8 });
   localStorage.removeItem('qingyu.menu.lite.v2');
   // 每次都是 50ms 一帧，掉帧检测一看就会判成精简模式。
   let queue: FrameRequestCallback[] = [];
@@ -301,19 +303,24 @@ it('leaves the first open after launch out of the dropped-frame check', async ()
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => queue.push(callback));
   vi.stubGlobal('cancelAnimationFrame', () => {});
   const frames = () => { for (let i = 0; i < 15; i++) { now += 50; const due = queue; queue = []; for (const callback of due) callback(now); } };
-  // 换一份新加载的模块，模拟刚启动。
-  vi.resetModules();
-  const { showLiquidMenu: fresh } = await import('../src/liquid-menu');
-  const show = () => fresh({ items: [{ text: '置顶' }], label: '列表选项', at: { x: 10, y: 10 }, keyboard: false, iconFor: () => undefined, select() {}, dismiss() {} });
+  try {
+    // 换一份新加载的模块，模拟刚启动。
+    vi.resetModules();
+    const { showLiquidMenu: fresh } = await import('../src/liquid-menu');
+    const show = () => fresh({ items: [{ text: '置顶' }], label: '列表选项', at: { x: 10, y: 10 }, keyboard: false, iconFor: () => undefined, select() {}, dismiss() {} });
 
-  const first = show();
-  frames();
-  expect(localStorage.getItem('qingyu.menu.lite.v2')).toBeNull();
-  first.close();
-  frames();
+    const first = show();
+    frames();
+    expect(localStorage.getItem('qingyu.menu.lite.v2')).toBeNull();
+    first.close();
+    frames();
 
-  show();
-  frames();
-  expect(localStorage.getItem('qingyu.menu.lite.v2')).toBe('1');
-  localStorage.removeItem('qingyu.menu.lite.v2');
+    show();
+    frames();
+    expect(localStorage.getItem('qingyu.menu.lite.v2')).toBe('1');
+  } finally {
+    localStorage.removeItem('qingyu.menu.lite.v2');
+    if (cores) Object.defineProperty(navigator, 'hardwareConcurrency', cores);
+    else Reflect.deleteProperty(navigator, 'hardwareConcurrency');
+  }
 });
