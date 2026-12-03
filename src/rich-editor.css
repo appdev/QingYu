@@ -536,6 +536,15 @@ button.note-date-chip { cursor: pointer; }
 }
 .markra-media-viewer-content[data-zoom]:not([data-zoom="1"]) { cursor: grab; }
 .markra-media-viewer-content[data-dragging=true] { cursor: grabbing; }
+/* Mermaid 还没画完时先显示源码占位，出错时在原处写明原因。 */
+.qingyu-diagram-pending {
+  margin: 0; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: .86em/1.5 var(--code-font); color: var(--muted);
+}
+.qingyu-diagram-pending.qingyu-diagram-failed { color: var(--error); }
+.qingyu-diagram-large { white-space: normal; font: inherit; color: inherit; }
+.qingyu-diagram-large > p { margin: 0 0 8px; color: var(--muted); font-size: .9em; }
+.qingyu-diagram-large > pre { margin-top: 10px; }
 .markra-media-viewer-canvas { display: grid; place-items: center; transform-origin: center; transition: transform var(--motion-expand) cubic-bezier(.2,.8,.2,1); }
 .markra-media-viewer-content[data-dragging=true] .markra-media-viewer-canvas { transition: none; }
 .markra-media-viewer-media {

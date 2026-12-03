@@ -264,7 +264,7 @@ const mermaidPreviewRuntimes = new WeakMap<
   MermaidPreviewRuntime
 >();
 
-function removeEmptyMermaidLabels(preview: HTMLElement) {
+export function removeEmptyMermaidLabels(preview: HTMLElement) {
   for (const emptyLabel of preview.querySelectorAll(
     'foreignObject[width="0"][height="0"]',
   )) {

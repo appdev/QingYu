@@ -7,15 +7,31 @@ export function createMarkraMathMacros(): MarkraMathMacros {
   return {};
 }
 
+// KaTeX 是同步渲染的，跑起来就停不下，只能在输入上设上限：
+// 太长的公式不交给 KaTeX，原样显示源码；宏展开次数和 \rule 之类的尺寸也封顶，免得一条公式卡住整篇笔记。
+export const MARKRA_MATH_MAX_LENGTH = 8000;
+const MARKRA_MATH_MAX_EXPAND = 1000;
+const MARKRA_MATH_MAX_SIZE = 50;
+
+function escapeMathSource(tex: string) {
+  return tex.replace(/[&<>"]/g, (character) => `&#${character.charCodeAt(0)};`);
+}
+
 export function renderMarkraMathToString(
   tex: string,
   kind: MarkraMathKind,
   macros = createMarkraMathMacros(),
 ) {
+  if (tex.length > MARKRA_MATH_MAX_LENGTH) {
+    const title = `公式超过 ${MARKRA_MATH_MAX_LENGTH} 个字符，未渲染`;
+    return `<span class="katex-error" title="${title}" style="color:#cc0000">${escapeMathSource(tex)}</span>`;
+  }
   return renderToString(tex, {
     displayMode: kind === "display",
     globalGroup: true,
     macros,
+    maxExpand: MARKRA_MATH_MAX_EXPAND,
+    maxSize: MARKRA_MATH_MAX_SIZE,
     output: "htmlAndMathml",
     strict: "ignore",
     throwOnError: false,
