@@ -116,6 +116,9 @@ html[data-platform='macos'] #app-shell[data-sidebar='list'] .notes-toolbar { pad
 #app-shell[data-sidebar='list'] #library-sidebar { width: var(--notes-width, 297px); }
 #app-shell[data-sidebar='list'] #folder-pane { display: none; }
 #app-shell[data-sidebar='note'] #library-sidebar { display: none; }
+/* 收起侧栏时先保持显示，整栏移出去后再隐藏；动画期间父级裁掉移出去的部分。 */
+#app-shell[data-sidebar-sliding=folders] #folder-pane, #app-shell[data-sidebar-sliding=library] #library-sidebar { display: flex; }
+#app-shell[data-sidebar-sliding=folders] #library-sidebar, #app-shell[data-sidebar-sliding=library] { overflow: clip; }
 #app-shell[data-note-window] .note-navigation { display: flex; align-items: center; gap: 6px; margin-inline-end: 12px; }
 #app-shell[data-note-window] .note-navigation .icon-button { width: 30px; height: 32px; }
 #app-shell[data-note-window] #document-column .titlebar { position: relative; z-index: 3; }

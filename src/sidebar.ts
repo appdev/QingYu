@@ -256,9 +256,62 @@ export function createSidebar(getBook: () => Notebook, actions: {
     } finally { document.body.dataset.libraryBusy = 'false'; shell.inert = false; }
   }
 
+  // 桌面上收起或展开侧栏时，被收起的那一栏保持原宽度，用负的 margin-left 整栏移出去，父级裁掉移出去的部分。
+  // 栏里的内容不跟着变窄重排，只有右边的编辑区随占用宽度变化。
+  const library = $('#library-sidebar');
+  type Slide = { pane: 'folders' | 'library'; element: HTMLElement; width: number; animations: Animation[] };
+  let slide: Slide | undefined;
+  const endSlide = () => {
+    if (!slide) return;
+    const current = slide;
+    slide = undefined;
+    for (const animation of current.animations) animation.cancel();
+    shell.removeAttribute('data-sidebar-sliding');
+    for (const property of ['width', '--folder-width', '--notes-width']) library.style.removeProperty(property);
+    folderPane.style.removeProperty('width'); folderPane.style.removeProperty('display');
+  };
+  function prepareSidebarSlide() {
+    const before = shell.dataset.sidebar;
+    const widths = { folders: folderPane.offsetWidth, notes: notesPane.offsetWidth, library: library.offsetWidth };
+    // 上一次还没走完又点了一下：记下这一栏现在露出多少，新动画从这里接着走，不跳回起点。
+    const running = slide && { pane: slide.pane, shown: 1 + parseFloat(getComputedStyle(slide.element).marginLeft) / slide.width };
+    endSlide();
+    return () => {
+      const after = shell.dataset.sidebar;
+      if (!before || before === after || mobile || externalWindow || memoFilter || innerWidth <= 900 || !canAnimate(library)) return;
+      const pane = before === 'note' || after === 'note' ? 'library' : 'folders';
+      const hiding = after === 'note' || after === 'list' && pane === 'folders';
+      const element = pane === 'library' ? library : folderPane;
+      shell.dataset.sidebarSliding = pane;
+      const width = hiding ? widths[pane] : element.offsetWidth;
+      if (!width) { shell.removeAttribute('data-sidebar-sliding'); return; }
+      // 收起时这一栏已经按收起后的状态算成 0 宽，先按原来的尺寸撑住，走完再放开。
+      element.style.width = `${width}px`;
+      if (hiding && pane === 'library') {
+        library.style.setProperty('--folder-width', `${widths.folders}px`);
+        library.style.setProperty('--notes-width', `${widths.notes}px`);
+        if (!widths.folders) folderPane.style.display = 'none';
+      }
+      const to = hiding ? 0 : 1;
+      const from = running?.pane === pane ? Math.max(0, Math.min(1, running.shown)) : 1 - to;
+      const spring = springEasing(0.28, 1);
+      const timing = { duration: spring.duration * Math.max(0.4, Math.abs(to - from)), easing: spring.easing };
+      const margin = (shown: number) => `${-width * (1 - shown)}px`;
+      const animations = [element.animate([{ marginLeft: margin(from) }, { marginLeft: margin(to) }], timing)];
+      if (pane === 'folders') {
+        // 外层侧栏的宽度和文件夹栏露出的部分同步变化。
+        const notes = notesPane.offsetWidth;
+        animations.push(library.animate([{ width: `${notes + width * from}px` }, { width: `${notes + width * to}px` }], timing));
+      }
+      const current: Slide = slide = { pane, element, width, animations };
+      void animations[0].finished.then(() => { if (slide === current) endSlide(); }, () => undefined);
+    };
+  }
   function applyLayout(next: SidebarLayout) {
     autoHidden = false;
+    const finishSlide = prepareSidebarSlide();
     renderLayout(next);
+    finishSlide();
   }
   function renderLayout(next: SidebarLayout) {
     const restoringList = layout.columns === 'note' && next.columns !== 'note';
