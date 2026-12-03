@@ -10,6 +10,8 @@ export function createNoteRelationsFooter(actions: {
   open(id: string, line: number): Promise<void>;
   write(id: string, before: string, after: string, target: string): Promise<boolean>;
   report(text: string): void;
+  /** 直接由 Rust 后端计算入链与提及，替代前端扫描。 */
+  query?(noteId: string): Promise<NoteRelations | null>;
   /** 精简模式下补上可能相关笔记的正文，见 findNoteRelations。 */
   expand?(linkNames: string[], needles: string[], targetId: string): Promise<Library>;
   /** 把笔记正文加载进当前笔记库，改写别的笔记前要用。 */
@@ -158,8 +160,15 @@ export function createNoteRelationsFooter(actions: {
       // Start after the editor can paint the new note, then yield between batches.
       window.setTimeout(() => {
         if (running.signal.aborted) return;
-        const expand = actions.expand && ((names: string[], needles: string[]) => actions.expand!(names, needles, note.id));
-        void findNoteRelations(library, note, running.signal, expand).then(result => {
+        const run = async (): Promise<NoteRelations> => {
+          if (actions.query) {
+            const remote = await actions.query(note.id);
+            if (remote) return remote;
+          }
+          const expand = actions.expand && ((names: string[], needles: string[]) => actions.expand!(names, needles, note.id));
+          return findNoteRelations(library, note, running.signal, expand);
+        };
+        void run().then(result => {
           if (running.signal.aborted) return;
           scan = undefined; found = result; render();
         }).catch(() => { if (!running.signal.aborted) scan = undefined; });

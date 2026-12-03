@@ -307,6 +307,7 @@ function applyFormat(action: Format, keepMenu = false) {
 const noteRelations = createNoteRelationsFooter({
   context: () => ({ library: notebook.data, note: notebook.external || notebook.loadError ? undefined : notebook.current }),
   report: message => setStatus(message, true),
+  query: id => notebook.noteRelations(id),
   expand: (linkNames, needles, targetId) => notebook.withLinkCandidates(linkNames, needles, { excludeId: targetId }),
   load: id => notebook.ensureNoteLoaded(id),
   async open(id, line) {

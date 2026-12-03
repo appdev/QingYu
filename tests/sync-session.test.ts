@@ -2,12 +2,11 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createSyncSession, nativeRequest, type SyncStatus } from '../src/sync-session';
 import { invoke } from '@tauri-apps/api/core';
-import { syncNotebook } from '../src/sync';
 import type { S3Settings } from '../src/sync-store';
 import { SyncSnapshotChanged, type Notebook } from '../src/notebook';
 import { syncPasswordRequired } from '../src/sync-password';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../src/sync', () => ({ syncNotebook: vi.fn() }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
 const config = { endpoint: 'https://unit.invalid', bucket: 'test', region: 'us-east-1', prefix: 'test', accessKeyId: 'private-id', secretAccessKey: 'private-secret' };
 let persisted: S3Settings | null;
 beforeEach(() => {
@@ -63,16 +62,16 @@ it('redacts detailed connection errors and does not sync or mark the notebook as
   persisted = config;
   vi.mocked(invoke).mockImplementation(async command => {
     if (command === 'sync_load_profile') return persisted;
-    if (command === 'sync_request') throw 'TLS failed private-id private-secret';
+    if (command === 'sync_engine_test') throw 'TLS failed private-id private-secret';
   });
   const refresh = vi.fn(), prepare = vi.fn(), states: SyncStatus[] = [];
   const session = createSyncSession({} as Notebook, refresh, prepare);
   session.subscribe(status => states.push(status));
   await expect(session.test({ ...config, timeout: 299, tlsVerify: false, forcePathStyle: false, concurrency: 16 })).rejects.toThrow('TLS failed [已隐藏] [已隐藏]');
-  expect(invoke).toHaveBeenCalledWith('sync_set_target', { endpoint: config.endpoint, bucket: config.bucket, prefix: config.prefix, forcePathStyle: false, timeout: 299, tlsVerify: false });
+  expect(invoke).toHaveBeenCalledWith('sync_engine_test', { profile: expect.objectContaining({ endpoint: config.endpoint, bucket: config.bucket, prefix: config.prefix, forcePathStyle: false, timeout: 299, tlsVerify: false }) });
   expect(states.at(-1)).toMatchObject({ busy: false, error: true });
   expect(states.at(-1)?.lastSyncedAt).toBeUndefined();
-  expect(prepare).not.toHaveBeenCalled(); expect(refresh).not.toHaveBeenCalled(); expect(syncNotebook).not.toHaveBeenCalled();
+  expect(prepare).not.toHaveBeenCalled(); expect(refresh).not.toHaveBeenCalled();
 });
 it('saves incomplete drafts in order, waits on exit, and keeps legacy nonsecret fields', async () => {
   localStorage.setItem('qingyu.s3-profile.v1', JSON.stringify({ ...config, accessKeyId: 'ignored', secretAccessKey: 'ignored' }));
@@ -104,20 +103,27 @@ it('serializes simultaneous requests before asynchronous editor flushing and rec
   await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
   await expect(session.save({ ...config, mode: 'cloud' })).rejects.toThrow('结束后可以切换');
   await expect(session.run(config)).rejects.toThrow('正在进行'); finish(false);
-  await expect(first).rejects.toThrow('当前输入尚未保存'); expect(states.at(-1)?.busy).toBe(false); expect(syncNotebook).not.toHaveBeenCalled();
+  await expect(first).rejects.toThrow('当前输入尚未保存'); expect(states.at(-1)?.busy).toBe(false); expect(invoke).not.toHaveBeenCalledWith('sync_engine_run', expect.anything());
 });
-it('passes the editor guard to commit and removes credentials from error messages', async () => {
+it('flushes the editor before Rust sync and removes credentials from error messages', async () => {
   persisted = config;
   const prepare = vi.fn(() => true), refresh = vi.fn();
-  vi.mocked(syncNotebook).mockRejectedValueOnce(new Error('private-secret private-id'));
+  vi.mocked(invoke).mockImplementation(async command => {
+    if (command === 'sync_load_profile') return persisted;
+    if (command === 'sync_engine_run') throw new Error('private-secret private-id');
+  });
   const session = createSyncSession({} as Notebook, refresh, prepare);
   await expect(session.run(config)).rejects.toThrow('[已隐藏] [已隐藏]');
-  expect(vi.mocked(syncNotebook).mock.calls[0][3]).toBe(prepare); expect(refresh).not.toHaveBeenCalled();
+  expect(prepare).toHaveBeenCalledOnce(); expect(refresh).not.toHaveBeenCalled();
 });
 it('reports a locked sync target without finishing or failing the sync', async () => {
   persisted = config;
   const refresh = vi.fn(), states: SyncStatus[] = [];
-  vi.mocked(syncNotebook).mockRejectedValueOnce(new Error(syncPasswordRequired));
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'sync_load_profile') return persisted;
+    if (command === 'sync_save_profile') { persisted = structuredClone((args as { profile: S3Settings }).profile); return; }
+    if (command === 'sync_engine_run') throw syncPasswordRequired;
+  });
   const session = createSyncSession({} as Notebook, refresh, () => true);
   session.subscribe(status => states.push(status));
   await session.run(config);
@@ -133,39 +139,37 @@ it('rejects manual sync in cloud mode, preserves the S3 profile, and allows it a
   await session.save({ ...config, mode: 'cloud' });
   const reopened = createSyncSession({} as Notebook, vi.fn(), () => true);
   await expect(reopened.run({ ...config, mode: 's3' })).rejects.toThrow('切换至 S3 同步');
-  expect(syncNotebook).not.toHaveBeenCalled();
-  expect(invoke).not.toHaveBeenCalledWith('sync_set_target', expect.anything());
+  expect(invoke).not.toHaveBeenCalledWith('sync_engine_run', expect.anything());
   expect(await reopened.load()).toEqual({ ...config, mode: 'cloud' });
   await reopened.save({ ...config, mode: 's3' });
-  vi.mocked(syncNotebook).mockResolvedValue({ notes: 0, folders: 0, assets: 0, conflicts: 0 });
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'sync_load_profile') return persisted;
+    if (command === 'sync_save_profile') { persisted = structuredClone((args as { profile: S3Settings }).profile); return; }
+    if (command === 'sync_engine_run') return { notes: 0, folders: 0, assets: 0, conflicts: 0 };
+  });
   await reopened.run(config);
-  expect(syncNotebook).toHaveBeenCalledOnce();
+  expect(invoke).toHaveBeenCalledWith('sync_engine_run', expect.objectContaining({ accountId: null }));
 });
 
-it('uses cloud credentials for the scoped target and never saves them as a custom S3 profile', async () => {
+it('runs cloud sync directly in Rust and never saves cloud credentials as a custom S3 profile', async () => {
   persisted = { ...config, mode: 'cloud' };
-  const grant = { ...config, prefix: 'repo/qingyu/v1', accessKeyId: 'cloud-id', secretAccessKey: 'cloud-secret', forcePathStyle: false, concurrentReqs: 4, credentialsExpireAt: Date.now() / 1000 + 1200 };
   vi.mocked(invoke).mockImplementation(async command => {
     if (command === 'sync_load_profile') return persisted;
-    if (command === 'account_sync_config') return grant;
-  });
-  vi.mocked(syncNotebook).mockImplementation(async (_book, connection, _progress, beforeCommit) => {
-    expect(connection).toMatchObject({ prefix: 'repo/qingyu/v1/vault-v2', forcePathStyle: false, concurrency: 4 });
-    expect(await beforeCommit?.()).toBe(true);
-    return { notes: 1, folders: 0, assets: 0, conflicts: 0 };
+    if (command === 'sync_engine_run') return { notes: 1, folders: 0, assets: 0, conflicts: 0 };
   });
   const session = createSyncSession({} as Notebook, vi.fn(), () => true);
   await session.run(config, 'account-id');
-  expect(invoke).toHaveBeenCalledWith('account_sync_config', { accountId: 'account-id', begin: true });
-  expect(invoke).toHaveBeenCalledWith('account_check_sync', { accountId: 'account-id' });
-  expect(invoke).toHaveBeenCalledWith('sync_set_target', { endpoint: config.endpoint, bucket: config.bucket, prefix: 'repo/qingyu/v1/vault-v2', forcePathStyle: false, timeout: 45, tlsVerify: true });
+  expect(invoke).toHaveBeenCalledWith('sync_engine_run', { profile: null, accountId: 'account-id', onDemand: false });
   expect(invoke).not.toHaveBeenCalledWith('sync_save_profile', expect.anything());
   expect(await session.load()).toEqual(persisted);
 });
 
 it('reports distinct SyncSnapshotChanged notices depending on whether auto-sync is enabled', async () => {
   persisted = { ...config, mode: 's3' };
-  vi.mocked(syncNotebook).mockRejectedValue(new SyncSnapshotChanged());
+  vi.mocked(invoke).mockImplementation(async command => {
+    if (command === 'sync_load_profile') return persisted;
+    if (command === 'sync_engine_run') throw '同步期间本机笔记发生变化，已保留新内容，请再次同步';
+  });
   const autoStates: SyncStatus[] = [];
   const autoSession = createSyncSession({} as Notebook, vi.fn(), () => true, false, undefined, () => true);
   autoSession.subscribe(state => autoStates.push(state));

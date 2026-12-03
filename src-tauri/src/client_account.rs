@@ -35,6 +35,15 @@ impl From<&'static str> for AccountError {
     }
 }
 
+impl std::fmt::Display for AccountError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Code(code) => f.write_str(code),
+            Self::Redemption { message, .. } => f.write_str(message),
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct ClientAccount {
     session: Arc<Mutex<AccountState>>,
@@ -177,19 +186,19 @@ pub struct AccountInfo {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageConfig {
-    endpoint: String,
-    bucket: String,
-    region: String,
-    access_key_id: String,
-    secret_access_key: String,
-    force_path_style: bool,
-    concurrent_reqs: usize,
-    credentials_expire_at: u64,
-    prefix: String,
-    can_upload: Option<bool>,
-    storage_generation: u64,
+    pub(crate) endpoint: String,
+    pub(crate) bucket: String,
+    pub(crate) region: String,
+    pub(crate) access_key_id: String,
+    pub(crate) secret_access_key: String,
+    pub(crate) force_path_style: bool,
+    pub(crate) concurrent_reqs: usize,
+    pub(crate) credentials_expire_at: u64,
+    pub(crate) prefix: String,
+    pub(crate) can_upload: Option<bool>,
+    pub(crate) storage_generation: u64,
     #[serde(flatten)]
-    managed: Option<storage::Managed>,
+    pub(crate) managed: Option<storage::Managed>,
 }
 
 #[derive(Deserialize)]
@@ -1045,6 +1054,7 @@ impl ClientAccount {
             .require_account(&state.access, account_id)
     }
 
+    #[cfg(feature = "app")]
     pub(crate) async fn with_sync_account<T>(
         &self,
         session: PathBuf,

@@ -7,12 +7,12 @@ use std::collections::{BTreeMap, HashMap};
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Managed {
-    protocol_version: u32,
-    provider: String,
-    repository: String,
-    config_version: u64,
-    session_token: String,
+pub(crate) struct Managed {
+    pub(crate) protocol_version: u32,
+    pub(crate) provider: String,
+    pub(crate) repository: String,
+    pub(crate) config_version: u64,
+    pub(crate) session_token: String,
 }
 
 impl StorageConfig {
@@ -167,11 +167,11 @@ struct Upload {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct UploadObject {
-    config_version: u64,
-    storage_generation: Option<u64>,
-    key: String,
-    if_match: Option<String>,
-    if_none_match: Option<String>,
+    pub(crate) config_version: u64,
+    pub(crate) storage_generation: Option<u64>,
+    pub(crate) key: String,
+    pub(crate) if_match: Option<String>,
+    pub(crate) if_none_match: Option<String>,
 }
 
 #[derive(Deserialize)]

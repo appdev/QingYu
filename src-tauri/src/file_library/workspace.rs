@@ -108,7 +108,7 @@ pub(super) fn check_library_window(
     Ok(true)
 }
 
-pub(super) fn library_changed(app: &tauri::AppHandle, root: &str, origin: Option<&str>) {
+pub(crate) fn library_changed(app: &tauri::AppHandle, root: &str, origin: Option<&str>) {
     let state = app.state::<Workspace>();
     let labels: Vec<_> = state
         .notes

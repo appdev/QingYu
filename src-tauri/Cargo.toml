@@ -21,8 +21,8 @@ required-features = ["server"]
 
 [features]
 default = ["app"]
-app = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:tauri-plugin-calendar", "dep:tauri-plugin-attachments", "dep:tauri-plugin-editor-menu", "dep:reqwest", "dep:tokio", "dep:base64", "dep:tauri-plugin-global-shortcut", "dep:notify", "dep:tauri-plugin-single-instance", "dep:objc2", "dep:block2", "dep:objc2-foundation", "dep:objc2-app-kit", "dep:objc2-quartz-core", "dep:tauri-plugin-opener", "dep:axum", "dep:subtle", "dep:tower-http"]
-server = ["dep:axum", "dep:tokio", "dep:subtle", "dep:tower-http", "dep:reqwest", "dep:base64"]
+app = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:tauri-plugin-calendar", "dep:tauri-plugin-attachments", "dep:tauri-plugin-editor-menu", "dep:reqwest", "dep:tokio", "dep:base64", "dep:ring", "dep:flate2", "dep:quick-xml", "dep:url", "dep:tauri-plugin-global-shortcut", "dep:notify", "dep:tauri-plugin-single-instance", "dep:objc2", "dep:block2", "dep:objc2-foundation", "dep:objc2-app-kit", "dep:objc2-quartz-core", "dep:tauri-plugin-opener", "dep:axum", "dep:subtle", "dep:tower-http"]
+server = ["dep:axum", "dep:tokio", "dep:subtle", "dep:tower-http", "dep:reqwest", "dep:base64", "dep:ring", "dep:flate2", "dep:quick-xml", "dep:url"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [], optional = true }
@@ -37,6 +37,10 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls"], o
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"], optional = true }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"], optional = true }
 base64 = { version = "0.23", optional = true }
+ring = { version = "0.17", optional = true }
+flate2 = { version = "1", optional = true }
+quick-xml = { version = "0.42", optional = true }
+url = { version = "2", optional = true }
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 md-5 = "0.10"

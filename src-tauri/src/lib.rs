@@ -1,5 +1,7 @@
 #[cfg(any(feature = "app", feature = "server"))]
 mod link_preview;
+#[cfg(any(feature = "app", feature = "server"))]
+pub mod sync_engine;
 
 #[cfg(all(feature = "app", target_os = "android"))]
 #[no_mangle]
@@ -115,6 +117,9 @@ pub fn run() {
             sync_profile::sync_load_profile,
             sync_profile::sync_save_profile,
             sync_profile::sync_cached_key,
+            sync_engine::sync_engine_test,
+            sync_engine::sync_engine_password,
+            sync_engine::sync_engine_run,
             note_picture::note_picture_action,
             feature_window::open_feature_window,
             note_picture::note_share_text,
@@ -160,6 +165,7 @@ pub fn run() {
             file_library::workspace::library_hide_main,
             file_library::library_commit,
             file_library::library_command,
+            file_library::library_note_relations,
             file_library::library_save_note,
             file_library::library_select,
             file_library::library_purge_notes,

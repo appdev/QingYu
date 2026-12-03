@@ -5,8 +5,8 @@ const STAGE_PREFIX: &str = ".qingyu/asset-stage-";
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct StagedAsset {
-    pub(super) path: String,
-    pub(super) hash: String,
+    pub(crate) path: String,
+    pub(crate) hash: String,
 }
 
 impl StagedAsset {
@@ -23,7 +23,7 @@ impl StagedAsset {
         Ok(())
     }
 
-    pub(in crate::file_library) fn read(&self, root: &Path) -> Result<Vec<u8>> {
+    pub(crate) fn read(&self, root: &Path) -> Result<Vec<u8>> {
         self.validate(root)?;
         let mut bytes = Vec::new();
         fs::File::open(checked(root, &self.path)?)
@@ -38,20 +38,20 @@ impl StagedAsset {
     }
 }
 
-pub(in crate::file_library) struct StageFiles {
+pub(crate) struct StageFiles {
     root: PathBuf,
     paths: Vec<PathBuf>,
 }
 
 impl StageFiles {
-    pub(in crate::file_library) fn new(root: &Path) -> Self {
+    pub(crate) fn new(root: &Path) -> Self {
         Self {
             root: root.to_owned(),
             paths: Vec::new(),
         }
     }
 
-    pub(in crate::file_library) fn write(&mut self, bytes: &[u8]) -> Result<StagedAsset> {
+    pub(crate) fn write(&mut self, bytes: &[u8]) -> Result<StagedAsset> {
         let path = format!("{STAGE_PREFIX}{}", id());
         let file = checked(&self.root, &path)?;
         atomic(&file, bytes, false)?;

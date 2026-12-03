@@ -26,11 +26,7 @@ export default defineConfig(({ mode, command }) => {
     },
   }] : [])],
   css: { postcss: { plugins: [palettePlugin] } },
-  ssr: { noExternal: mode === 'server-sync' ? true : undefined },
-  define: mode === 'server-sync' ? { window: 'globalThis' } : undefined,
-  build: { target: 'es2022', copyPublicDir: mode !== 'server-sync', rollupOptions: mode === 'server-sync' ? {
-    output: { entryFileNames: 'server-sync-worker.mjs' },
-  } : {
+  build: { target: 'es2022', rollupOptions: {
     input: mode === 'web' ? ['index.html', 'login.html'] : ['index.html', 'settings.html', 'login.html', 'menubar.html', 'feature.html'],
   } },
   server: {

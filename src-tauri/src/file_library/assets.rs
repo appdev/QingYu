@@ -1,39 +1,39 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
-pub(super) mod placeholders;
+pub(crate) mod placeholders;
 mod transaction;
 pub use transaction::StagedAsset;
-pub(super) use transaction::{reap_stages, AssetOperation, StageFiles};
-pub(super) use transaction::stage_lock;
+pub(super) use transaction::{reap_stages, AssetOperation};
+pub(crate) use transaction::StageFiles;
 
 pub(super) const MAX_FILE: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Asset {
-    path: String,
-    staged: StagedAsset,
-    modified: f64,
-    previous_hash: Option<String>,
+    pub(crate) path: String,
+    pub(crate) staged: StagedAsset,
+    pub(crate) modified: f64,
+    pub(crate) previous_hash: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AssetStat {
-    path: String,
-    size: u64,
-    modified: f64,
+    pub(crate) path: String,
+    pub(crate) size: u64,
+    pub(crate) modified: f64,
 }
 #[derive(Deserialize)]
 pub struct AssetRemoval {
-    path: String,
-    hash: String,
+    pub(crate) path: String,
+    pub(crate) hash: String,
 }
 #[derive(Deserialize)]
 pub struct AssetSync {
-    writes: Vec<Asset>,
-    deletes: Vec<AssetRemoval>,
+    pub(crate) writes: Vec<Asset>,
+    pub(crate) deletes: Vec<AssetRemoval>,
     #[serde(default)]
-    placeholders: placeholders::Placeholders,
+    pub(crate) placeholders: placeholders::Placeholders,
 }
 
 pub(super) fn valid_path(path: &str) -> bool {
@@ -122,7 +122,7 @@ fn asset_stat(path: String, meta: fs::Metadata) -> Result<AssetStat> {
     })
 }
 
-pub(super) fn scan_assets(root: &Path) -> Result<Vec<AssetStat>> {
+pub(crate) fn scan_assets(root: &Path) -> Result<Vec<AssetStat>> {
     let mut files = Vec::new();
     visit_asset_files(root, root, &mut |path, meta| {
         files.push(asset_stat(path, meta)?);
@@ -141,7 +141,7 @@ pub(super) fn scan_assets(root: &Path) -> Result<Vec<AssetStat>> {
 
 pub(super) const ASSET_CONFLICT: &str = "同步期间本地附件发生变化，已保留新文件，请再次同步";
 
-pub(super) fn read_asset(root: &Path, expected: &AssetStat) -> Result<Vec<u8>> {
+pub(crate) fn read_asset(root: &Path, expected: &AssetStat) -> Result<Vec<u8>> {
     use std::io::Read;
     if !valid_path(&expected.path) {
         return Err("附件路径无效".into());

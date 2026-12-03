@@ -3,9 +3,38 @@
 
 use super::{search, Folder, Library, Note};
 use regex::Regex;
+use serde::Serialize;
 use std::collections::HashSet;
 use std::sync::OnceLock;
 use unicode_normalization::UnicodeNormalization;
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct TextRange {
+    pub from: usize,
+    pub to: usize,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct RelationLine {
+    pub number: usize,
+    pub spots: Vec<TextRange>,
+    pub text: String,
+    pub marks: Vec<TextRange>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct RelationNote {
+    pub id: String,
+    pub title: String,
+    pub source: String,
+    pub lines: Vec<RelationLine>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+pub struct NoteRelations {
+    pub linked: Vec<RelationNote>,
+    pub mentions: Vec<RelationNote>,
+}
 
 fn strip_extension(filename: &str) -> &str {
     match filename.rfind('.') {
@@ -578,4 +607,492 @@ pub(crate) fn retarget_note_links(
         result.replace_range(from..to, &text);
     }
     result
+}
+
+fn fold_text(value: &str) -> String {
+    value
+        .nfd()
+        .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+fn unquote(value: &str) -> &str {
+    let trimmed = value.trim();
+    if trimmed.len() >= 2
+        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
+    {
+        &trimmed[1..trimmed.len() - 1]
+    } else {
+        trimmed
+    }
+}
+
+fn relation_names(note: &Note) -> Vec<String> {
+    let body = search::markdown_body(&note.source);
+    let front = &note.source[..note.source.len() - body.len()];
+    let mut values = vec![note_display_title(note)];
+    let mut in_aliases = false;
+    for line in front.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed
+            .strip_prefix("aliases:")
+            .or_else(|| trimmed.strip_prefix("alias:"))
+        {
+            let scalar = rest.trim();
+            if scalar.starts_with('[') && scalar.ends_with(']') {
+                for item in scalar[1..scalar.len() - 1].split(',') {
+                    values.push(unquote(item).to_owned());
+                }
+                in_aliases = false;
+            } else if !scalar.is_empty() {
+                values.push(unquote(scalar).to_owned());
+                in_aliases = true;
+            } else {
+                in_aliases = true;
+            }
+        } else if in_aliases && (line.starts_with(' ') || line.starts_with('\t')) {
+            if let Some(item) = trimmed.strip_prefix("- ") {
+                values.push(unquote(item).to_owned());
+            } else if !trimmed.is_empty() {
+                in_aliases = false;
+            }
+        } else {
+            in_aliases = false;
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut needles: Vec<String> = values
+        .into_iter()
+        .map(|v| fold_text(v.trim()))
+        .filter(|v| v.chars().count() >= 3 && v != "new note" && v != "未命名")
+        .filter(|v| seen.insert(v.clone()))
+        .collect();
+    needles.sort_by(|a, b| b.len().cmp(&a.len()));
+    needles
+}
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn utf16_offset(s: &str, byte_idx: usize) -> usize {
+    s[..byte_idx].encode_utf16().count()
+}
+
+/// 收集正文中受保护的范围（代码块、行内代码、HTML/URL、Markdown 链接/图片、`[[wiki]]`）和所有 `[[wiki]]` 链接。
+fn relation_ranges(body: &str) -> (Vec<(usize, usize, String)>, Vec<(usize, usize)>) {
+    let mut excluded = code_ranges(body);
+    let mut links = Vec::new();
+    let bytes = body.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if in_ranges(&excluded, i) {
+            i += 1;
+            continue;
+        }
+        // [[wiki]] or ![[wiki]]
+        let is_card = bytes[i] == b'!' && i + 2 < bytes.len() && bytes[i + 1] == b'[' && bytes[i + 2] == b'[';
+        let is_wiki = bytes[i] == b'[' && i + 1 < bytes.len() && bytes[i + 1] == b'[';
+        if is_card || is_wiki {
+            let start = i;
+            let open = if is_card { i + 3 } else { i + 2 };
+            let mut j = open;
+            while j + 1 < bytes.len()
+                && bytes[j] != b'\r'
+                && bytes[j] != b'\n'
+                && !(bytes[j] == b']' && bytes[j + 1] == b']')
+            {
+                j += 1;
+            }
+            if j + 1 < bytes.len() && bytes[j] == b']' && bytes[j + 1] == b']' {
+                let inside = &body[open..j];
+                let target = match inside.find('|') {
+                    Some(pipe) => {
+                        let trim_end = if pipe > 0 && inside.as_bytes()[pipe - 1] == b'\\' {
+                            pipe - 1
+                        } else {
+                            pipe
+                        };
+                        inside[..trim_end].trim()
+                    }
+                    None => inside.trim(),
+                };
+                let end = j + 2;
+                if !target.is_empty() {
+                    links.push((start, end, target.to_owned()));
+                }
+                excluded.push((start, end));
+                i = end;
+                continue;
+            }
+        }
+        // Markdown link/image [text](url) or ![alt](url)
+        let is_md_img = bytes[i] == b'!' && i + 1 < bytes.len() && bytes[i + 1] == b'[';
+        if is_md_img || bytes[i] == b'[' {
+            let start = i;
+            let mut j = if is_md_img { i + 2 } else { i + 1 };
+            while j < bytes.len() && bytes[j] != b']' && bytes[j] != b'\n' {
+                if bytes[j] == b'\\' && j + 1 < bytes.len() {
+                    j += 2;
+                } else {
+                    j += 1;
+                }
+            }
+            if j + 1 < bytes.len() && bytes[j] == b']' && bytes[j + 1] == b'(' {
+                let mut k = j + 2;
+                let mut depth = 0usize;
+                while k < bytes.len() && bytes[k] != b'\n' {
+                    if bytes[k] == b'(' {
+                        depth += 1;
+                    } else if bytes[k] == b')' {
+                        if depth == 0 {
+                            excluded.push((start, k + 1));
+                            i = k + 1;
+                            break;
+                        }
+                        depth -= 1;
+                    }
+                    k += 1;
+                }
+                if i == k + 1 {
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+
+    static URL_RE: OnceLock<Regex> = OnceLock::new();
+    let url_re = URL_RE.get_or_init(|| Regex::new(r"(?i)[a-z][a-z0-9+.-]*://[^\s]+").unwrap());
+    for m in url_re.find_iter(body) {
+        excluded.push((m.start(), m.end()));
+    }
+    (links, excluded)
+}
+
+fn mention_spots(body: &str, needles: &[String], excluded: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    if needles.is_empty() {
+        return spans;
+    }
+    let bytes = body.as_bytes();
+    let mut offset = 0usize;
+    while offset < bytes.len() {
+        let origin = offset;
+        while offset < bytes.len() && bytes[offset] != b'\r' && bytes[offset] != b'\n' {
+            offset += 1;
+        }
+        if offset < bytes.len() && bytes[offset] == b'\r' {
+            offset += 1;
+        }
+        if offset < bytes.len() && bytes[offset] == b'\n' {
+            offset += 1;
+        }
+        let line = &body[origin..offset];
+        if origin == 0 || line.trim().is_empty() {
+            continue;
+        }
+        let normalized = fold_text(line);
+        if !needles.iter().any(|n| normalized.contains(n.as_str())) {
+            continue;
+        }
+        // 映射 normalized 字节位置回原 body 字节位置
+        let mut starts = Vec::with_capacity(normalized.len());
+        let mut ends = Vec::with_capacity(normalized.len());
+        let mut orig_byte = origin;
+        for ch in line.chars() {
+            let ch_len = ch.len_utf8();
+            let folded_ch = fold_text(&line[orig_byte - origin..orig_byte - origin + ch_len]);
+            if folded_ch.is_empty() {
+                if let Some(last) = ends.last_mut() {
+                    *last = orig_byte + ch_len;
+                }
+            } else {
+                for _ in 0..folded_ch.len() {
+                    starts.push(orig_byte);
+                    ends.push(orig_byte + ch_len);
+                }
+            }
+            orig_byte += ch_len;
+        }
+        let mut row: Vec<(usize, usize)> = Vec::new();
+        for needle in needles {
+            let mut search_from = 0usize;
+            while let Some(rel) = normalized[search_from..].find(needle.as_str()) {
+                let start = search_from + rel;
+                let end = start + needle.len();
+                let before_ok = normalized[..start]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| !is_word_char(c));
+                let after_ok = normalized[end..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !is_word_char(c));
+                if before_ok && after_ok && start < starts.len() && end > 0 && end <= ends.len() {
+                    let from = starts[start];
+                    let to = ends[end - 1];
+                    if !excluded.iter().any(|&(s, e)| s < to && from < e)
+                        && !row.iter().any(|&(s, e)| s < to && from < e)
+                    {
+                        row.push((from, to));
+                    }
+                }
+                search_from = end;
+            }
+        }
+        row.sort_by_key(|&(from, _)| from);
+        spans.extend(row);
+    }
+    spans
+}
+
+fn build_snippets(
+    source: &str,
+    body: &str,
+    spots: &[(usize, usize)],
+    line_offset: usize,
+    source_offset: usize,
+) -> Vec<RelationLine> {
+    if spots.is_empty() {
+        return Vec::new();
+    }
+    let mut result = Vec::new();
+    let mut i = 0usize;
+    let mut number = line_offset;
+    let mut offset = 0usize;
+    let bytes = body.as_bytes();
+    while offset < bytes.len() && i < spots.len() {
+        let line_start = offset;
+        while offset < bytes.len() && bytes[offset] != b'\r' && bytes[offset] != b'\n' {
+            offset += 1;
+        }
+        if offset < bytes.len() && bytes[offset] == b'\r' {
+            offset += 1;
+        }
+        if offset < bytes.len() && bytes[offset] == b'\n' {
+            offset += 1;
+        }
+        let limit = offset;
+        number += 1;
+        if spots[i].0 < limit {
+            let line = &body[line_start..limit];
+            let text = search::plain_markdown_line(line);
+            let mut marks_utf16: Vec<TextRange> = Vec::new();
+            let mut positions: Vec<TextRange> = Vec::new();
+            let mut begin_byte = 0usize;
+            while i < spots.len() && spots[i].0 < limit {
+                let (from, to) = spots[i];
+                i += 1;
+                positions.push(TextRange {
+                    from: utf16_offset(source, from + source_offset),
+                    to: utf16_offset(source, to + source_offset),
+                });
+                let excerpt = search::plain_markdown_line(&body[from..to]);
+                let prefix = search::plain_markdown_line(&body[line_start..from]);
+                let search_start = prefix.len().max(begin_byte).min(text.len());
+                // 找到合法 UTF-8 边界
+                let mut valid_start = search_start;
+                while valid_start < text.len() && !text.is_char_boundary(valid_start) {
+                    valid_start += 1;
+                }
+                if !excerpt.is_empty() {
+                    if let Some(rel) = text[valid_start..].find(&excerpt) {
+                        let found_from = valid_start + rel;
+                        let found_to = found_from + excerpt.len();
+                        begin_byte = found_to;
+                        marks_utf16.push(TextRange {
+                            from: utf16_offset(&text, found_from),
+                            to: utf16_offset(&text, found_to),
+                        });
+                    }
+                }
+            }
+            let text_utf16: Vec<u16> = text.encode_utf16().collect();
+            let clip = marks_utf16
+                .first()
+                .map_or(0, |m| m.from.saturating_sub(56));
+            let clip_end = (clip + 160).min(text_utf16.len());
+            let visible = String::from_utf16_lossy(&text_utf16[clip..clip_end]);
+            let has_prefix = clip > 0;
+            let has_suffix = clip_end < text_utf16.len();
+            let prefix_str = if has_prefix { "…" } else { "" };
+            let suffix_str = if has_suffix { "…" } else { "" };
+            let prefix_len = if has_prefix { 1 } else { 0 };
+            let marks = marks_utf16
+                .into_iter()
+                .filter(|m| m.from >= clip && m.to <= clip_end)
+                .map(|m| TextRange {
+                    from: m.from - clip + prefix_len,
+                    to: m.to - clip + prefix_len,
+                })
+                .collect();
+            result.push(RelationLine {
+                number,
+                spots: positions,
+                text: format!("{prefix_str}{visible}{suffix_str}"),
+                marks,
+            });
+            if result.len() == 5 || i == spots.len() {
+                break;
+            }
+        }
+    }
+    result
+}
+
+/// 计算指定笔记的入链（链接到这里）与未链接提及，直接供桌面端与网页端展示。
+pub(crate) fn find_note_relations(library: &Library, target_id: &str) -> NoteRelations {
+    let mut related = NoteRelations::default();
+    let Some(target) = library
+        .notes
+        .iter()
+        .find(|n| n.id == target_id && !n.trashed && !n.read_only)
+    else {
+        return related;
+    };
+    let needles = relation_names(target);
+    let target_link_title = link_title(target);
+    let target_display_title = note_display_title(target);
+    let link_names: Vec<String> = [
+        target_link_title.clone(),
+        target_display_title.clone(),
+        full_title(library, target, &target_link_title),
+        full_title(library, target, &target_display_title),
+    ]
+    .into_iter()
+    .map(|s| title_key(&s))
+    .collect();
+
+    let mut peers: Vec<&Note> = library
+        .notes
+        .iter()
+        .filter(|n| n.id != target.id && !n.trashed && !n.read_only)
+        .collect();
+    peers.sort_by(|a, b| {
+        b.updated_at
+            .partial_cmp(&a.updated_at)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    for note in peers {
+        let body = search::markdown_body(&note.source);
+        let source_offset = note.source.len() - body.len();
+        let line_offset = note.source[..source_offset]
+            .bytes()
+            .filter(|&b| b == b'\n')
+            .count();
+        let has_wiki = body.contains("[[");
+        let searchable = if needles.is_empty() {
+            String::new()
+        } else {
+            fold_text(body)
+        };
+        let has_needle = needles.iter().any(|n| searchable.contains(n.as_str()));
+        if !has_wiki && !has_needle {
+            continue;
+        }
+        let (links, excluded) = relation_ranges(body);
+        let references: Vec<(usize, usize)> = links
+            .into_iter()
+            .filter(|(_, _, target_written)| {
+                let written = title_key(target_written);
+                let before_heading = match written.find('#') {
+                    Some(h) => written[..h].trim(),
+                    None => written.as_str(),
+                };
+                link_names
+                    .iter()
+                    .any(|name| name == &written || name == before_heading)
+                    && resolve_note_link(library, target_written, note)
+                        .0
+                        .is_some_and(|n| n.id == target.id)
+            })
+            .map(|(from, to, _)| (from, to))
+            .collect();
+        let matches = mention_spots(body, &needles, &excluded);
+        let title = note_display_title(note);
+        if !references.is_empty() {
+            related.linked.push(RelationNote {
+                id: note.id.clone(),
+                title: title.clone(),
+                source: note.source.clone(),
+                lines: build_snippets(&note.source, body, &references, line_offset, source_offset),
+            });
+        }
+        if !matches.is_empty() {
+            related.mentions.push(RelationNote {
+                id: note.id.clone(),
+                title,
+                source: note.source.clone(),
+                lines: build_snippets(&note.source, body, &matches, line_offset, source_offset),
+            });
+        }
+    }
+    related
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::file_library::Folder;
+
+    #[test]
+    fn finds_incoming_links_and_unlinked_mentions_skipping_code_and_urls() {
+        let library = Library {
+            version: 1,
+            active_id: "target".into(),
+            folders: vec![Folder {
+                id: "default".into(),
+                name: "备忘录".into(),
+                path: String::new(),
+            }],
+            notes: vec![
+                Note {
+                    id: "target".into(),
+                    folder_id: "default".into(),
+                    source: "---\r\naliases:\r\n  - Réunion\r\n---\r\n# 项目方案\r\n".into(),
+                    created_at: 1.0,
+                    updated_at: 1.0,
+                    title: Some("项目方案".into()),
+                    pinned: false,
+                    trashed: false,
+                    conflict_of: None,
+                    path: "项目方案.md".into(),
+                    read_only: false,
+                    filename: Some("项目方案.md".into()),
+                    share: None,
+                    follow_title: None,
+                },
+                Note {
+                    id: "peer".into(),
+                    folder_id: "default".into(),
+                    source: "# 引用者\r\n\r\n看 [[项目方案#做法|这个步骤]]。\r\n查 [[项目方案]]。\r\n\r\n参考 **re\u{0301}union** 和 项目方案。\r\n\r\n`项目方案` [项目方案](https://example.com) https://example.com/项目方案\r\n\r\n```\r\n项目方案\r\n```".into(),
+                    created_at: 2.0,
+                    updated_at: 2.0,
+                    title: Some("引用者".into()),
+                    pinned: false,
+                    trashed: false,
+                    conflict_of: None,
+                    path: "引用者.md".into(),
+                    read_only: false,
+                    filename: Some("引用者.md".into()),
+                    share: None,
+                    follow_title: None,
+                },
+            ],
+            sync: None,
+        };
+        let found = find_note_relations(&library, "target");
+        assert_eq!(found.linked.len(), 1);
+        assert_eq!(found.linked[0].id, "peer");
+        assert_eq!(found.linked[0].lines.len(), 2);
+        assert_eq!(found.mentions.len(), 1);
+        assert_eq!(found.mentions[0].id, "peer");
+        assert_eq!(found.mentions[0].lines.len(), 1);
+        assert_eq!(found.mentions[0].lines[0].number, 6);
+        assert_eq!(found.mentions[0].lines[0].spots.len(), 2);
+    }
 }

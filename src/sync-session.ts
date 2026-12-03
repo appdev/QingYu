@@ -1,10 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { SyncSnapshotChanged, type Notebook } from './notebook';
-import { syncNotebook } from './sync';
-import { createStore, defaultAssetDownload, hasS3Connection, normalizeSettings, s3Defaults, syncMode, syncTargetIdentity, testS3Connection, validateS3Options, withCloudCredentials, type S3Connection, type S3Grant, type S3Settings } from './sync-store';
+import { createStore, defaultAssetDownload, hasS3Connection, normalizeSettings, s3Defaults, syncMode, syncTargetIdentity, validateS3Options, withCloudCredentials, type S3Connection, type S3Grant, type S3Settings } from './sync-store';
 import { setRequestHandler, sha256Hex, type Request, type Response, type Storage } from './vendor/mdsync/core';
 import { createAssetFetcher } from './asset-fetch';
-import { LegacySyncKey, manageSyncPassword, openProtectedKey, syncPasswordRequired, type KeyCache, type PasswordAction, type PasswordInfo } from './sync-password';
+import { LegacySyncKey, openProtectedKey, syncPasswordRequired, type KeyCache, type PasswordAction, type PasswordInfo } from './sync-password';
 
 const textEncoder = new TextEncoder(), textDecoder = new TextDecoder();
 
@@ -202,6 +202,7 @@ export function createSyncSession(book: Notebook, refresh: () => void, prepare: 
     attachmentAccounts.set(store, connection.accountId);
     return store;
   }, storage => openProtectedKey(storage, keyCache(attachmentAccounts.get(storage)), 'attachment'));
+  // 按需模式留下的占位附件只存在于原同步目标。换目标或原目标密钥过旧时，先从原目标取回，再交给 Rust 同步。
   async function restoreAttachments(connection: S3Connection, target: string) {
     const checkpoint = book.data.sync;
     if (checkpoint?.version !== 2 || checkpoint.target !== target || !checkpoint.placeholderCount) return;
@@ -226,16 +227,18 @@ export function createSyncSession(book: Notebook, refresh: () => void, prepare: 
     async password(settings, accountId, action) {
       if (status.busy) throw new Error('同步正在进行，请稍候');
       publish({ busy: true, error: false, message: '正在连接 S3…' });
-      let connection: S3Connection = settings;
+      const connection: S3Connection = settings;
       let result: PasswordInfo;
       try {
         await assets.drain();
         await writes;
         await load();
         if (syncMode(config) !== (accountId ? 'cloud' : 's3')) throw new Error('存储方式已变更，请重新打开密钥设置');
-        connection = accountId ? (await accountConnections(accountId)).current : profile(settings);
-        result = await manageSyncPassword(await connect(connection), keyCache(accountId), action,
-          accountId ? () => invoke('account_check_sync', { accountId, ...(connection.cloud ? { generation: connection.cloud.storageGeneration } : {}) }) : undefined);
+        result = await invoke<PasswordInfo>('sync_engine_password', {
+          profile: accountId ? null : profile(settings),
+          accountId: accountId ?? null,
+          action: action ?? null,
+        });
         if (result.state === 'unlocked') publish({ passwordRequired: undefined, message: '数据仓库密钥已解锁' });
         else publish({ passwordRequired: { accountId }, message: syncPasswordRequired });
       } catch (error) {
@@ -256,8 +259,8 @@ export function createSyncSession(book: Notebook, refresh: () => void, prepare: 
         await load();
         if (syncMode(config) !== 's3') throw new Error('请先切换至 S3 同步');
         const connection = profile(settings);
-        await connect(connection);
-        await testS3Connection(connection);
+        normalizeSettings(connection);
+        await invoke('sync_engine_test', { profile: connection });
         publish({ message: '连接测试成功：读取、写入、条件写入和删除均正常' });
       } catch (error) {
         const message = redact(error, settings);
@@ -268,6 +271,7 @@ export function createSyncSession(book: Notebook, refresh: () => void, prepare: 
       if (status.busy) throw new Error('同步正在进行，请稍候');
       publish({ busy: true, error: false });
       let connection: S3Connection = settings;
+      let stopProgress: (() => void) | undefined;
       try {
         await assets.drain();
         await writes.catch(() => {});
@@ -276,45 +280,51 @@ export function createSyncSession(book: Notebook, refresh: () => void, prepare: 
         if (!('__TAURI_INTERNALS__' in window)) throw new Error('请在应用中使用 S3 同步');
         if (!await prepare()) throw new Error('当前输入尚未保存，请完成输入后再次同步');
         const previous = config;
-        let legacy: S3Connection | undefined;
-        if (accountId) {
-          publish({ message: '正在连接轻羽云存储…' });
-          const grant = await accountConnections(accountId);
-          connection = grant.current;
-          legacy = grant.legacy;
-        } else {
+        if (!accountId) {
           connection = profile(settings);
           connection = { ...connection, assetDownload: connection.assetDownload ?? defaultAssetDownload(mobile) };
         }
         const checkpoint = book.data?.sync;
-        if (checkpoint?.version === 2 && checkpoint.placeholderCount && !matchesTarget(connection, checkpoint.target)) {
-          await restoreAttachments(await originalConnection(checkpoint.target, legacy ? [previous, legacy] : [previous]), checkpoint.target);
+        const pending = checkpoint?.version === 2 && checkpoint.placeholderCount ? checkpoint.target : undefined;
+        // 只有存在占位附件时才需要知道云存储的当前目标和旧目录，平时不多请求一次凭据。
+        let legacy: S3Connection | undefined, current: S3Connection | undefined = accountId ? undefined : connection;
+        const currentConnection = async () => {
+          if (!current) {
+            publish({ message: '正在连接轻羽云存储…' });
+            const grant = await accountConnections(accountId!);
+            current = grant.current; legacy = grant.legacy;
+          }
+          return current;
+        };
+        if (pending && !matchesTarget(await currentConnection(), pending)) {
+          await restoreAttachments(await originalConnection(pending, legacy ? [previous, legacy] : [previous]), pending);
         }
         if (!accountId) await save({ ...profile(settings), mode: undefined });
-        const next = await connect(connection);
-        publish({ message: '正在连接 S3…' });
-        const beforeCommit = accountId ? async () => {
-          if (!await prepare()) return false;
-          await invoke('account_check_sync', { accountId, ...(next.cloud ? { generation: next.cloud.storageGeneration } : {}) });
-          return true;
-        } : prepare;
-        const synchronize = async () => {
-          try {
-            return await syncNotebook(book, { ...next, ...(connection.assetDownload ? { assetDownload: connection.assetDownload } : {}) },
-              message => publish({ message }), beforeCommit, storage => openProtectedKey(storage, keyCache(accountId)));
-          } catch (error) {
-            if (error instanceof LegacySyncKey && checkpoint?.version === 2 && matchesTarget(connection, checkpoint.target)) {
-              await restoreAttachments(connection, checkpoint.target);
-            }
-            throw error;
-          }
-        };
-        const result = await synchronize().catch(reason => {
-          if (!(reason instanceof SyncSnapshotChanged)) throw reason;
-          return synchronize();
+        publish({ message: accountId ? '正在连接轻羽云存储…' : '正在连接 S3…' });
+        stopProgress = await listen<string>('sync-progress', event => {
+          if (typeof event.payload === 'string') publish({ message: event.payload });
+        }).catch(() => undefined);
+        const onDemand = (connection.assetDownload ?? defaultAssetDownload(mobile)) === 'on-demand';
+        const runEngine = () => invoke<{ conflicts: number; notes: number; folders: number; assets: number; notice?: string }>('sync_engine_run', {
+          profile: accountId ? null : profile(settings),
+          accountId: accountId ?? null,
+          onDemand,
         });
-        if (accountId) await invoke('account_refresh_storage_usage', { accountId, generation: next.cloud?.storageGeneration }).catch(() => {});
-        refresh(); publish({ passwordRequired: undefined, lastSyncedAt: Date.now(), lastSyncedAccount: accountId,
+        const result = await runEngine().catch(async reason => {
+          const msg = typeof reason === 'string' ? reason : reason instanceof Error ? reason.message : '';
+          if (msg.includes('同步期间本机笔记发生变化')) {
+            throw new SyncSnapshotChanged();
+          }
+          // 原目标还是旧密钥格式时同步会被拒绝，先把待取附件下回本机，用户换新前缀后不会丢附件。
+          if (pending && msg === new LegacySyncKey().message) {
+            const target = await currentConnection();
+            if (matchesTarget(target, pending)) await restoreAttachments(target, pending);
+          }
+          throw reason;
+        });
+        if (typeof book.reload === 'function') await book.reload();
+        refresh();
+        publish({ passwordRequired: undefined, lastSyncedAt: Date.now(), lastSyncedAccount: accountId,
           message: result.notice ?? `同步完成：${result.notes} 篇笔记、${result.folders} 个文件夹、${result.assets ?? 0} 个附件${result.conflicts ? '，冲突已保留双方' : ''}` });
       } catch (error) {
         if (error instanceof SyncSnapshotChanged) {
@@ -329,7 +339,10 @@ export function createSyncSession(book: Notebook, refresh: () => void, prepare: 
         const message = accountId ? cloudErrorMessage(rawError) : rawError;
         publish({ error: true, message, rawError });
         throw syncFailure(message, rawError);
-      } finally { publish({ busy: false }); }
+      } finally {
+        stopProgress?.();
+        publish({ busy: false });
+      }
     },
   };
 }

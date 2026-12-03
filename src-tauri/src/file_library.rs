@@ -213,9 +213,9 @@ pub struct Snapshot {
 }
 #[derive(Clone)]
 pub struct DiskLibrary {
-    root: PathBuf,
+    pub(crate) root: PathBuf,
     pub data: Library,
-    revision: u64,
+    pub(crate) revision: u64,
     bytes: HashMap<String, Vec<u8>>,
     folder_identities: HashMap<String, [u64; 2]>,
     index_stamp: StampCell,
@@ -295,10 +295,10 @@ pub enum SavedNote {
 #[cfg(feature = "app")]
 #[derive(Default)]
 pub struct FileLibrary(
-    pub Mutex<Option<DiskLibrary>>,
+    pub std::sync::Arc<Mutex<Option<DiskLibrary>>>,
     #[cfg(desktop)] Mutex<Option<external::Watch>>,
 );
-struct Imported {
+pub(crate) struct Imported {
     bytes: Vec<u8>,
     from: PathBuf,
 }
@@ -1621,7 +1621,7 @@ impl DiskLibrary {
         })
     }
 
-    fn commit_bytes(
+    pub(crate) fn commit_bytes(
         &mut self,
         mut next: Library,
         intent: &str,
@@ -2657,6 +2657,26 @@ pub async fn library_command(
         note_id: outcome.note_id,
         created: outcome.created,
     })
+}
+
+#[cfg(feature = "app")]
+#[tauri::command]
+pub async fn library_note_relations(
+    state: State<'_, FileLibrary>,
+    root: String,
+    note_id: String,
+) -> Result<note_links::NoteRelations> {
+    let library = {
+        let lock = state.0.lock().map_err(error)?;
+        let store = lock.as_ref().ok_or("请先打开本地笔记库")?;
+        if store.root.to_string_lossy() != root {
+            return Ok(note_links::NoteRelations::default());
+        }
+        store.data.clone()
+    };
+    tauri::async_runtime::spawn_blocking(move || note_links::find_note_relations(&library, &note_id))
+        .await
+        .map_err(error)
 }
 
 #[cfg(feature = "app")]

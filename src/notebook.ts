@@ -325,6 +325,12 @@ export class Notebook {
   noteVersion(noteId: string, version: string) {
     return this.remote?.noteVersion(noteId, version) ?? invoke<string>('library_note_version', { noteId, version });
   }
+  async noteRelations(noteId: string): Promise<{ linked: { id: string; title: string; source: string; lines: { number: number; spots: { from: number; to: number }[]; text: string; marks: { from: number; to: number }[] }[] }[]; mentions: { id: string; title: string; source: string; lines: { number: number; spots: { from: number; to: number }[]; text: string; marks: { from: number; to: number }[] }[] }[] } | null> {
+    if (this.external || this.loadError) return null;
+    if (this.remote) return this.remote.noteRelations(noteId) as Promise<NonNullable<Awaited<ReturnType<Notebook['noteRelations']>>>>;
+    if (!this.disk) return null;
+    return invoke('library_note_relations', { root: this.disk.root, noteId });
+  }
   restoreNoteVersion(noteId: string, version: string, expectedSource: string, root: string | undefined) { return this.run(async () => {
     if (!this.hasNoteHistory || root !== this.root || this.current?.id !== noteId) throw new Error('原笔记已切换，请重新打开版本历史');
     if (this.remote) {

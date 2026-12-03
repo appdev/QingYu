@@ -8,6 +8,7 @@ pub(super) fn router(state: Arc<Service>) -> Router<Arc<Service>> {
         .route("/web/library", get(snapshot))
         .route("/web/notes/{id}/versions", get(versions))
         .route("/web/notes/{id}/versions/{revision}", get(version_source))
+        .route("/web/notes/{id}/relations", get(note_relations))
         .route("/web/storage-usage", get(storage_usage))
         .route("/web/commands", axum::routing::post(change))
         .route(
@@ -187,6 +188,22 @@ async fn version_source(
             .map_err(|_| ApiError::not_found())
     })
     .await
+}
+
+async fn note_relations(
+    State(state): State<Arc<Service>>,
+    RoutePath(id): RoutePath<String>,
+) -> ApiResult<Json<crate::file_library::note_links::NoteRelations>> {
+    let library = {
+        let store = state.store.lock().map_err(|_| ApiError::internal())?;
+        store.data.clone()
+    };
+    tokio::task::spawn_blocking(move || {
+        crate::file_library::note_links::find_note_relations(&library, &id)
+    })
+    .await
+    .map(Json)
+    .map_err(|_| ApiError::internal())
 }
 
 async fn storage_usage(State(state): State<Arc<Service>>) -> ApiResult<Json<StorageUsage>> {

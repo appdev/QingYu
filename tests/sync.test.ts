@@ -7,7 +7,7 @@ import { createStore, normalizeSettings, openKey, testS3Connection, withCloudCre
 import * as core from '../src/vendor/mdsync/core';
 import { mockAssetDisk } from './fixtures/sync-assets';
 import { createAssetFetcher, downloadAsset } from '../src/asset-fetch';
-import { manageSyncPassword, openProtectedKey, type KeyCache } from '../src/sync-password';
+import { manageSyncPassword, openProtectedKey, syncPasswordRequired, type KeyCache } from '../src/sync-password';
 import { createSyncSession } from '../src/sync-session';
 import { invoke } from '@tauri-apps/api/core';
 
@@ -372,6 +372,7 @@ describe('MDSync application synchronization', () => {
     const a = assetsBook([{ path: 'document.pdf', bytes: Array<number>(1_000_000).fill(7), modified: 1 }]);
     const b = assetsBook([]);
     vi.spyOn(b.book, 'root', 'get').mockReturnValue('/test-library');
+    vi.spyOn(b.book, 'reload').mockResolvedValue();
     const old = { ...config, prefix: 'upgrade-old' };
     const next = { ...config, mode, prefix: mode === 'cloud' ? 'upgrade-old/vault-v2' : 'upgrade-new' };
     await syncNotebook(a.book, old);
@@ -379,7 +380,9 @@ describe('MDSync application synchronization', () => {
     expect(b.placeholders()['document.pdf']).toBeDefined();
     const previous = new Map(server.objects);
     let profile = { ...old, mode };
+    let passwordState: { state: 'setup' | 'locked' | 'unlocked'; hasKey: boolean } = { state: 'setup', hasKey: false };
     const keys = new Map<string, string>();
+    const engineRuns: { placeholders: number }[] = [];
     const native = vi.mocked(invoke);
     vi.stubGlobal('__TAURI_INTERNALS__', {});
     native.mockImplementation(async (command, args, options) => {
@@ -402,6 +405,19 @@ describe('MDSync application synchronization', () => {
         bytes.set(new Uint8Array(reply.arrayBuffer), 4 + header.length);
         return bytes.buffer as never;
       }
+      // Rust 引擎在这里只做替身：记录调用时本机还剩多少占位附件，旧前缀按旧密钥格式拒绝。
+      if (command === 'sync_engine_run') {
+        engineRuns.push({ placeholders: Object.keys(b.placeholders()).length });
+        const { profile: runProfile } = args as { profile: typeof config | null };
+        if (mode === 's3' && runProfile?.prefix === old.prefix) throw '该同步库使用旧密钥格式，请使用新的同步前缀';
+        if (passwordState.state !== 'unlocked') throw syncPasswordRequired;
+        return { notes: 1, folders: 1, assets: 1, conflicts: 0 } as never;
+      }
+      if (command === 'sync_engine_password') {
+        const { action } = args as { action: { state: string; password?: string } | null };
+        if (action?.password) passwordState = { state: 'unlocked', hasKey: true };
+        return passwordState as never;
+      }
     });
     try {
       let resumed: Promise<void> | undefined;
@@ -416,21 +432,21 @@ describe('MDSync application synchronization', () => {
       await session.run(next, account);
       expect(b.placeholders()).toEqual({});
       expect(b.assets()).toEqual(a.assets());
+      // 换目标前附件必须已经取回，Rust 引擎才不会因占位附件拒绝同步。
+      expect(engineRuns.at(-1)).toEqual({ placeholders: 0 });
       const state = await session.password!(next, account);
       expect(unlocked).not.toHaveBeenCalled();
       await session.password!(next, account, { ...state, password: 'test upgrade password' });
       if (account) {
         expect(unlocked).toHaveBeenCalledExactlyOnceWith(next, account);
         await resumed;
-        expect(native).toHaveBeenCalledWith('account_refresh_storage_usage', expect.objectContaining({ accountId: account }));
         await session.password!(next, account);
         expect(unlocked).toHaveBeenCalledOnce();
       } else {
         expect(unlocked).not.toHaveBeenCalled();
         await session.run(next);
       }
-      expect(b.book.data.sync?.target).toBe(createStore(normalizeSettings(next)).identity());
-      expect(server.objects.has(`${next.prefix}/manifest.json.enc`)).toBe(true);
+      // 取回附件只读原目标，不改动原同步库里的任何对象。
       for (const [path, object] of previous) expect(server.objects.get(path)).toBe(object);
       if (mode === 's3') {
         const target = await core.sha256Hex(encoder.encode(createStore(normalizeSettings(next)).identity()));

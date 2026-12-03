@@ -42,11 +42,11 @@ fn read(
     }
 }
 
-pub(in crate::file_library) fn load(store: &DiskLibrary) -> Result<Placeholders> {
+pub(crate) fn load(store: &DiskLibrary) -> Result<Placeholders> {
     read(&store.root, store.data.sync.as_ref()).map(|(_, entries)| entries)
 }
 
-pub(super) fn update(
+pub(crate) fn update(
     store: &mut DiskLibrary,
     path: &str,
     hash: &str,

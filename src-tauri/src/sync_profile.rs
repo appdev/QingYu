@@ -7,14 +7,14 @@ use std::{
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum Mode {
+pub(crate) enum Mode {
     Cloud,
     S3,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-enum AssetDownload {
+pub(crate) enum AssetDownload {
     All,
     OnDemand,
 }
@@ -22,24 +22,24 @@ enum AssetDownload {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Profile {
-    endpoint: String,
-    bucket: String,
-    region: String,
-    prefix: String,
-    access_key_id: String,
-    secret_access_key: String,
+    pub(crate) endpoint: String,
+    pub(crate) bucket: String,
+    pub(crate) region: String,
+    pub(crate) prefix: String,
+    pub(crate) access_key_id: String,
+    pub(crate) secret_access_key: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    mode: Option<Mode>,
+    pub(crate) mode: Option<Mode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    timeout: Option<u64>,
+    pub(crate) timeout: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    tls_verify: Option<bool>,
+    pub(crate) tls_verify: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    force_path_style: Option<bool>,
+    pub(crate) force_path_style: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    concurrency: Option<u64>,
+    pub(crate) concurrency: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    asset_download: Option<AssetDownload>,
+    pub(crate) asset_download: Option<AssetDownload>,
 }
 
 impl Profile {

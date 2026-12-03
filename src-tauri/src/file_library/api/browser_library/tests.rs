@@ -11,7 +11,7 @@ fn fixture() -> (tempfile::TempDir, Arc<Service>, Router) {
     fs::create_dir(&public).unwrap();
     fs::write(public.join("index.html"), "<html><head></head></html>").unwrap();
     fs::write(public.join("login.html"), "login").unwrap();
-    let web = web::Web::open(public, PASSWORD, false).unwrap();
+    let web = web::Web::open(public.clone(), PASSWORD, false).unwrap();
     let root = dir.path().join("notes");
     let state = Service::open(root, Some(TOKEN), None, Some(web)).unwrap();
     let app = super::super::router(state.clone());
@@ -589,7 +589,7 @@ async fn account_routes_require_the_unlocked_browser_and_a_private_config_direct
     fs::create_dir(&public).unwrap();
     fs::write(public.join("index.html"), "<html><head></head></html>").unwrap();
     fs::write(public.join("login.html"), "login").unwrap();
-    let web = web::Web::open(public, PASSWORD, false).unwrap();
+    let web = web::Web::open(public.clone(), PASSWORD, false).unwrap();
     let root = dir.path().join("notes");
     let mut state = Service::open(root.clone(), None, None, Some(web)).unwrap();
     let app = super::super::router(state.clone());
@@ -624,7 +624,7 @@ async fn sync_settings_live_in_the_private_config_directory() {
     fs::create_dir(&public).unwrap();
     fs::write(public.join("index.html"), "<html><head></head></html>").unwrap();
     fs::write(public.join("login.html"), "login").unwrap();
-    let web = web::Web::open(public, PASSWORD, false).unwrap();
+    let web = web::Web::open(public.clone(), PASSWORD, false).unwrap();
     let root = dir.path().join("notes");
     let mut state = Service::open(root.clone(), None, None, Some(web)).unwrap();
     let config = super::super::config_dir(dir.path().join("config"), &root).unwrap();
@@ -657,10 +657,20 @@ async fn sync_settings_live_in_the_private_config_directory() {
     let (_, _, body) = call(&app, "GET", "/api/web/sync/schedule", &cookie, json!(null)).await;
     assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap()["interval"], 10);
 
-    // 没有同步程序时说明原因，而不是悄悄失败
-    let (status, _, body) = call(&app, "POST", "/api/web/sync", &cookie, json!({})).await;
+    // 原生 Rust 同步引擎已内置，配置目录就绪即可同步
+    let (status, _, body) = call(&app, "GET", "/api/web/sync", &cookie, json!(null)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(serde_json::from_slice::<serde_json::Value>(&body).unwrap()["unavailable"].is_null());
+
+    // 没有配置目录时说明原因，而不是悄悄失败
+    let mut no_config = Service::open(root.clone(), None, None, Some(web::Web::open(public, PASSWORD, false).unwrap())).unwrap();
+    Arc::get_mut(&mut no_config).unwrap().sync =
+        Some(server_sync::ServerSync::open(None, &root).unwrap());
+    let no_config_app = super::super::router(no_config);
+    let no_config_cookie = login(&no_config_app).await;
+    let (status, _, body) = call(&no_config_app, "POST", "/api/web/sync", &no_config_cookie, json!({})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(String::from_utf8(body).unwrap().contains("QINGYU_SYNC_WORKER"));
+    assert!(String::from_utf8(body).unwrap().contains("QINGYU_CONFIG_DIR"));
 }
 
 #[tokio::test]

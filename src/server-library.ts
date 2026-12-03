@@ -56,6 +56,9 @@ export class ServerLibrary {
     if (typeof value !== 'string') throw new Error('历史版本正文无效');
     return value;
   }
+  async noteRelations(id: string): Promise<{ linked: unknown[]; mentions: unknown[] }> {
+    return requestJson(`/notes/${encodeURIComponent(id)}/relations`) as Promise<{ linked: unknown[]; mentions: unknown[] }>;
+  }
   restoreNoteVersion(id: string, revision: string) {
     return request('/commands', { kind: 'restoreNoteVersion', id, revision, version: this.versions[id] });
   }
