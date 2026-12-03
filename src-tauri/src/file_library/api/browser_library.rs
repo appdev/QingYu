@@ -132,7 +132,11 @@ fn library_version(store: &DiskLibrary) -> ApiResult<String> {
     ))
 }
 
-fn view_with_note(store: &DiskLibrary, note_id: Option<String>) -> ApiResult<Json<serde_json::Value>> {
+fn view_with_note(
+    store: &DiskLibrary,
+    note_id: Option<String>,
+    created: Option<bool>,
+) -> ApiResult<Json<serde_json::Value>> {
     let versions: std::collections::BTreeMap<_, _> = store
         .data
         .notes
@@ -145,11 +149,14 @@ fn view_with_note(store: &DiskLibrary, note_id: Option<String>) -> ApiResult<Jso
     if let Some(id) = note_id {
         payload["noteId"] = json!(id);
     }
+    if let Some(flag) = created {
+        payload["created"] = json!(flag);
+    }
     Ok(Json(payload))
 }
 
 fn view(store: &DiskLibrary) -> ApiResult<Json<serde_json::Value>> {
-    view_with_note(store, None)
+    view_with_note(store, None, None)
 }
 
 async fn snapshot(State(state): State<Arc<Service>>) -> ApiResult<Json<serde_json::Value>> {
@@ -240,6 +247,28 @@ enum Command {
         stem: String,
         #[serde(default)]
         now_ms: Option<f64>,
+    },
+    OpenToday {
+        #[serde(default)]
+        today_folder: String,
+        date_key: String,
+        title: String,
+        #[serde(default)]
+        long_title: String,
+        day_start_ms: f64,
+        day_end_ms: f64,
+        #[serde(default)]
+        now_ms: Option<f64>,
+    },
+    RenameNote {
+        id: String,
+        version: String,
+        title: String,
+    },
+    ConfirmTitle {
+        id: String,
+        version: String,
+        source: String,
     },
     EditTitle {
         version: String,
@@ -367,6 +396,7 @@ async fn change(
     let command = payload(body)?;
     with_store(state, move |store| {
         let mut created_note_id = None;
+        let mut created_flag = None;
         match command {
             Command::CreateNote {
                 id,
@@ -451,6 +481,56 @@ async fn change(
                         source,
                         stem,
                         now_ms,
+                    })
+                    .map_err(library_error)?;
+                created_note_id = outcome.note_id;
+                created_flag = outcome.created;
+            }
+            Command::OpenToday {
+                today_folder,
+                date_key,
+                title,
+                long_title,
+                day_start_ms,
+                day_end_ms,
+                now_ms,
+            } => {
+                validate_input(Some(&title), "")?;
+                let outcome = store
+                    .apply_note_command(NoteCommand::OpenToday {
+                        today_folder,
+                        date_key,
+                        title,
+                        long_title,
+                        day_start_ms,
+                        day_end_ms,
+                        now_ms,
+                        activate: false,
+                    })
+                    .map_err(library_error)?;
+                created_note_id = outcome.note_id;
+                created_flag = outcome.created;
+            }
+            Command::RenameNote { id, version, title } => {
+                library_changed(store, &version)?;
+                validate_input(Some(&title), "")?;
+                let outcome = store
+                    .apply_note_command(NoteCommand::RenameNote { id, title })
+                    .map_err(library_error)?;
+                created_note_id = outcome.note_id;
+            }
+            Command::ConfirmTitle {
+                id,
+                version,
+                source,
+            } => {
+                versioned_note(store, &id, &version)?;
+                validate_input(None, &source)?;
+                let outcome = store
+                    .apply_note_command(NoteCommand::ConfirmTitle {
+                        id,
+                        source,
+                        expected_source: None,
                     })
                     .map_err(library_error)?;
                 created_note_id = outcome.note_id;
@@ -638,7 +718,7 @@ async fn change(
                 store.purge_notes(&ids).map_err(library_error)?;
             }
         }
-        view_with_note(store, created_note_id)
+        view_with_note(store, created_note_id, created_flag)
     })
     .await
 }

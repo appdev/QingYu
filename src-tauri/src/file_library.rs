@@ -50,6 +50,7 @@ pub(crate) mod commands;
 pub(crate) mod external;
 pub(crate) mod folders;
 pub(crate) mod history;
+pub(crate) mod note_links;
 #[cfg(any(feature = "app", feature = "server"))]
 pub(crate) mod remote_image;
 #[cfg_attr(not(feature = "app"), allow(dead_code))]
@@ -2654,6 +2655,7 @@ pub async fn library_command(
     Ok(commands::CommandReply {
         snapshot,
         note_id: outcome.note_id,
+        created: outcome.created,
     })
 }
 

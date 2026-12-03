@@ -1,7 +1,7 @@
 import { formatLabel, translatedLabel } from './ui-language';
 import type { Folder, Library, Note, NoteShare, NoteVersion } from './notebook';
 
-export type ServerSnapshot = { folders: Folder[]; notes: Note[]; versions: Record<string, string>; version: string; trashedFolders?: string[]; noteId?: string };
+export type ServerSnapshot = { folders: Folder[]; notes: Note[]; versions: Record<string, string>; version: string; trashedFolders?: string[]; noteId?: string; created?: boolean };
 /** 和 App 移动端相同的文件夹操作，由部署端用同一个 DiskLibrary 执行。 */
 export type ServerFolderAction = 'duplicate' | 'move-to-folder' | 'trash-local' | 'restore-folder';
 const endpoint = '/api/web';
@@ -122,6 +122,20 @@ export class ServerLibrary {
   }
   createMemo(source: string, stem: string, nowMs: number) {
     return request('/commands', { kind: 'createMemo', source, stem, nowMs });
+  }
+  openToday(args: { todayFolder: string; dateKey: string; title: string; longTitle: string; dayStartMs: number; dayEndMs: number; nowMs: number }) {
+    return request('/commands', { kind: 'openToday', ...args });
+  }
+  async renameNote(id: string, title: string) {
+    const snapshot = await request('/commands', { kind: 'renameNote', id, version: this.version, title });
+    const updated = snapshot.notes.find(note => note.id === id);
+    if (updated) this.clearDraft(id, updated.source);
+    return snapshot;
+  }
+  async confirmTitle(id: string, source: string) {
+    const snapshot = await request('/commands', { kind: 'confirmTitle', id, version: this.versions[id], source });
+    this.clearDraft(id, source);
+    return snapshot;
   }
   createFolder(parentId: string, name: string) { return request('/commands', { kind: 'createFolder', parentId, name }); }
   folder(action: 'rename' | 'move', id: string, value: string) {
