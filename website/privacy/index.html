@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>隐私政策 · 轻羽 QingYu</title>
+  <meta name="description" content="轻羽收集哪些数据、如何加密存储、与哪些第三方共享，以及你如何查阅、更正、删除数据和注销账号。">
+  <meta name="theme-color" content="#fbf8f3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141210" media="(prefers-color-scheme: dark)">
+  <link rel="icon" type="image/png" href="/site/favicon.png">
+  <link rel="apple-touch-icon" href="/site/apple-touch-icon.png">
+  <link rel="canonical" href="https://qynotes.com/privacy/">
+  <link rel="alternate" hreflang="zh-CN" href="https://qynotes.com/privacy/">
+  <link rel="alternate" hreflang="en" href="https://qynotes.com/en/privacy/">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="轻羽 QingYu">
+  <meta property="og:url" content="https://qynotes.com/privacy/">
+  <meta property="og:title" content="隐私政策 · 轻羽 QingYu">
+  <meta property="og:description" content="轻羽收集哪些数据、如何加密存储、与哪些第三方共享，以及你如何查阅、更正、删除数据和注销账号。">
+  <meta property="og:image" content="https://qynotes.com/site/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://qynotes.com/site/og.png">
+  <link rel="stylesheet" href="/site/site.css">
+  <link rel="stylesheet" href="/site/legal.css">
+</head>
+<body>
+
+<header class="nav scrolled">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/site/icon.webp" alt="">轻羽</a>
+    <div class="nav-right">
+      <a class="lang" href="/en/privacy/" hreflang="en" lang="en">English</a>
+      <a class="lang" href="/login">登录</a>
+      <a class="button primary-button" href="/#download">下载</a>
+    </div>
+  </div>
+</header>
+
+<main class="legal-page">
+  <h1>隐私政策</h1>
+  <p class="updated">生效日期：2026 年 12 月 3 日</p>
+
+  <div class="summary">
+    <p><strong>简要说明：</strong>不注册账号时，你的笔记只在你自己的设备上，我们收不到任何笔记内容。开启轻羽云后，笔记在本机加密再上传，我们只能看到密文。我们只收集提供服务必需的少量信息，不出售个人信息，不投放广告，也不用你的笔记训练模型。</p>
+  </div>
+
+  <nav class="contents" aria-label="目录">
+    <strong>目录</strong>
+    <ul>
+      <li><a href="#scope">1. 适用范围</a></li>
+      <li><a href="#collect">2. 我们收集哪些数据</a></li>
+      <li><a href="#use">3. 数据的用途</a></li>
+      <li><a href="#storage">4. 数据如何存储与保护</a></li>
+      <li><a href="#share">5. 与第三方共享</a></li>
+      <li><a href="#rights">6. 你的权利：查阅、更正、删除与注销</a></li>
+      <li><a href="#retention">7. 保存期限</a></li>
+      <li><a href="#children">8. 未成年人</a></li>
+      <li><a href="#changes">9. 政策变更</a></li>
+      <li><a href="#contact">10. 联系我们</a></li>
+    </ul>
+  </nav>
+
+  <section id="scope">
+    <h2>1. 适用范围</h2>
+    <p>本政策说明轻羽开发者（下称「我们」）在你使用轻羽应用、轻羽云和 qynotes.com 网站时如何处理你的个人信息。使用 Docker 自托管版时，数据存放在你自己的服务器上，由你自行负责，本政策只适用于其中由我们提供的部分（如匿名使用统计）。</p>
+  </section>
+
+  <section id="collect">
+    <h2>2. 我们收集哪些数据</h2>
+    <h3>2.1 不登录使用应用</h3>
+    <ul>
+      <li><strong>笔记内容：不收集。</strong>笔记、图片和附件保存在你选择的本地文件夹里，不会发送给我们。</li>
+      <li><strong>匿名使用统计（可关闭）：</strong>应用启动和常用功能的使用次数（例如新建笔记、打开分享面板），附带应用版本、操作系统、界面语言和设备类型（手机或电脑），以及一个随机生成、经过哈希处理的设备标识。不包含笔记内容、文件名或账号信息。你可以在「设置 → 通用 → 匿名使用统计」中随时关闭。</li>
+      <li><strong>检查更新：</strong>应用会向 GitHub 查询最新版本号。这一请求直接发给 GitHub，适用 GitHub 的隐私政策。</li>
+    </ul>
+    <h3>2.2 注册和使用轻羽账号</h3>
+    <ul>
+      <li><strong>账号信息：</strong>电子邮箱、用户名，以及经过加盐哈希处理的登录密码（我们不保存明文密码）。</li>
+      <li><strong>登录与安全信息：</strong>登录会话、登录时间，以及用于防暴力破解和频率限制的 IP 地址。</li>
+      <li><strong>同步数据：</strong>在你设备上用同步密码加密后的笔记、图片和附件密文，以及文件大小、更新时间等同步所需的元数据。同步密码只保存在你的设备上，不会上传。</li>
+      <li><strong>分享内容：</strong>你主动生成公开链接的笔记或片段。为了让他人能打开链接，分享内容以明文保存。</li>
+      <li><strong>订单信息：</strong>购买的套餐、金额、支付渠道、订单号和支付状态。银行卡号等支付凭据由支付机构处理，我们收不到。</li>
+      <li><strong>工单内容：</strong>你提交工单时填写的文字和附带信息。</li>
+    </ul>
+    <h3>2.3 访问网站</h3>
+    <p>qynotes.com 不使用广告或跨站追踪 Cookie。服务器会记录访问日志（IP 地址、访问时间、请求路径、浏览器信息），用于排查故障和防范攻击。登录后，网站使用必要的 Cookie 或本地存储来保持登录状态。</p>
+  </section>
+
+  <section id="use">
+    <h2>3. 数据的用途</h2>
+    <ul>
+      <li>创建和管理账号，发送邮箱验证码、找回密码等账号通知；</li>
+      <li>在你的设备之间同步加密数据，计算已用存储空间；</li>
+      <li>托管你开启的分享链接；</li>
+      <li>处理订单、退款和工单；</li>
+      <li>防范欺诈、滥用和安全攻击；</li>
+      <li>用匿名统计了解哪些功能常用，改进应用。</li>
+    </ul>
+    <p>我们不会出售你的个人信息，不会用于广告投放或用户画像，也不会把你的笔记用于训练人工智能模型。超出上述用途使用你的信息前，我们会另行征得你的同意。</p>
+  </section>
+
+  <section id="storage">
+    <h2>4. 数据如何存储与保护</h2>
+    <ul>
+      <li><strong>端到端加密：</strong>同步数据在你的设备上用 AES-256-GCM 加密后再上传，密钥由你的同步密码派生，只在你的设备上。我们和存储服务商都无法解密。代价是：如果你忘了同步密码，又没有已解锁的设备，云端数据将无法恢复。</li>
+      <li><strong>传输加密：</strong>应用和网站与服务器之间的通信全部使用 HTTPS（TLS）。</li>
+      <li><strong>访问控制：</strong>登录密码加盐哈希保存；只有维护服务所必需的人员可以访问服务器，相关操作留有审计记录。</li>
+      <li><strong>存储位置：</strong>账号数据保存在我们租用的云服务器上，同步密文保存在 S3 兼容的对象存储中。服务器和存储可能位于你所在国家或地区以外；跨境传输的只有账号信息和密文。</li>
+      <li><strong>安全事件：</strong>如发生个人信息泄露等安全事件，我们会及时采取补救措施，并按法律要求通过邮件或网站公告告知你。</li>
+    </ul>
+  </section>
+
+  <section id="share">
+    <h2>5. 与第三方共享</h2>
+    <p>我们只在提供服务所必需的范围内，与以下服务商共享数据，并要求它们只为此目的处理：</p>
+    <ul>
+      <li><strong>云服务器与对象存储服务商：</strong>托管账号数据库和同步密文；</li>
+      <li><strong>邮件发送服务商：</strong>发送验证码和账号通知，会接收你的邮箱地址和邮件内容；</li>
+      <li><strong>支付机构（微信支付、支付宝、Waffo）：</strong>完成付款和退款，会接收订单号和金额，并由其收集完成支付所需的信息；</li>
+      <li><strong>TelemetryDeck：</strong>接收第 2.1 节所述的匿名使用统计，关闭统计后不再发送。</li>
+    </ul>
+    <p>除此之外，我们只会在以下情况下披露个人信息：取得你的明确同意；法律法规、司法或行政机关依法要求；为保护你、其他用户或公众的人身财产安全所必需。即便依法披露，我们也只能提供密文，无法提供你的笔记明文。</p>
+  </section>
+
+  <section id="rights">
+    <h2>6. 你的权利：查阅、更正、删除与注销</h2>
+    <ul>
+      <li><strong>查阅与导出：</strong>笔记本来就是你设备上的 .md 文件，随时可以查看和复制。账号信息、存储用量和订单可在<a href="https://qynotes.com/account">账号中心</a>查看。</li>
+      <li><strong>更正：</strong>在账号中心修改邮箱、用户名和密码。</li>
+      <li><strong>删除：</strong>在应用中删除笔记后，下次同步时云端对应的密文也会删除；分享链接可随时取消。</li>
+      <li><strong>撤回同意：</strong>在设置中关闭匿名使用统计，或退出轻羽账号、停止使用轻羽云。</li>
+      <li><strong>注销账号：</strong>在账号中心申请注销。注销后，我们会删除你的账号信息、全部云端同步数据、分享内容和登录会话，且无法恢复。依法需要保留的订单和交易记录除外，这些记录仅用于财务和税务目的。本地笔记文件不受影响。</li>
+    </ul>
+    <p>无法通过上述方式自助完成，或希望了解我们持有你的哪些信息时，可以提交工单。我们会在核实身份后 15 个工作日内处理。</p>
+  </section>
+
+  <section id="retention">
+    <h2>7. 保存期限</h2>
+    <ul>
+      <li>账号信息和同步数据：保存到你删除数据或注销账号为止；</li>
+      <li>分享内容：保存到你取消分享或注销账号为止；</li>
+      <li>订单记录：按照适用的法律法规对交易记录的保存要求保存；</li>
+      <li>访问日志和安全日志：仅在排查故障、防范滥用所需的期限内保存，之后删除；</li>
+      <li>工单：保存到问题处理完毕后的合理期限，注销账号时一并删除。</li>
+    </ul>
+  </section>
+
+  <section id="children">
+    <h2>8. 未成年人</h2>
+    <p>轻羽不面向儿童设计。未满 14 周岁的用户请在监护人同意和指导下注册轻羽账号。如果我们发现在未获监护人同意的情况下收集了儿童的个人信息，会尽快删除。监护人也可以通过工单联系我们处理。</p>
+  </section>
+
+  <section id="changes">
+    <h2>9. 政策变更</h2>
+    <p>本政策可能随服务变化而更新，更新后的版本会发布在本页并修改生效日期。如果变更会扩大收集范围或改变数据用途，我们会在生效前通过网站或邮件通知你。</p>
+  </section>
+
+  <section id="contact">
+    <h2>10. 联系我们</h2>
+    <p>对本政策或你的个人信息有任何疑问、意见或投诉，请通过以下方式联系：</p>
+    <ul>
+      <li>工单：<a href="https://qynotes.com/tickets">qynotes.com/tickets</a>（登录后提交）</li>
+      <li>GitHub：<a href="https://github.com/appdev/QingYu/issues" target="_blank" rel="noopener">github.com/appdev/QingYu/issues</a>（请勿在公开 Issue 中留下个人信息）</li>
+    </ul>
+    <p>服务条款见<a href="/terms/">这里</a>。</p>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="about">
+      <a class="brand" href="/"><img src="/site/icon.webp" alt="">轻羽 QingYu</a>
+      <p>本地优先的 Markdown 笔记应用。笔记存成普通的 .md 文件，放在你自己的硬盘上。</p>
+    </div>
+    <div>
+      <h4>产品</h4>
+      <ul>
+        <li><a href="/#features">功能</a></li>
+        <li><a href="/#download">下载</a></li>
+        <li><a href="https://github.com/appdev/QingYu/releases" target="_blank" rel="noopener">更新日志</a></li>
+        <li><a href="https://github.com/appdev/QingYu" target="_blank" rel="noopener">GitHub 源码</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>账号</h4>
+      <ul>
+        <li><a href="https://qynotes.com/login">登录</a></li>
+        <li><a href="https://qynotes.com/account">账号中心</a></li>
+        <li><a href="https://qynotes.com/tickets">联系支持</a></li>
+        <li><a href="https://github.com/appdev/QingYu/issues" target="_blank" rel="noopener">反馈问题</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>法律</h4>
+      <ul>
+        <li><a href="/terms/">服务条款</a></li>
+        <li><a href="/privacy/" aria-current="page">隐私政策</a></li>
+        <li><a href="https://github.com/appdev/QingYu/blob/main/LICENSE" target="_blank" rel="noopener">GPL-3.0 许可证</a></li>
+      </ul>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>
