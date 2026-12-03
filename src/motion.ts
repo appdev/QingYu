@@ -5,14 +5,14 @@ import { createSpring, SPRINGS, springFrom, type Spring, type SpringConfig } fro
 
 export { createSpring, SPRINGS, springFrom, type Spring, type SpringConfig };
 
-/** 时长档位（毫秒）。悬停离开比进入快，切换和展开略长，提示最长。 */
+/** 时长档位（毫秒），和 theme.css 的 --motion-* 一致。悬停离开比进入快，切换和展开略长，淡入淡出最长。 */
 export const DURATION = {
   hoverIn: 160,
   hoverOut: 120,
   press: 120,
   switch: 150,
   expand: 180,
-  toast: 200,
+  fade: 200,
 } as const;
 
 /** 和 CSS 的 `ease` 相同。 */

@@ -3,7 +3,7 @@
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box;
   height: 28px; min-width: 0; padding: 0 12px; border: 0; border-radius: 10px;
   font: 600 13px/1 var(--font); white-space: nowrap; cursor: default;
-  transition: transform .12s ease-out, background-color .12s ease-out, color .12s ease-out;
+  transition: transform var(--motion-press) ease-out, background-color var(--motion-press) ease-out, color var(--motion-press) ease-out;
 }
 :is(.button, .primary-button, .secondary-button, .quiet-button):focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 :is(.button, .primary-button, .secondary-button, .quiet-button):not(:disabled):active { transform: scale(.97); }

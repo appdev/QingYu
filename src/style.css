@@ -24,7 +24,7 @@
   position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .glass-button > .web-glass-frost { transition: scale 120ms ease-out; }
+  .glass-button > .web-glass-frost { transition: scale var(--motion-press) ease-out; }
   .glass-button:active > .web-glass-frost { scale: .96; }
 }
 @media (prefers-reduced-transparency: reduce) {
@@ -71,8 +71,10 @@ h1#note-title:not(:has(#rename-note)) { display: none; }
 #note-location { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--muted); }
 .note-navigation { display: none; }
 h1#note-title:has(#rename-note) + #note-location { display: none; }
-.icon-button { display: grid; place-items: center; width: 20px; height: 20px; flex-shrink: 0; border: 0; background: transparent; padding: 0; border-radius: 3px; color: var(--muted); cursor: pointer; transition: color .12s ease-out; position: relative; }
+.icon-button { display: grid; place-items: center; width: 20px; height: 20px; flex-shrink: 0; border: 0; background: transparent; padding: 0; border-radius: 3px; color: var(--muted); cursor: pointer; transition: color var(--motion-hover-out) ease-out, background-color var(--motion-hover-out) ease-out; position: relative; }
 .icon-button::before { content: ''; position: absolute; inset: -4px; }
+/* 悬停进入比离开慢一点：移上去时有个过程，移开时马上收起。 */
+@media (hover: hover) and (pointer: fine) { .icon-button:hover { transition-duration: var(--motion-hover-in); } }
 .icon-button svg { width: 20px; height: 20px; display: block; }
 .icon-button[aria-pressed='true'], .icon-button[aria-expanded='true'] { color: var(--brand); }
 #workspace { display: flex; min-height: 0; flex: 1; }
@@ -252,7 +254,7 @@ body.keyboard-open .mobile-tools { padding-bottom: 5px; }
 .quick-open {
   left: 50%; top: 72px; translate: -50% 0; width: min(600px, calc(100vw - 32px));
   max-height: calc(100dvh - 88px); overflow: hidden; border-radius: 16px;
-  animation: quick-open-in .15s ease-out;
+  animation: quick-open-in var(--motion-switch) ease-out;
 }
 .quick-open:popover-open { display: flex; flex-direction: column; }
 @keyframes quick-open-in { from { opacity: 0; translate: -50% -10px; } }
@@ -329,7 +331,7 @@ html[data-mobile] :is(input, textarea, [contenteditable]:not([contenteditable=fa
 .share-tabs button {
   flex: 1 1 0; min-width: 0; height: 24px; padding: 0 10px; border: 0; border-radius: 999px;
   background: transparent; color: var(--muted); font-size: 14px; font-weight: 500; text-align: center;
-  white-space: nowrap; transition: color .2s;
+  white-space: nowrap; transition: color var(--motion-fade);
 }
 .share-tabs button[aria-selected=true] { color: var(--ink); }
 .share-tabs:not([data-tab-indicator]) button[aria-selected=true] {
@@ -486,7 +488,7 @@ html[data-mobile] :is(input, textarea, [contenteditable]:not([contenteditable=fa
   display: inline-flex; align-items: center; gap: 5px; min-height: 24px; padding: 0 9px;
   border: 0; border-radius: 999px; background: color-mix(in srgb, var(--ink) 6%, transparent);
   color: var(--muted); font-family: inherit; font-size: 11px; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer;
-  transition: background-color .15s ease, opacity .2s ease;
+  transition: background-color var(--motion-switch) ease, opacity var(--motion-fade) ease;
 }
 #note-share-marker[hidden] { display: none; }
 #note-share-marker svg { flex: none; width: 11px; height: 11px; stroke-width: 2.25; }

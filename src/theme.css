@@ -8,6 +8,14 @@
   --navigation-duration: 280ms;
   --editor-leading: 1.64;
   --navigation-easing: cubic-bezier(.22, .61, .36, 1);
+  /* 和 src/motion.ts 的 DURATION 一致。按下、悬停离开最快，切换、悬停进入稍慢，展开和淡入淡出最长。 */
+  --motion-press: 120ms;
+  --motion-hover-out: 120ms;
+  --motion-switch: 150ms;
+  --motion-hover-in: 160ms;
+  --motion-expand: 180ms;
+  --motion-fade: 200ms;
+  --motion-ease: cubic-bezier(.25, .1, .25, 1);
   --font: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --code-font: ui-monospace, "SF Mono", Menlo, monospace;
   font-family: var(--font);

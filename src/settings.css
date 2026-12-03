@@ -410,7 +410,7 @@
   width: min(420px, calc(100vw - 40px));
   border-radius: 34px; background: var(--settings-sheet); box-shadow: 0 24px 72px var(--shadow-modal);
   max-height: calc(var(--client-viewport-height, 100dvh) - var(--safe-area-top) - 40px);
-  transition: opacity .2s ease-out, transform .28s cubic-bezier(.2, .9, .3, 1), display .28s allow-discrete, overlay .28s allow-discrete;
+  transition: opacity var(--motion-fade) ease-out, transform .28s cubic-bezier(.2, .9, .3, 1), display .28s allow-discrete, overlay .28s allow-discrete;
 }
 .settings-mobile .client-sign-in[open] { opacity: 1; transform: none; }
 .settings-mobile .client-sign-in:not([open]) { opacity: 0; transform: scale(.96); }
