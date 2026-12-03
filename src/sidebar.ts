@@ -270,9 +270,16 @@ export function createSidebar(getBook: () => Notebook, actions: {
     for (const property of ['width', '--folder-width', '--notes-width']) library.style.removeProperty(property);
     folderPane.style.removeProperty('width'); folderPane.style.removeProperty('display');
   };
+  // 切换布局时会换位置的元素：切换按钮和文件夹工具栏会换到另一栏，标题会因为让出红绿灯的位置而左右挪，
+  // 文件夹列表会因为工具栏被拿走往上跳。不处理的话它们第一帧就瞬间跳过去，再跟着整栏一起移动，看起来就是一闪。
+  // 工具栏在两栏里的对齐方式不同，要跟踪里面的每个按钮，而不是工具栏本身。
+  const slideFollowers = () => [toggle, ...folderToolbar.children, $('.notes-summary'), $('#folder-list'), services,
+    ...$('#document-column .titlebar').children].filter((element): element is HTMLElement => element instanceof HTMLElement);
   function prepareSidebarSlide() {
     const before = shell.dataset.sidebar;
     const widths = { folders: folderPane.offsetWidth, notes: notesPane.offsetWidth, library: library.offsetWidth };
+    // 记下切换前（含上一次动画走到一半时）各元素在屏幕上的位置。
+    const origins = new Map(slideFollowers().map(element => [element, element.getBoundingClientRect()]));
     // 上一次还没走完又点了一下：记下这一栏现在露出多少，新动画从这里接着走，不跳回起点。
     const running = slide && { pane: slide.pane, shown: 1 + parseFloat(getComputedStyle(slide.element).marginLeft) / slide.width };
     endSlide();
@@ -302,6 +309,24 @@ export function createSidebar(getBook: () => Notebook, actions: {
         // 外层侧栏的宽度和文件夹栏露出的部分同步变化。
         const notes = notesPane.offsetWidth;
         animations.push(library.animate([{ width: `${notes + width * from}px` }, { width: `${notes + width * to}px` }], timing));
+      }
+      // FLIP：布局已经是切换后的样子，整栏的位移动画也已经停在起点，这时量到的就是元素在起点的自然位置。
+      // 用反向位移把它们放回原来的位置，再和整栏用同一条缓动收回到 0：自然位置和补偿量都随露出比例线性变化，
+      // 两者相加就是从原位直线走到新位，切换按钮这类前后位置相同的元素看起来全程不动。
+      const followers = slideFollowers();
+      for (const follower of followers) {
+        if (followers.some(other => other !== follower && other.contains(follower))) continue;
+        const origin = origins.get(follower);
+        if (!origin?.width) continue; // 之前没显示出来的，没有原位置可回
+        const measured = follower.getBoundingClientRect();
+        if (!measured.width) continue; // 切换后藏起来了
+        const dx = origin.left - measured.left;
+        const dy = origin.top - measured.top;
+        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+        const start = `translate(${dx}px, ${dy}px)`;
+        // 跟着收起的那一栏走掉的内容保持原样就好，不必再往新位置挪。
+        const end = hiding && element.contains(follower) ? start : 'translate(0px, 0px)';
+        animations.push(follower.animate([{ transform: start }, { transform: end }], { ...timing, composite: 'add' }));
       }
       const current: Slide = slide = { pane, element, width, animations };
       void animations[0].finished.then(() => { if (slide === current) endSlide(); }, () => undefined);
