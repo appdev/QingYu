@@ -66,9 +66,14 @@ describe('cross-note features in slim mode', () => {
         ({ id, source: bodies[id], updatedAt: 1, readOnly: false, byteLen: bodies[id].length }));
       if (cmd === 'library_read_note') return { source: bodies[args.noteId as string], updatedAt: 1, readOnly: false, byteLen: 1 };
       if (cmd === 'library_text_search') return [{ id: 'other', lines: ['别的内容'], more: 0 }];
-      if (cmd === 'library_commit') {
+      if (cmd === 'library_commit' || cmd === 'library_command') {
         commits.push(args);
-        return { root: '/vault', revision: 2, trashed_folders: [], library: args.next };
+        return { root: '/vault', revision: 2, trashed_folders: [], library: args.next ?? { version: 1, activeId: 'target', folders: [{ id: 'default', name: '备忘录' }], notes: [
+          slimNote('target', bodies.target, true, { title: '目标笔记', filename: '目标笔记.md', path: '目标笔记.md' }),
+          slimNote('linker', bodies.linker, false, { previewTitle: '引用方' }),
+          slimNote('mention', bodies.mention, false, { previewTitle: '提及方' }),
+          slimNote('other', bodies.other, false, { previewTitle: '无关' }),
+        ] } };
       }
       throw new Error(`unexpected command: ${cmd}`);
     });
@@ -88,17 +93,12 @@ describe('cross-note features in slim mode', () => {
     expect(book.data.notes.filter(note => note.sourceLoaded === false).map(note => note.id)).toEqual(['linker', 'mention', 'other']);
   });
 
-  it('retargets links in unloaded notes when a note is renamed and leaves untouched notes unloaded', async () => {
+  it('delegates confirmed title rename to Rust library_command without loading unloaded notes into JS', async () => {
     const book = new Notebook('');
     await book.openFiles();
     await book.save('# 新标题\n\n正文', 'target', undefined, true);
-    const next = commits.at(-1)!.next as { notes: Note[] };
-    const linker = next.notes.find(note => note.id === 'linker')!;
-    expect(linker.sourceLoaded).toBe(true);
-    expect(linker.source).toBe('# 引用方\n\n见 [[备忘录/新标题]]');
-    expect(next.notes.find(note => note.id === 'other')).toMatchObject({ source: '', sourceLoaded: false });
-    const candidates = invokeMock.mock.calls.find(([cmd]) => cmd === 'library_link_candidates')![1];
-    expect(candidates).toMatchObject({ linkNames: expect.arrayContaining(['目标笔记', '备忘录/目标笔记']), needles: ['.md'] });
+    expect(commits.at(-1)).toMatchObject({ command: { kind: 'confirmTitle', id: 'target', source: '# 新标题\n\n正文' }, slim: true });
+    expect(invokeMock.mock.calls.some(([cmd]) => cmd === 'library_link_candidates' || cmd === 'library_read_notes')).toBe(false);
   });
 
   it('sends ⌘P body search to Rust with the memo folder excluded', async () => {
@@ -108,12 +108,12 @@ describe('cross-note features in slim mode', () => {
     expect(invokeMock).toHaveBeenLastCalledWith('library_text_search', { root: '/vault', query: '别的', excludeIds: ['target'], excludeFolderId: 'memos', limit: 9 });
   });
 
-  it('reads an unloaded note before renaming it so the first heading changes too', async () => {
+  it('renames an unloaded note via a single Rust library_command without pre-reading its body', async () => {
     const book = new Notebook('');
     await book.openFiles();
     await book.renameNote('other', '新名字');
-    const renamed = (commits.at(-1)!.next as { notes: Note[] }).notes.find(note => note.id === 'other')!;
-    expect(renamed).toMatchObject({ source: '# 新名字\n\n别的内容', sourceLoaded: true, title: '新名字' });
+    expect(commits.at(-1)).toMatchObject({ command: { kind: 'renameNote', id: 'other', title: '新名字' }, slim: true });
+    expect(invokeMock.mock.calls.some(([cmd]) => cmd === 'library_read_note')).toBe(false);
   });
 
   it('drops bodies again when a command answers with a full snapshot', async () => {
@@ -123,7 +123,7 @@ describe('cross-note features in slim mode', () => {
       notes: Object.entries(bodies).map(([id, source]) => ({ id, folderId: 'default', source, createdAt: 1, updatedAt: 1 })) };
     const slimReply = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) =>
-      cmd === 'library_commit' ? { root: '/vault', revision: 3, trashed_folders: [], library: full } : slimReply(cmd, args));
+      cmd === 'library_command' ? { root: '/vault', revision: 3, trashed_folders: [], library: full } : slimReply(cmd, args));
     await book.renameNote('target', '目标笔记二');
     expect(book.revision).toBe(3);
     expect(book.data.notes.filter(note => note.sourceLoaded !== false).map(note => note.id)).toEqual(['target']);
