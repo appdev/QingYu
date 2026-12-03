@@ -14,7 +14,7 @@ it('syncs text/Markdown files as attachments only inside the managed resource di
 });
 
 it('resolves a note-relative pending attachment and shares one lookup per library revision', async () => {
-  const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '');
+  const book = new Notebook('');
   book.current.path = '项目/说明.md';
   book.data.sync = { target: 'test', version: 2, placeholderCount: 1, state: {
     deviceId: 'test', vaultId: 'test', baseline: null, hashCache: {},

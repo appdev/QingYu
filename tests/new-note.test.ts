@@ -18,7 +18,7 @@ beforeEach(() => {
 afterEach(() => { document.body.replaceChildren(); });
 
 function sidebar(blank: boolean) {
-  const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# 已有笔记');
+  const book = new Notebook('# 已有笔记');
   const create = vi.fn(async () => true), focusEditor = vi.fn();
   createSidebar(() => book, { async select() { return true; }, create, focusEditor, blankNote: () => blank, async save() { return true; }, reload() {}, error: vi.fn() });
   return { create, focusEditor };

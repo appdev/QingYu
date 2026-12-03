@@ -79,7 +79,7 @@ it('finishes rapid same-directory requests in order, including reopening the pre
 });
 
 it('preserves the old snapshot when a switch fails and cancels delayed saves captured before a successful switch', async () => {
-  const book = new Notebook({ getItem: () => null, setItem: () => {} }, '');
+  const book = new Notebook('');
   vi.mocked(invoke).mockResolvedValueOnce({ library: structuredClone(disk), root: '/Downloads', revision: 1 });
   await book.attachExternal(); const before = JSON.stringify(book.data);
   vi.mocked(invoke).mockRejectedValueOnce('destination removed');
@@ -167,7 +167,7 @@ it('recovers a quit request received before document listeners were ready', asyn
 });
 
 it('attaches only its own native snapshot and never enrols the document in S3 or localStorage', async () => {
-  const storage = { getItem: () => null, setItem: vi.fn() }, book = new Notebook(storage, '');
+  const book = new Notebook('');
   vi.mocked(invoke).mockResolvedValueOnce({ library: structuredClone(disk), root: '/Downloads', revision: 1 });
   await book.attachExternal(); expect(invoke).toHaveBeenLastCalledWith('workspace_snapshot');
   vi.mocked(invoke).mockImplementation(async (command, args) => {
@@ -180,5 +180,4 @@ it('attaches only its own native snapshot and never enrols the document in S3 or
   await expect(book.readSyncAssets()).rejects.toThrow('不在 S3');
   await expect(book.commitSync(book.data, {} as any, book.data)).rejects.toThrow('不在 S3');
   await book.reload(); expect(invoke).toHaveBeenLastCalledWith('workspace_reconcile', expect.objectContaining({ root: '/Downloads' }));
-  expect(storage.setItem).not.toHaveBeenCalled();
 });

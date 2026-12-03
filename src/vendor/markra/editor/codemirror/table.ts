@@ -322,6 +322,8 @@ interface TablePreview {
 }
 
 interface TableEditingSession {
+  // 点进单元格后整格显示 Markdown 原文，在同一格里继续点击不收起。
+  readonly cellSource?: boolean;
   readonly column: number;
   readonly header: boolean;
   readonly inlineSourceVisible: boolean;
@@ -1587,6 +1589,54 @@ function syncVisualTableCell(
   }
 }
 
+function visualTableTextOffsetAtPoint(cell: HTMLTableCellElement, x: number, y: number) {
+  const document = cell.ownerDocument;
+  let node: Node | null = null;
+  let offset = 0;
+  const position = document.caretPositionFromPoint?.(x, y);
+  if (position) {
+    node = position.offsetNode;
+    offset = position.offset;
+  } else {
+    const range = document.caretRangeFromPoint?.(x, y);
+    if (range) {
+      node = range.startContainer;
+      offset = range.startOffset;
+    }
+  }
+  if (!node || !cell.contains(node)) return null;
+  const range = document.createRange();
+  range.selectNodeContents(cell);
+  range.setEnd(node, offset);
+  return range.toString().replaceAll(TABLE_CARET_PLACEHOLDER, "").length;
+}
+
+// 渲染后的文字是原文去掉标记后的子序列，按顺序对上字符就能把光标换算到原文里。
+export function visualTableSourceOffset(source: string, rendered: string, offset: number) {
+  if (offset <= 0) return Math.max(0, rendered ? source.indexOf(rendered[0]!) : 0);
+  let matched = 0;
+  for (let index = 0; index < source.length; index += 1) {
+    if (source[index] !== rendered[matched]) continue;
+    matched += 1;
+    if (matched >= offset) return index + 1;
+  }
+  return source.length;
+}
+
+// 点进单元格时整格换成 Markdown 原文（比如加粗显示成 **文字**），
+// 光标落在点中的那个字旁边。纯文字的格子不用切换。
+function revealVisualTableCellSource(cell: HTMLTableCellElement, x: number, y: number) {
+  if (cell.hasAttribute("data-table-check")) return false;
+  const source = visualTableCellSource(cell);
+  const rendered = (cell.textContent ?? "").replaceAll(TABLE_CARET_PLACEHOLDER, "");
+  const plain = rendered.replace(/[\r\n]+/gu, " ").replace(/(\\*)\|/gu, "$1$1\\|").trim();
+  if (!source || source === plain) return false;
+  const offset = visualTableTextOffsetAtPoint(cell, x, y) ?? rendered.length;
+  cell.textContent = source;
+  placeVisualTableCellCaret(cell, visualTableSourceOffset(source, rendered, offset));
+  return true;
+}
+
 function revealVisualTableInlineSource(
   cell: HTMLTableCellElement,
   element: HTMLElement,
@@ -1864,6 +1914,31 @@ function appendCell(
       return;
     }
     if (event.ctrlKey) return;
+    const current = tableEditingSessions.get(view);
+    const showingSource = current?.inlineSourceVisible &&
+      current.tableFrom === getPreview().from &&
+      current.row === rowIndex &&
+      current.column === columnIndex &&
+      current.header === header;
+    if (
+      !showingSource &&
+      !view.state.readOnly &&
+      !view.compositionStarted &&
+      event.detail === 1 &&
+      !event.metaKey && !event.shiftKey && !event.altKey &&
+      !cell.ownerDocument.documentElement.hasAttribute("data-mobile") &&
+      revealVisualTableCellSource(cell, event.clientX, event.clientY)
+    ) {
+      tableEditingSessions.set(view, {
+        cellSource: true,
+        column: columnIndex,
+        header,
+        inlineSourceVisible: true,
+        row: rowIndex,
+        tableFrom: getPreview().from,
+      });
+      event.preventDefault();
+    }
     event.stopPropagation();
   });
   cell.addEventListener("click", event => {
@@ -2133,6 +2208,7 @@ class TableWidget extends WidgetType {
           `[data-table-header="${String(session.header)}"]`,
       );
       if (!cell) return;
+      if (session.cellSource && target && cell.contains(target)) return;
       const activeSource = cell.querySelector<HTMLElement>(
         "[data-markra-table-math-source]",
       );

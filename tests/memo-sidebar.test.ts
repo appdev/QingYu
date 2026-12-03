@@ -14,7 +14,7 @@ vi.hoisted(() => {
 
 function testBook(root?: string) {
   const storage = new Map<string, string>();
-  const book = new Notebook({ getItem: key => storage.get(key) ?? null, setItem: (key, value) => { storage.set(key, value); } }, '# 普通笔记');
+  const book = new Notebook('# 普通笔记');
   if (root) vi.spyOn(book, 'root', 'get').mockReturnValue(root);
   return book;
 }
@@ -254,7 +254,7 @@ it('places Jots above the folder group and keeps saved jots out of the note list
   vi.stubGlobal('CSS', { escape: (value: string) => value });
   document.body.innerHTML = readFileSync('index.html', 'utf8').match(/<body[^>]*>([\s\S]*)<\/body>/)![1];
   const storage = new Map<string, string>();
-  const book = new Notebook({ getItem: key => storage.get(key) ?? null, setItem: (key, value) => { storage.set(key, value); } }, '# 普通笔记');
+  const book = new Notebook('# 普通笔记');
   const jotId = await book.createMemo('带标签的记录 #生活');
   const error = vi.fn();
   const view = createTestMemoView(() => book, { error, changed: () => sidebar.refresh(),

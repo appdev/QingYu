@@ -75,7 +75,7 @@ describe('cross-note features in slim mode', () => {
   });
 
   it('finds links and mentions in unloaded notes without loading them into the library', async () => {
-    const book = new Notebook(memoryStorage(), '');
+    const book = new Notebook('');
     await book.openFiles();
     const target = book.current!;
     const expand = (names: string[], needles: string[]) => book.withLinkCandidates(names, needles, { excludeId: target.id });
@@ -89,7 +89,7 @@ describe('cross-note features in slim mode', () => {
   });
 
   it('retargets links in unloaded notes when a note is renamed and leaves untouched notes unloaded', async () => {
-    const book = new Notebook(memoryStorage(), '');
+    const book = new Notebook('');
     await book.openFiles();
     await book.save('# 新标题\n\n正文', 'target', undefined, true);
     const next = commits.at(-1)!.next as { notes: Note[] };
@@ -102,14 +102,14 @@ describe('cross-note features in slim mode', () => {
   });
 
   it('sends ⌘P body search to Rust with the memo folder excluded', async () => {
-    const book = new Notebook(memoryStorage(), '');
+    const book = new Notebook('');
     await book.openFiles();
     expect(await book.textSearch('别的', ['target'], 'memos', 9)).toEqual([{ id: 'other', lines: ['别的内容'], more: 0 }]);
     expect(invokeMock).toHaveBeenLastCalledWith('library_text_search', { root: '/vault', query: '别的', excludeIds: ['target'], excludeFolderId: 'memos', limit: 9 });
   });
 
   it('reads an unloaded note before renaming it so the first heading changes too', async () => {
-    const book = new Notebook(memoryStorage(), '');
+    const book = new Notebook('');
     await book.openFiles();
     await book.renameNote('other', '新名字');
     const renamed = (commits.at(-1)!.next as { notes: Note[] }).notes.find(note => note.id === 'other')!;
@@ -117,7 +117,7 @@ describe('cross-note features in slim mode', () => {
   });
 
   it('drops bodies again when a command answers with a full snapshot', async () => {
-    const book = new Notebook(memoryStorage(), '');
+    const book = new Notebook('');
     await book.openFiles();
     const full = { version: 1, activeId: 'target', folders: [{ id: 'default', name: '备忘录' }],
       notes: Object.entries(bodies).map(([id, source]) => ({ id, folderId: 'default', source, createdAt: 1, updatedAt: 1 })) };
@@ -131,7 +131,7 @@ describe('cross-note features in slim mode', () => {
   });
 
   it('counts links written with the file name when it differs from the heading', async () => {
-    const book = new Notebook(memoryStorage(), '');
+    const book = new Notebook('');
     await book.openFiles();
     const target = { ...book.current!, title: '文件名' };
     const expand = vi.fn(async (names: string[]) => ({ ...book.data, notes: book.data.notes.map(note => note.id === 'target' ? target

@@ -12,7 +12,7 @@ Docker 中设置 `QINGYU_WEB_PASSWORD` 即可启用只有访问密码的 Web 登
 
 ```sh
 npm install
-npm run dev            # 浏览器开发，http://localhost:1420
+QINGYU_API_TARGET=http://127.0.0.1:8787 npm run dev  # 连接本地 qingyu-api 调试 Web 版，http://localhost:1420
 npm run tauri dev      # 原生桌面窗口
 npm test
 npm run build

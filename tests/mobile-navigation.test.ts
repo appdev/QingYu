@@ -12,7 +12,7 @@ afterEach(() => vi.unstubAllGlobals());
 it('restores an archived directory from the mobile Trash list', async () => {
   document.body.innerHTML = readFileSync('index.html', 'utf8').match(/<body[^>]*>([\s\S]*)<\/body>/)![1];
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
-  const book = new Notebook({ getItem: () => null, setItem() {} }, '# 笔记');
+  const book = new Notebook('# 笔记');
   book.trashedFolders = ['旧文件夹'];
   const restore = vi.spyOn(book, 'folderAction').mockImplementation(async () => { book.trashedFolders = []; });
   createSidebar(() => book, {
@@ -37,7 +37,7 @@ it('keeps the list and note when returning or changing tablet width', async () =
   vi.stubGlobal('matchMedia', () => tablet);
   vi.stubGlobal('CSS', { escape: (value: string) => value });
   const get = (selector: string) => document.querySelector<HTMLElement>(selector)!;
-  const book = new Notebook({ getItem: () => null, setItem() {} }, '# 笔记');
+  const book = new Notebook('# 笔记');
   await book.createFolder('Alpha');
   await book.createFolder('Beta');
   const select = vi.fn(async () => true);

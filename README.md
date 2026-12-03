@@ -95,7 +95,7 @@ npm run tauri dev   # 原生桌面窗口
 ```
 
 ```sh
-npm run dev         # 只在浏览器里调试，http://localhost:1420
+QINGYU_API_TARGET=http://127.0.0.1:8787 npm run dev # 连接本地 qingyu-api 在浏览器里调试，http://localhost:1420
 ```
 
 ```sh

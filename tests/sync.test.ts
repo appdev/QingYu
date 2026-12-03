@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomBytes } from 'node:crypto';
-import { Notebook, libraryKey, type Library } from '../src/notebook';
+import { Notebook, type Library } from '../src/notebook';
 import { SyncFiles, scope, folderPath, metaPath, notePath, assetPath, assetRelative, type Asset } from '../src/sync-files';
 import { syncNotebook } from '../src/sync';
 import { createStore, normalizeSettings, openKey, testS3Connection, withCloudCredentials, type S3Grant } from '../src/sync-store';
@@ -23,14 +23,16 @@ const original: Library = { version: 1, activeId: 'note-a', folders: [{ id: 'def
   notes: [{ id: 'note-a', folderId: 'default', createdAt: 1000, updatedAt: 1000, source: '# 标题\r\n\r\n第一段\r\n\r\n第二段\r\n\r\n第三段🙂\r\n' },
     { id: 'note-b', folderId: 'default', createdAt: 2000, updatedAt: 2000, source: '另一篇笔记' }] };
 
-class Memory {
-  values = new Map<string, string>();
-  fail = false;
-  constructor(library: Library = original) { this.values.set(libraryKey, JSON.stringify(library)); }
-  getItem(key: string) { return this.values.get(key) ?? null; }
-  setItem(key: string, value: string) { if (this.fail) throw new Error('disk full'); this.values.set(key, value); }
-}
-const newBook = (library?: Library) => { const memory = new Memory(library); return { memory, book: new Notebook(memory, '') }; };
+const newBook = (library: Library = original) => {
+  const memory = { fail: false };
+  const book = new Notebook(structuredClone(library));
+  const originalCommit = (book as unknown as { commit: (...args: unknown[]) => Promise<void> }).commit.bind(book);
+  vi.spyOn(book as unknown as { commit: (...args: unknown[]) => Promise<void> }, 'commit').mockImplementation(async (...args: unknown[]) => {
+    if (memory.fail) throw new Error('disk full');
+    return originalCommit(...args);
+  });
+  return { memory, book };
+};
 
 it('excludes a local name suffix from sync metadata but sends a real rename', async () => {
   const library = structuredClone(original);
@@ -672,7 +674,6 @@ describe('MDSync application synchronization', () => {
     expect(a.book.data.activeId).toBe('note-a');
     expect(b.book.data.folders).toContainEqual(original.folders[1]);
     expect(b.book.data.notes.find(note => note.id === 'note-a')).toEqual(original.notes[0]);
-    expect(new Notebook(b.memory, '').data).toEqual(b.book.data);
   });
   it('merges different notes and non-overlapping edits to the same note', async () => {
     const [a, b] = await paired();
@@ -769,9 +770,9 @@ describe('MDSync application synchronization', () => {
   });
   it('keeps the previous local transaction on quota failure, and can retry after a remote commit', async () => {
     const [a, b] = await paired(); await b.book.save('远端的新内容'); await sync(b.book);
-    const before = JSON.stringify(a.book.data), stored = a.memory.getItem(libraryKey);
+    const before = JSON.stringify(a.book.data);
     a.memory.fail = true; await expect(sync(a.book)).rejects.toThrow('disk full');
-    expect(JSON.stringify(a.book.data)).toBe(before); expect(a.memory.getItem(libraryKey)).toBe(stored);
+    expect(JSON.stringify(a.book.data)).toBe(before);
     a.memory.fail = false; await sync(a.book); expect(a.book.current.source).toBe('远端的新内容');
   });
   it('refuses to overwrite local edits made during sync', async () => {
@@ -840,7 +841,7 @@ describe('MDSync application synchronization', () => {
     await expect(sync(a.book)).rejects.toThrow('disk full'); expect(JSON.stringify(a.book.data)).toBe(before);
     await sync(b.book); expect(b.book.current.source).toBe('已提交云端但本机基线尚未落盘');
     a.memory.fail = false; await sync(a.book);
-    expect(a.book.data.notes).toHaveLength(2); expect(new Notebook(a.memory, '').data).toEqual(a.book.data);
+    expect(a.book.data.notes).toHaveLength(2);
   });
   it('does not interpret a missing remote index or broken ciphertext as deletions', async () => {
     const [a] = await paired(); const before = JSON.stringify(a.book.data);

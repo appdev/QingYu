@@ -1172,7 +1172,7 @@ export function mountSettings(root: HTMLElement, syncSource: SyncClient | undefi
   const total = document.createElement('output');
   total.className = 'settings-usage-value';
   total.textContent = workflowText('正在统计…');
-  const usageRow = row('storage', ['存储用量'], native || serverLibrary ? ['当前笔记库'] : ['此浏览器已保存的笔记正文'], total);
+  const usageRow = row('storage', ['存储用量'], ['当前笔记库'], total);
   usageRow.classList.add('settings-reference-row');
   const meter = document.createElement('div'); meter.className = 'settings-storage-meter'; meter.setAttribute('aria-hidden', 'true');
   usageGroup.append(usageRow, meter);

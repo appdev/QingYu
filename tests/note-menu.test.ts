@@ -18,7 +18,7 @@ it.each([
   vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
   const invoke = vi.fn(async () => undefined);
   if (label) vi.stubGlobal('__TAURI_INTERNALS__', { invoke });
-  const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# Current');
+  const book = new Notebook('# Current');
   vi.spyOn(book, 'root', 'get').mockReturnValue('/test/notes');
   book.data.notes.push({ ...book.current, id: 'other', path: '子文件夹/另一篇.md' });
   const menu = createNoteMenu(() => book, { save: async () => true, change: async run => { await run(); }, error: vi.fn() });
@@ -37,7 +37,7 @@ it.each([
 
 it.each([false, true])('shows the toolbar actions with icons and a divider before trash (mobile: %s)', async mobile => {
   document.body.innerHTML = '<button id="note-more-button">更多</button>';
-  const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# Note');
+  const book = new Notebook('# Note');
   await book.createFolder('目标目录');
   const menu = createNoteMenu(() => book, {
     save: async () => true, change: async run => { await run(); }, error: vi.fn(), mobile,
@@ -77,7 +77,7 @@ it.each([false, true])('shows the toolbar actions with icons and a divider befor
 });
 
 it('groups pin, duplicate and share in the desktop note row menu', async () => {
-  const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# Note');
+  const book = new Notebook('# Note');
   const menu = createNoteMenu(() => book, {
     save: async () => true, change: async run => { await run(); }, error: vi.fn(),
     openNoteWindow: async () => {}, share: vi.fn(),
@@ -90,7 +90,7 @@ it('groups pin, duplicate and share in the desktop note row menu', async () => {
 });
 
 it('combines editor actions with actions for only the displayed note', async () => {
-  const book = new Notebook({ getItem: () => null, setItem() {} }, '# Current');
+  const book = new Notebook('# Current');
   const id = book.current.id;
   book.data.notes.push({ ...book.current, id: 'other' });
   const restoreFocus = vi.fn();
@@ -111,7 +111,7 @@ it('combines editor actions with actions for only the displayed note', async () 
 
 it.each(['sidebar', 'toolbar'])('moves from the desktop %s using the sidebar folder hierarchy and order', async surface => {
   vi.stubGlobal('CSS', { escape: (text: string) => text });
-  const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# Note');
+  const book = new Notebook('# Note');
   book.data.folders[0].path = '';
   const parent = await book.createFolder('Alpha');
   const first = await book.createFolder('First', parent);
@@ -155,7 +155,7 @@ it.each([false, true])('opens a mobile folder sheet with working cancel and move
     this.open = false; this.dispatchEvent(new Event('close'));
   };
   try {
-    const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# Note');
+    const book = new Notebook('# Note');
     const parent = await book.createFolder('父目录');
     const child = await book.createFolder('子目录', parent);
     const note = book.current!;
@@ -218,7 +218,7 @@ it('requires confirmation before permanently deleting a note in Trash', async ()
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')); };
   try {
-    const book = new Notebook({ getItem: () => null, setItem() {} }, '# 测试笔记');
+    const book = new Notebook('# 测试笔记');
     const { id } = book.current;
     await book.trashNote(id);
     vi.spyOn(book, 'root', 'get').mockReturnValue('/test/notes');
@@ -244,7 +244,7 @@ it('requires confirmation before permanently deleting a note in Trash', async ()
 });
 
 it('counts CJK/Latin words accurately with frontmatter exclusion and backlink title deduplication', () => {
-  const book = new Notebook({ getItem: () => null, setItem: () => undefined }, "---\ntitle: 隐藏\n---\n# 中文 don't 2026 カナ 한글 🙂");
+  const book = new Notebook("---\ntitle: 隐藏\n---\n# 中文 don't 2026 カナ 한글 🙂");
   const note = book.current!;
   note.title = '目标';
   book.data.notes.push({ ...note, id: 'ref-a', title: '旧文件名 A', source: '# 引用者\n[[ 目标 ]] [[目标]]' },
@@ -259,7 +259,7 @@ it('counts CJK/Latin words accurately with frontmatter exclusion and backlink ti
 
 it('edits the first line inline, cancels with Escape and dismisses the nonmodal info panel', async () => {
   vi.stubGlobal('CSS', { escape: (text: string) => text });
-  const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# 正文标题\r\n\r\n正文不改\r\n');
+  const book = new Notebook('# 正文标题\r\n\r\n正文不改\r\n');
   await book.save(book.current!.source);
   const note = book.current!, before = note.source;
   document.body.innerHTML = '<h1 id="note-title">正文标题</h1><div id="notes-list"></div>';

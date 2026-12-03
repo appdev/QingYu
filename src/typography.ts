@@ -10,7 +10,7 @@ export const typographyEvent = 'format.typography';
 
 const native = () => '__TAURI_INTERNALS__' in window;
 
-/** 中英文空格和标点在 Rust 端（AutoCorrect）做，App 走命令，网页版走服务器；纯浏览器笔记库没有后端，跳过这一步。 */
+/** 中英文空格和标点在 Rust 端（AutoCorrect）做，App 走命令，网页版走服务器；单元测试没有后端时跳过这一步。 */
 async function cleanTypography(source: string) {
   if (!native() && !isServerLibrary()) return source;
   if (native()) return invoke<string>('typography_clean', { source });

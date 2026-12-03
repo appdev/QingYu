@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { changeNoteTextSize, defaults, fontCSS, isDark, noteTextSizeShortcut, parsePreferences, preferences, preferencesKey, PreferenceStore, previewPreferences, settingsShortcut, systemLanguage } from '../src/preferences';
 import { mountSettings } from '../src/settings-view';
 import { openSettings } from '../src/open-settings';
-import { libraryKey } from '../src/notebook';
 import type { SyncClient, SyncStatus } from '../src/sync-session';
 import { s3Defaults } from '../src/sync-store';
 import { workflowText } from '../src/ui-language';
@@ -57,31 +56,30 @@ it('web client settings keep sync settings on the deployment and never load brow
     expect(root.querySelector('.client-sign-in-entry .settings-label > span')?.textContent).toBe('Sign in to QingYu');
   } finally { view.destroy(); marker.remove(); vi.unstubAllGlobals(); }
 });
-it('shows saved browser note sizes and omits settings that require a native host', async () => {
+it('reads server storage usage on focus and omits settings that require a native host', async () => {
+  const marker = document.createElement('meta'); marker.name = 'qingyu-web-auth'; marker.content = 'enabled'; document.head.append(marker);
   const root = document.body.appendChild(document.createElement('div'));
-  const save = (source: string) => localStorage.setItem(libraryKey, JSON.stringify({ notes: [{ source }, { source: '删', trashed: true }] }));
-  save('中文');
+  let usage = { notes: 6, files: 0, trash: 3 };
+  const fetch = vi.fn(async (path: string) => ({
+    ok: true, status: 200, json: async () => path === '/api/web/storage-usage' ? usage : null,
+  }));
+  vi.stubGlobal('fetch', fetch);
   const view = mountSettings(root, undefined, vi.fn());
   try {
-    expect(root.querySelector('#settings-tab-general')?.getAttribute('aria-selected')).toBe('true');
     view.select('storage');
-    await Promise.resolve();
-    expect(root.querySelector('output')?.textContent).toBe('9 B');
+    await vi.waitFor(() => expect(root.querySelector('.settings-storage-usage output')?.textContent).toBe('9 B'));
     expect(root.querySelector('.settings-usage-row[data-usage=notes] .settings-usage-value')?.textContent).toBe('6 B');
     expect(root.querySelector<HTMLElement>('.settings-storage-meter [data-usage=trash]')?.style.width).toBe('33.333333333333336%');
-    expect(root.querySelector('.settings-sync-form, #settings-tab-ai, #settings-tab-account, [name=menuBar], [name=alwaysOnTop]')).toBeNull();
-    save('新正文');
+    expect(root.querySelector('[name=menuBar], [name=alwaysOnTop]')).toBeNull();
+    usage = { notes: 9, files: 0, trash: 3 };
     window.dispatchEvent(new Event('focus'));
-    await Promise.resolve();
-    expect(root.querySelector('output')?.textContent).toBe('12 B');
-  } finally { view.destroy(); }
+    await vi.waitFor(() => expect(root.querySelector('.settings-storage-usage output')?.textContent).toBe('12 B'));
+  } finally { view.destroy(); marker.remove(); vi.unstubAllGlobals(); }
 });
 
 describe('preferences persistence', () => {
-  it('changes the Web UI language and stores it separately from notes', () => {
+  it('changes the Web UI language and persists preferences', () => {
     const root = document.body.appendChild(document.createElement('div'));
-    const library = JSON.stringify({ notes: [{ source: '# 中文\n\n**Markdown stays intact.**' }] });
-    localStorage.setItem(libraryKey, library);
     const view = mountSettings(root, undefined, vi.fn());
     try {
       view.select('general');
@@ -94,7 +92,6 @@ describe('preferences persistence', () => {
       expect(root.querySelector('.settings-desktop-title')?.textContent).toBe('General');
       expect(control.closest('.settings-row')?.querySelector('label > span')?.textContent).toBe('Language');
       expect(new PreferenceStore(localStorage).value.language).toBe('en');
-      expect(localStorage.getItem(libraryKey)).toBe(library);
       expect(() => parsePreferences({ version: 1, language: 'unknown' })).toThrow();
     } finally { view.destroy(); }
   });

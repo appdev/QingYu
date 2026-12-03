@@ -1,7 +1,6 @@
 import { emitTo, listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import type { DailyNoteChoices } from './daily-note';
-import { libraryKey, type Library } from './notebook';
 import { isServerLibrary } from './server-library';
 import { retrySettingsRead } from './settings-bridge';
 
@@ -22,14 +21,7 @@ export async function libraryStorageUsage(): Promise<StorageUsage> {
     if (!response.ok) throw new Error('无法读取服务器笔记库用量');
     return response.json();
   }
-  const usage = { notes: 0, files: 0, trash: 0 };
-  const saved = localStorage.getItem(libraryKey);
-  if (saved) {
-    const { notes } = JSON.parse(saved) as Library;
-    const encoder = new TextEncoder();
-    for (const note of notes) usage[note.trashed ? 'trash' : 'notes'] += note.byteLen ?? encoder.encode(note.source).length;
-  }
-  return usage;
+  throw new Error('需要连接轻羽服务');
 }
 
 type LibraryReply = { id: string; root?: string; daily?: DailyNoteChoices; error?: string };

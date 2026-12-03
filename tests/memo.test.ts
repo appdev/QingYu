@@ -18,7 +18,7 @@ it('formats a portable local timestamp and only recognizes root folders', () => 
 });
 
 it('reserves the memo names at the root without reserving them in ordinary subfolders', async () => {
-  const book = new Notebook({ getItem: () => null, setItem() {} }, '# Ordinary');
+  const book = new Notebook('# Ordinary');
   const parent = await book.createFolder('Projects');
   const child = await book.createFolder('Jots', parent);
   for (const name of ['随记', ' jÓTS ']) {
@@ -89,9 +89,7 @@ it('groups pinned entries, local calendar days and dates from another year', () 
 });
 
 it('creates the memo folder on demand, keeps the current note, and restores a trashed jot', async () => {
-  const values = new Map<string, string>();
-  const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); } };
-  const book = new Notebook(storage, '# Ordinary');
+  const book = new Notebook('# Ordinary');
   const current = book.data.activeId, now = new Date(2026, 0, 2, 3, 4, 5);
   expect(findMemoFolder(book.data)).toBeUndefined();
   const [id, other] = await Promise.all([book.createMemo('hello #ideas', now), book.createMemo('second', now)]);
@@ -104,40 +102,39 @@ it('creates the memo folder on demand, keeps the current note, and restores a tr
   await book.trashNote(id);
   expect(memoNotes(book.data, allMemos, '').map(note => note.id)).toEqual([other]);
   await book.trashNote(id, false);
-  expect(memoNotes(new Notebook(storage, '').data, allMemos, '').map(note => note.id)).toContain(id);
+  expect(memoNotes(book.data, allMemos, '').map(note => note.id)).toContain(id);
   book.external = true;
   await expect(book.createMemo('external')).rejects.toThrow();
 });
 
-it('uses the winning folder if another browser creates it first', async () => {
-  const list = (notes: Note[], folders: Library['folders']) => ({
-    folders, notes, version: 'library-version', versions: {},
+it('sends an atomic createMemo command to the server without changing the active note', async () => {
+  const list = (notes: Note[], folders: Library['folders'], noteId?: string) => ({
+    folders, notes, version: 'library-version', versions: {}, ...(noteId ? { noteId } : {}),
   });
-  const storage = { getItem: () => null, setItem: vi.fn() };
-  const book = new Notebook(storage, '# Initial');
+  const book = new Notebook('# Initial');
   const ordinary = book.current, notes = [ordinary], folders = base.folders.slice(0, 1);
   const updatedFolders = [...folders, base.folders[2]];
+  const createdId = crypto.randomUUID();
   const fetch = vi.fn()
     .mockResolvedValueOnce(Response.json(list(notes, folders)))
-    .mockResolvedValueOnce(Response.json({ error: { message: '已有同名文件夹' } }, { status: 409 }))
-    .mockResolvedValueOnce(Response.json(list(notes, updatedFolders)))
     .mockImplementationOnce(async (_url: string, request: RequestInit) => {
       const command = JSON.parse(String(request.body));
-      expect(command).toMatchObject({ kind: 'createNote', folderId: 'memos', source: 'hello' });
-      return Response.json(list([...notes, makeNote(command.id, 'hello', new Date())], updatedFolders));
+      expect(command).toMatchObject({ kind: 'createMemo', source: 'hello' });
+      expect(typeof command.stem).toBe('string');
+      return Response.json(list([...notes, makeNote(createdId, 'hello', new Date())], updatedFolders, createdId));
     });
   vi.stubGlobal('fetch', fetch);
   try {
     await book.openServer();
     const id = await book.createMemo('hello');
+    expect(id).toBe(createdId);
     expect(memoNotes(book.data, allMemos, '').map(note => note.id)).toEqual([id]);
     expect(book.data.activeId).toBe(ordinary.id);
   } finally { vi.unstubAllGlobals(); }
 });
 
 it('rebases memo attachments on conversion and confirms the filename without rewriting the first line', async () => {
-  const values = new Map<string, string>();
-  const book = new Notebook({ getItem: key => values.get(key) ?? null, setItem: (key, value) => { values.set(key, value); } }, '# Ordinary');
+  const book = new Notebook('# Ordinary');
   const original = '**A thought**\n\n![Photo](.attachments/example/photo.webp)\n\n\u0060![code](example.webp)\u0060';
   const id = await book.createMemo(original);
   book.data.notes.find(note => note.id === id)!.path = '随记/2026-11-27 10-42-15.md';

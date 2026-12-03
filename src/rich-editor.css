@@ -327,7 +327,7 @@ img[hidden]:is(.cm-markra-image, .note-row-thumbnail, .markra-media-viewer-image
 :is(#rich-editor, #note-history-editor) .cm-markra-table-tick { flex: none; width: 1em; height: 1em; margin: 0; }
 :is(#rich-editor, #note-history-editor) .cm-markra-table[data-measured-columns] { table-layout: fixed; }
 :is(#rich-editor, #note-history-editor) .cm-markra-table[data-measured-columns] :is(th, td) {
-  min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  min-width: 0; overflow: hidden; overflow-wrap: anywhere;
   padding-inline: max(8px, round(nearest, .6em, 1px));
 }
 :is(#rich-editor, #note-history-editor) .markra-table-scroll[data-overflow-left] { --fade-left: 28px; }

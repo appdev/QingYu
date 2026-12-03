@@ -1,7 +1,7 @@
 import { formatLabel, translatedLabel } from './ui-language';
-import type { Folder, Library, Note, NoteVersion } from './notebook';
+import type { Folder, Library, Note, NoteShare, NoteVersion } from './notebook';
 
-export type ServerSnapshot = { folders: Folder[]; notes: Note[]; versions: Record<string, string>; version: string; trashedFolders?: string[] };
+export type ServerSnapshot = { folders: Folder[]; notes: Note[]; versions: Record<string, string>; version: string; trashedFolders?: string[]; noteId?: string };
 /** 和 App 移动端相同的文件夹操作，由部署端用同一个 DiskLibrary 执行。 */
 export type ServerFolderAction = 'duplicate' | 'move-to-folder' | 'trash-local' | 'restore-folder';
 const endpoint = '/api/web';
@@ -107,6 +107,21 @@ export class ServerLibrary {
     const snapshot = await request('/commands', body);
     this.clearDraft(note.id, note.source);
     return snapshot;
+  }
+  createNote(folderId: string, title: string, source: string, id?: string, createdAt?: number) {
+    return request('/commands', { kind: 'createNote', folderId, title, source, ...(id ? { id } : {}), ...(createdAt !== undefined ? { createdAt } : {}) });
+  }
+  togglePin(id: string) { return request('/commands', { kind: 'togglePin', id, version: this.versions[id] }); }
+  trashNote(id: string, trashed: boolean) { return request('/commands', { kind: 'trashNote', id, version: this.versions[id], trashed }); }
+  moveNote(id: string, folderId: string, source?: string) {
+    return request('/commands', { kind: 'moveNote', id, version: this.versions[id], folderId, ...(source !== undefined ? { source } : {}) });
+  }
+  setShare(id: string, share: NoteShare) { return request('/commands', { kind: 'setShare', id, version: this.versions[id], share }); }
+  duplicateNote(id: string, newId?: string) {
+    return request('/commands', { kind: 'duplicateNote', id, version: this.versions[id], ...(newId ? { newId } : {}) });
+  }
+  createMemo(source: string, stem: string, nowMs: number) {
+    return request('/commands', { kind: 'createMemo', source, stem, nowMs });
   }
   createFolder(parentId: string, name: string) { return request('/commands', { kind: 'createFolder', parentId, name }); }
   folder(action: 'rename' | 'move', id: string, value: string) {

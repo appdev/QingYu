@@ -23,7 +23,7 @@ it('finds the first local picture outside code blocks', () => {
 });
 
 it('shows the first picture at the end of a note row and drops it when it cannot load', () => {
-  const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# 带图笔记\n\n![](pic.png)');
+  const book = new Notebook('# 带图笔记\n\n![](pic.png)');
   const plain = { ...book.current!, id: 'plain', title: '纯文字', source: '# 纯文字\n\n没有图片' };
   book.data.notes.push(plain);
   const thumbnail = vi.fn((note: { id: string; source: string }) => {
@@ -45,7 +45,7 @@ it('shows the first picture at the end of a note row and drops it when it cannot
 it('omits hidden summaries from the list and restores them when the preference changes in another window', () => {
   const key = 'qingyu.list.hideSummary';
   localStorage.setItem(key, 'true');
-  const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# 标题\n\n仅正文可见');
+  const book = new Notebook('# 标题\n\n仅正文可见');
   createSidebar(() => book, { async select() { return true; }, async create() { return true; }, async save() { return true; }, reload() {}, error: vi.fn() });
   const list = document.querySelector('#notes-list')!;
   expect(list.querySelector('.note-row-title')?.textContent).toBe('标题');
@@ -57,7 +57,7 @@ it('omits hidden summaries from the list and restores them when the preference c
 
 it.each([false, true])('marks shared notes before the date (native=%s)', native => {
   if (native) vi.stubGlobal('__TAURI_INTERNALS__', {});
-  const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# 已分享');
+  const book = new Notebook('# 已分享');
   const url = 'https://share.example.com/n/a';
   book.data.notes[0].share = { status: 'shared', url };
   book.data.notes.push({ ...book.current!, id: 'off', title: '未分享', share: { status: 'unshared', url } });
@@ -73,7 +73,7 @@ it.each([false, true])('marks shared notes before the date (native=%s)', native 
 });
 
 it('pins one date heading at a time and swaps it for the next one in place', async () => {
-  const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# 今天的笔记');
+  const book = new Notebook('# 今天的笔记');
   const oldDate = Date.now() - 40 * 864e5;
   book.data.notes.push({ ...book.current!, id: 'old', title: '旧笔记', source: '# 旧笔记', createdAt: oldDate, updatedAt: oldDate });
   createSidebar(() => book, { async select() { return true; }, async create() { return true; }, async save() { return true; }, reload() {}, error: vi.fn() });
@@ -102,7 +102,7 @@ it('reuses untouched rows and thumbnail elements when saving a note reorders the
   localStorage.setItem('qingyu.note-order.v1', JSON.stringify({ key: 'updatedAt', reverse: false, grouped: true }));
   const day = 864e5;
   const now = Date.now();
-  const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# 第一篇\n\n![](a.png)');
+  const book = new Notebook('# 第一篇\n\n![](a.png)');
   book.data.notes[0].updatedAt = now - 2 * day;
   const second = { ...book.current!, id: 'second', title: '第二篇', source: '# 第二篇\n\n![](b.png)', updatedAt: now - 3 * day };
   const third = { ...book.current!, id: 'third', title: '第三篇', source: '# 第三篇\n\n![](c.png)', updatedAt: now - 4 * day };
@@ -157,7 +157,7 @@ it('reuses untouched rows and thumbnail elements when saving a note reorders the
 });
 
 it('remounts pending thumbnail placeholders on refresh without touching loaded thumbnails', () => {
-  const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# 已加载\n\n![](ready.png)');
+  const book = new Notebook('# 已加载\n\n![](ready.png)');
   book.data.notes.push({ ...book.current!, id: 'pending', title: '待下载', source: '# 待下载\n\n![](wait.png)' });
   let downloaded = false;
   const mountThumbnail = vi.fn((note: { id: string }, image: HTMLImageElement, row: HTMLElement, url: string) => {

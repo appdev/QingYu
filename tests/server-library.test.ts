@@ -12,7 +12,7 @@ function snapshot(source = note.source, version = 'v1'): ServerSnapshot {
 }
 const ok = (value: ServerSnapshot) => ({ ok: true, json: async () => value });
 const drafts = () => Object.keys(localStorage).filter(key => key.startsWith('qingyu.server-draft.')).map(key => JSON.parse(localStorage.getItem(key)!));
-function book() { return new Notebook({ getItem: () => null, setItem: () => { throw new Error('Do not store server notes in localStorage'); } }, ''); }
+function book() { return new Notebook(''); }
 beforeEach(() => { localStorage.clear(); document.head.innerHTML = ''; fetchMock.mockReset(); vi.stubGlobal('fetch',fetchMock); });
 afterEach(() => vi.unstubAllGlobals());
 

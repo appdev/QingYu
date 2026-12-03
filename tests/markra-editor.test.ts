@@ -11,7 +11,7 @@ import { createRichEditor } from '../src/rich-editor';
 import { readWebLinkPreview } from '../src/web-link-preview';
 import { openEditorFormatPanel } from '../src/editor-format-panel';
 import { connectMobileEditorHistory, runEditorHistoryMenu } from '../src/editor-history-menu';
-import { restoreCopiedTableHeader } from '../src/vendor/markra/editor/codemirror/table';
+import { restoreCopiedTableHeader, visualTableSourceOffset } from '../src/vendor/markra/editor/codemirror/table';
 import { createCellTableControls } from '../src/vendor/markra/editor/codemirror/table-controls';
 import { tableColumnWidths } from '../src/vendor/markra/editor/codemirror/table-layout';
 import { placeTableCellCaret } from '../src/vendor/markra/editor/codemirror/table-selection';
@@ -277,8 +277,31 @@ it('fits natural table columns without stretching short grids or clipping column
   const tight = tableColumnWidths([65, 85, 58, 32], 320, 13);
   expect(sum(tight)).toBeCloseTo(320);
   expect(tight.every((width, index) => width >= [81, 101, 74, 48][index]!)).toBe(true);
-  expect(tableColumnWidths([500, 500, 500], 340, 17)).toEqual([280, 280, 280]);
-  expect(tableColumnWidths([500], 600, 24)[0]).toBeCloseTo(280 * 24 / 17);
+  // 单行放不下时压窄列让文字换行，不再横向滚动；每列至少两个字宽，连这个都放不下才滚动。
+  const wrapped = tableColumnWidths([500, 500, 500], 340, 17);
+  expect(sum(wrapped)).toBeCloseTo(340);
+  expect(wrapped.every(width => width >= 54)).toBe(true);
+  expect(tableColumnWidths(Array(7).fill(500), 300, 17)).toEqual(Array(7).fill(54));
+  // 有空位时长列按文字宽度铺开，不被单列上限截断。
+  expect(tableColumnWidths([500], 1000, 24)[0]).toBe(536);
+});
+
+it('maps a rendered caret offset into the cell markdown source', () => {
+  expect(visualTableSourceOffset('**腐化收割**。召唤', '腐化收割。召唤', 0)).toBe(2);
+  expect(visualTableSourceOffset('**腐化收割**。召唤', '腐化收割。召唤', 2)).toBe(4);
+  expect(visualTableSourceOffset('**腐化收割**。召唤', '腐化收割。召唤', 4)).toBe(6);
+  expect(visualTableSourceOffset('**腐化收割**。召唤', '腐化收割。召唤', 7)).toBe(11);
+  expect(visualTableSourceOffset('a \\| b', 'a | b', 3)).toBe(4);
+});
+
+it('gives spare line width back to columns clipped by the per-column cap', () => {
+  const sum = (columns: number[]) => columns.reduce((total, width) => total + width, 0);
+  const wide = tableColumnWidths([30, 100, 800], 930, 15);
+  expect(sum(wide)).toBeCloseTo(930);
+  expect(wide[0]).toBe(64);
+  expect(wide[1]).toBe(126);
+  expect(wide[2]).toBeGreaterThan(280);
+  expect(tableColumnWidths([30, 100, 200], 930, 15)).toEqual([64, 126, 226]);
 });
 
 it('reveals the cell entered by the caret inside a horizontally scrolled grid', () => {

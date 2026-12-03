@@ -22,8 +22,7 @@ it.skipIf(!process.env.QINGYU_S3_CONFIG || !process.env.QINGYU_S3_DESKTOP)('rece
   const initial: Library = { version: 1, activeId: 'desktop-witness', folders: [{ id: 'default', name: '备忘录' }],
     notes: [{ id: 'desktop-witness', folderId: 'default', createdAt: now, updatedAt: now,
       source: '# S3 双端同步验证\n\n此笔记由独立客户端写入，用于验证桌面应用接收新笔记。' }] };
-  let value = JSON.stringify(initial);
-  const book = new Notebook({ getItem: () => value, setItem: (_key, next) => { value = next; } }, '');
+  const book = new Notebook(initial);
   await syncNotebook(book, config);
   const guide = book.data.notes.find(note => note.id !== 'desktop-witness' && note.source.startsWith('# 轻羽 Markdown 语法指南'));
   expect(guide).toBeDefined(); expect(book.data.notes).toHaveLength(2);

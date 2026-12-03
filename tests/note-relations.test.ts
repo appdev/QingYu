@@ -5,7 +5,7 @@ import { findNoteRelations, linkMentionLine, sameRelationInputs } from '../src/n
 const signal = () => new AbortController().signal;
 const makeBook = (source: string) => {
   const values = new Map<string, string>();
-  return { storage: values, book: new Notebook({ getItem: key => values.get(key) ?? null, setItem: (key, data) => { values.set(key, data); } }, source) };
+  return { storage: values, book: new Notebook(source) };
 };
 const otherNote = (base: Note, title: string, source: string): Note => ({ ...base, id: title, title, source });
 
@@ -56,15 +56,10 @@ it('qualifies a duplicate title by folder without changing what the mention says
 });
 
 it('rejects a queued mention edit or undo when the source has already changed', async () => {
-  const { book, storage } = makeBook('# 原稿');
+  const { book } = makeBook('# 原稿');
   const { id, source } = book.current;
   const first = book.save('# 另一处编辑', id);
   const stale = book.save('# 旧的引用修改', id, source);
   await first;
   await expect(stale).rejects.toThrow('正文已更新');
-  const current = book.current.source;
-  const [key, saved] = [...storage.entries()][0];
-  storage.set(key, saved.replace('另一处编辑', '另一个窗口'));
-  await expect(book.save('# 旧的撤销', id, current)).rejects.toThrow('其他窗口更新');
-  expect(storage.get(key)).toContain('另一个窗口');
 });

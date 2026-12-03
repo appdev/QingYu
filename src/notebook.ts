@@ -9,8 +9,6 @@ import { noteLinkKeys, retargetNoteLinks } from './note-links';
 import { findMemoFolder, isInsideMemoFolder, isMemo, isMemoFolderName, memoFileTitle, memoFolderName } from './memo';
 import { rebaseMarkdownLocalLinks } from './vendor/markra/markdown/links';
 
-export const libraryKey = 'qingyu.notebook.v1';
-export const legacyDraftKey = 'qingyu.draft.v1';
 export type Folder = { id: string; name: string; path?: string };
 // 分享状态只记在元数据里；没有 share 等同于未分享。
 export type NoteShare = { status: 'shared' | 'unshared'; url?: string };
@@ -44,9 +42,17 @@ export type Library = { version: 1; folders: Folder[]; notes: Note[]; activeId: 
 export type EditorBuffer = { noteId: string; source: string };
 export type NoteVersion = { id: string; updatedAt: number };
 type FileSnapshot = { library: Library; root: string; revision: number; trashed_folders?: string[] };
+type CommandReply = FileSnapshot & { noteId?: string };
+type NoteCommand =
+  | { kind: 'createNote'; id?: string; folderId: string; title: string; source: string; createdAt?: number; activate?: boolean }
+  | { kind: 'togglePin'; id: string }
+  | { kind: 'trashNote'; id: string; trashed: boolean }
+  | { kind: 'moveNote'; id: string; folderId: string; source?: string }
+  | { kind: 'setShare'; id: string; share: NoteShare }
+  | { kind: 'duplicateNote'; id: string; newId?: string }
+  | { kind: 'createMemo'; source: string; stem: string; nowMs?: number };
 /** 保存正文时，窗口里的笔记库还是最新的就只回传这一篇，别处改过才回整份快照。 */
 type SavedNote = FileSnapshot | { root: string; revision: number; note: Note };
-type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem'>;
 export const assetConflictError = '同步期间本地附件发生变化，已保留新文件，请再次同步';
 export class SyncSnapshotChanged extends Error {
   constructor() { super('同步期间本机笔记发生变化，已保留新内容，请再次同步'); }
@@ -62,7 +68,7 @@ function encodeAsset(bytes: Uint8Array) {
   return encoded.join('');
 }
 
-function initialLibrary(source: string): Library {
+export function initialLibrary(source: string): Library {
   const now = Date.now(), id = crypto.randomUUID();
   return { version: 1, folders: [{ id: 'default', name: '备忘录' }], notes: [{ id, folderId: 'default', source, createdAt: now, updatedAt: now }], activeId: id };
 }
@@ -279,6 +285,7 @@ export class Notebook {
   data: Library;
   loadError: boolean;
   private persisted = false;
+  private legacySeed: Library | null = null;
   private pending: Promise<unknown> = Promise.resolve();
   private disk?: { root: string; revision: number };
   // 磁盘笔记库的普通提交要把整个笔记库（含正文）传给 Rust 再传回来，还要落盘。切换笔记时只改内存，
@@ -296,18 +303,14 @@ export class Notebook {
   onSyncApply?: () => (applied: boolean) => void;
   get server() { return Boolean(this.remote); }
   get isSlim() { return this.slimMode && Boolean(this.disk) && !this.external && !this.remote; }
-  constructor(private storage: Storage, starter: string) {
-    this.data = initialLibrary(starter);
+  /**
+   * 笔记库只存在 Rust 端：App 走本机文件笔记库，网页版走部署的服务。
+   * 构造时的内容只是打开前的占位，openFiles / openServer 之后换成后端快照；
+   * 没接后端时提交只改内存，供单元测试使用，不写浏览器存储。
+   */
+  constructor(initial: Library | string = '') {
+    this.data = typeof initial === 'string' ? initialLibrary(initial) : initial;
     this.loadError = false;
-    try {
-      const saved = storage.getItem(libraryKey);
-      if (saved !== null) {
-        const parsed: unknown = JSON.parse(saved);
-        if (!validLibrary(parsed)) throw new Error('笔记库格式无效');
-        this.data = parsed;
-        this.persisted = true;
-      } else this.data = initialLibrary(storage.getItem(legacyDraftKey) ?? starter);
-    } catch { this.loadError = true; }
   }
   get current() { return this.data.notes.find(note => note.id === this.data.activeId)!; }
   get root() { return this.disk?.root; }
@@ -384,10 +387,14 @@ export class Notebook {
     this.adopt(await invoke('workspace_activate_path', { path, revision: this.disk.revision }));
     this.externalRevision++;
   }); }
-  async openFiles() {
-    const seed = this.loadError ? null : { ...this.data, notes: this.data.notes.map(note => ({ ...note, title: note.title ?? (note.source.trim() ? noteText(note.source).title : undefined) })) };
+  /**
+   * 打开本机文件笔记库。legacySeed 是早期版本留在 WebView 里的笔记，Rust 只在新建笔记库时导入并留备份；
+   * 没有旧笔记时由 Rust 放入语法指南。失败后重试会沿用同一份。
+   */
+  async openFiles(legacySeed: Library | null = this.legacySeed) {
+    this.legacySeed = legacySeed;
     try {
-      const snapshot = await invoke<FileSnapshot>('library_open', { seed, slim: true });
+      const snapshot = await invoke<FileSnapshot>('library_open', { seed: legacySeed, slim: true });
       this.slimMode = snapshot.library.notes.some(note => typeof note.sourceLoaded === 'boolean');
       this.adopt(snapshot);
     }
@@ -537,8 +544,19 @@ export class Notebook {
       this.adopt(await invoke(this.external ? 'workspace_commit' : 'library_commit', args), this.noteWindow ? next.activeId : undefined);
       if (this.unsavedActive === next.activeId) this.unsavedActive = undefined;
     }
-    else { this.storage.setItem(libraryKey, JSON.stringify(next)); this.data = next; this.persisted = true; }
+    else { this.data = next; this.persisted = true; }
     if (changed) this.onLocalChange?.();
+  }
+  /** 桌面端通过单一意图命令修改本机笔记库，不再在前端拼装整个 Library。 */
+  private async sendDiskCommand(command: NoteCommand, activeId?: string): Promise<string | undefined> {
+    if (this.loadError) throw new Error('笔记库读取失败，未覆盖原有数据');
+    const args: Record<string, unknown> = { command, revision: this.disk!.revision };
+    if (this.slimMode) { args.slim = true; args.loadedIds = this.loadedOrder; }
+    const reply = await invoke<CommandReply>('library_command', args);
+    this.adopt(reply, this.noteWindow ? activeId : undefined);
+    if (this.unsavedActive === this.data.activeId) this.unsavedActive = undefined;
+    this.onLocalChange?.();
+    return reply.noteId;
   }
   save(source: string, id = this.data.activeId, expectedSource?: string, confirmTitle = false) { const externalRevision = this.externalRevision, root = this.disk?.root; return this.run(async () => {
     if (externalRevision !== this.externalRevision) throw new NoteSaveConflict('文件已在外部变化，旧的延迟保存已取消');
@@ -547,10 +565,6 @@ export class Notebook {
     if (!current) { if (!id) return; throw new Error('笔记不存在'); }
     if (expectedSource !== undefined && (current.source !== expectedSource || current.trashed)) {
       throw new NoteSaveConflict('笔记正文已更新，请重新查看引用');
-    }
-    if (expectedSource !== undefined && !this.disk && !this.remote && this.persisted
-      && this.storage.getItem(libraryKey) !== JSON.stringify(this.data)) {
-      throw new NoteSaveConflict('笔记库已在其他窗口更新，请刷新后重试');
     }
     const changed = current.source !== source;
     if (changed && current.readOnly) throw new Error('文件内容损坏或不可读，已阻止覆盖');
@@ -645,6 +659,16 @@ export class Notebook {
   }
   private async insertNote(folderId: string, title: string, source: string, id: string = crypto.randomUUID(), now = Date.now(), activeId = id) {
     if (!this.data.folders.some(folder => folder.id === folderId)) throw new Error('文件夹不存在');
+    if (this.remote) {
+      const snapshot = await this.remote.createNote(folderId, title, source, id, now);
+      this.adoptServer(snapshot, activeId);
+      this.onLocalChange?.();
+      return;
+    }
+    if (this.disk && !this.external) {
+      await this.sendDiskCommand({ kind: 'createNote', id, folderId, title, source, createdAt: now, activate: activeId === id }, activeId);
+      return;
+    }
     await this.commit({ ...this.data, notes: [{ id, folderId, source, createdAt: now, updatedAt: now, ...(title ? { title } : {}) }, ...this.data.notes], activeId }, 'create');
   }
   createNote(folderId: string, title = '') { return this.run(() => this.insertNote(folderId, title, '')); }
@@ -660,25 +684,24 @@ export class Notebook {
     if (this.external || this.noteWindow) throw new Error(uiText('memoReturnToLibrary'));
     if (this.loadError) throw new Error(uiText('memoLoadError'));
     if (root !== this.root) throw new Error('笔记库位置已更改，旧的延迟保存已取消');
-    let folderId = findMemoFolder(this.data)?.id;
-    for (let attempt = 0; !folderId; attempt++) {
-      try { folderId = await this.insertFolder(memoFolderName, 'default'); }
-      catch (error) {
-        if (!this.remote || attempt >= 2) throw error;
-        const snapshot = await this.remote.load().catch(() => undefined);
-        if (!snapshot) throw error;
-        const folder = findMemoFolder({ ...this.data, folders: snapshot.folders });
-        if (!folder) throw error;
-        this.adoptServer(snapshot); folderId = folder.id;
-      }
+    const stem = memoFileTitle(now), nowMs = now.getTime();
+    if (this.remote) {
+      const snapshot = await this.remote.createMemo(source, stem, nowMs);
+      const id = snapshot.noteId ?? snapshot.notes[0]?.id ?? '';
+      this.adoptServer(snapshot, this.data.activeId || id);
+      this.onLocalChange?.();
+      return id;
     }
-    const id = crypto.randomUUID(), stem = memoFileTitle(now);
+    if (this.disk) {
+      const id = await this.sendDiskCommand({ kind: 'createMemo', source, stem, nowMs });
+      return id ?? this.data.notes[0]?.id ?? '';
+    }
+    const folderId = findMemoFolder(this.data)?.id ?? await this.insertFolder(memoFolderName, 'default');
+    const id = crypto.randomUUID();
     let title = stem;
-    if (!this.disk && !this.remote) {
-      const names = new Set(this.data.notes.filter(note => !note.trashed && note.folderId === folderId).map(note => note.title));
-      for (let suffix = 1; names.has(title); suffix++) title = `${stem} ${suffix}`;
-    }
-    await this.insertNote(folderId, title, source, id, now.getTime(), this.data.activeId || id);
+    const names = new Set(this.data.notes.filter(note => !note.trashed && note.folderId === folderId).map(note => note.title));
+    for (let suffix = 1; names.has(title); suffix++) title = `${stem} ${suffix}`;
+    await this.insertNote(folderId, title, source, id, nowMs, this.data.activeId || id);
     return id;
   }); }
   openToday(settings: DailyNoteSettings, now = new Date()) { return this.run(async () => {
@@ -844,11 +867,15 @@ export class Notebook {
   }
   setShare(id: string, share: NoteShare) { return this.run(async () => {
     if (!validShare(share)) throw new Error('分享链接无效');
+    if (this.remote) { const remote = this.remote; await this.changeServer(() => remote.setShare(id, share)); this.onLocalChange?.(); return; }
+    if (this.disk && !this.external) { await this.sendDiskCommand({ kind: 'setShare', id, share }, this.data.activeId); return; }
     await this.updateNote(id, { share });
   }); }
   togglePin(id: string) { return this.run(async () => {
     const note = this.data.notes.find(note => note.id === id);
     if (!note) throw new Error('笔记不存在');
+    if (this.remote) { const remote = this.remote; await this.changeServer(() => remote.togglePin(id)); this.onLocalChange?.(); return; }
+    if (this.disk && !this.external) { await this.sendDiskCommand({ kind: 'togglePin', id }, this.data.activeId); return; }
     await this.updateNote(id, { pinned: !note.pinned });
   }); }
   moveNote(id: string, folderId: string) { return this.run(async () => {
@@ -861,9 +888,16 @@ export class Notebook {
     const source = note?.path && !note.trashed && note.folderId !== folderId && isMemo(this.data, note)
       ? rebaseMarkdownLocalLinks(note.source, note.path, [folder.path ?? (folder.id === 'default' ? '' : folder.name), 'note.md'].filter(Boolean).join('/'))
       : undefined;
+    if (this.remote) { const remote = this.remote; await this.changeServer(() => remote.moveNote(id, folderId, source)); this.onLocalChange?.(); return; }
+    if (this.disk && !this.external) { await this.sendDiskCommand({ kind: 'moveNote', id, folderId, ...(source !== undefined ? { source } : {}) }, this.data.activeId); return; }
     await this.updateNote(id, { folderId, trashed: false, ...(source !== undefined ? { source } : {}) });
   }); }
-  trashNote(id: string, trashed = true) { return this.run(() => this.updateNote(id, { trashed })); }
+  trashNote(id: string, trashed = true) { return this.run(async () => {
+    if (this.external) throw new Error('临时文件模式不移动或删除文件，请在文件管理器中操作');
+    if (this.remote) { const remote = this.remote; await this.changeServer(() => remote.trashNote(id, trashed)); this.onLocalChange?.(); return; }
+    if (this.disk) { await this.sendDiskCommand({ kind: 'trashNote', id, trashed }, this.data.activeId); return; }
+    await this.updateNote(id, { trashed });
+  }); }
   purgeNotes(ids: readonly string[]) { return this.run(async () => {
     if (this.remote) { const remote = this.remote; await this.changeServer(() => remote.purgeNotes(ids)); this.onLocalChange?.(); return; }
     if (!this.disk || this.external || this.noteWindow || this.loadError) throw new Error('请在本地笔记库的废纸篓里永久删除');
@@ -871,6 +905,17 @@ export class Notebook {
     this.onLocalChange?.();
   }); }
   duplicateNote(id: string) { return this.run(async () => {
+    if (this.remote) {
+      const snapshot = await this.remote.duplicateNote(id);
+      this.adoptServer(snapshot, snapshot.noteId ?? this.data.activeId);
+      this.onLocalChange?.();
+      return;
+    }
+    if (this.disk && !this.external) {
+      const newId = await this.sendDiskCommand({ kind: 'duplicateNote', id }, this.data.activeId);
+      if (this.noteWindow && newId) this.data = { ...this.data, activeId: newId };
+      return;
+    }
     const note = await this.ensureNoteLoaded(id);
     if (!note) throw new Error('笔记不存在');
     if (note.readOnly) throw new Error('文件不可读，无法复制');

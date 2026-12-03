@@ -1,5 +1,6 @@
 //! Browser operations share the desktop transactions, never accept an entire client library.
 use super::*;
+use crate::file_library::commands::{valid_share, NoteCommand};
 use crate::file_library::storage_usage::{StorageUsage, UsageTarget};
 
 pub(super) fn router(state: Arc<Service>) -> Router<Arc<Service>> {
@@ -131,18 +132,24 @@ fn library_version(store: &DiskLibrary) -> ApiResult<String> {
     ))
 }
 
-fn view(store: &DiskLibrary) -> ApiResult<Json<serde_json::Value>> {
+fn view_with_note(store: &DiskLibrary, note_id: Option<String>) -> ApiResult<Json<serde_json::Value>> {
     let versions: std::collections::BTreeMap<_, _> = store
         .data
         .notes
         .iter()
         .map(|note| Ok((note.id.clone(), note_info(note)?.version)))
         .collect::<ApiResult<_>>()?;
-    Ok(Json(
-        json!({ "folders": store.data.folders, "notes": store.data.notes,
+    let mut payload = json!({ "folders": store.data.folders, "notes": store.data.notes,
         "trashedFolders": crate::file_library::folders::trashed_folders(&store.root),
-        "versions": versions, "version": library_version(store)? }),
-    ))
+        "versions": versions, "version": library_version(store)? });
+    if let Some(id) = note_id {
+        payload["noteId"] = json!(id);
+    }
+    Ok(Json(payload))
+}
+
+fn view(store: &DiskLibrary) -> ApiResult<Json<serde_json::Value>> {
+    view_with_note(store, None)
 }
 
 async fn snapshot(State(state): State<Arc<Service>>) -> ApiResult<Json<serde_json::Value>> {
@@ -187,15 +194,6 @@ async fn storage_usage(State(state): State<Arc<Service>>) -> ApiResult<Json<Stor
     .map_err(|_| ApiError::internal())?
 }
 
-/// 和前端 validShare 一致：链接只接受 http(s)，长度不超过 2048。
-fn valid_share(share: &NoteShare) -> bool {
-    share.url.as_deref().is_none_or(|url| {
-        url.len() <= 2048
-            && (url.starts_with("https://") || url.starts_with("http://"))
-            && !url.chars().any(char::is_whitespace)
-    })
-}
-
 #[derive(Deserialize)]
 #[serde(
     tag = "kind",
@@ -205,10 +203,43 @@ fn valid_share(share: &NoteShare) -> bool {
 )]
 enum Command {
     CreateNote {
-        id: String,
+        #[serde(default)]
+        id: Option<String>,
         folder_id: String,
+        #[serde(default)]
         title: String,
+        #[serde(default)]
         source: String,
+        #[serde(default)]
+        created_at: Option<f64>,
+    },
+    TogglePin {
+        id: String,
+        version: String,
+    },
+    TrashNote {
+        id: String,
+        version: String,
+        #[serde(default = "default_true")]
+        trashed: bool,
+    },
+    MoveNote {
+        id: String,
+        version: String,
+        folder_id: String,
+        #[serde(default)]
+        source: Option<String>,
+    },
+    SetShare {
+        id: String,
+        version: String,
+        share: NoteShare,
+    },
+    CreateMemo {
+        source: String,
+        stem: String,
+        #[serde(default)]
+        now_ms: Option<f64>,
     },
     EditTitle {
         version: String,
@@ -231,7 +262,8 @@ enum Command {
     DuplicateNote {
         id: String,
         version: String,
-        new_id: String,
+        #[serde(default)]
+        new_id: Option<String>,
     },
     RestoreNoteVersion {
         id: String,
@@ -317,6 +349,10 @@ fn versioned_note<'a>(store: &'a DiskLibrary, id: &str, version: &str) -> ApiRes
     Ok(note)
 }
 
+fn default_true() -> bool {
+    true
+}
+
 fn check_id(store: &DiskLibrary, value: &str) -> ApiResult<()> {
     if Uuid::parse_str(value).is_err() || store.data.notes.iter().any(|n| n.id == value) {
         return Err(ApiError::bad_request("Invalid or duplicate note ID"));
@@ -330,37 +366,94 @@ async fn change(
 ) -> ApiResult<Json<serde_json::Value>> {
     let command = payload(body)?;
     with_store(state, move |store| {
+        let mut created_note_id = None;
         match command {
             Command::CreateNote {
                 id,
                 folder_id,
                 title,
                 source,
+                created_at,
             } => {
-                check_id(store, &id)?;
+                if let Some(ref value) = id {
+                    check_id(store, value)?;
+                }
                 validate_input(if title.is_empty() { None } else { Some(&title) }, &source)?;
                 if !store.data.folders.iter().any(|f| f.id == folder_id) {
                     return Err(ApiError::not_found());
                 }
-                let mut next = store.data.clone();
-                let time = now();
-                next.notes.push(Note {
-                    id,
-                    folder_id,
-                    source,
-                    title: (!title.is_empty()).then_some(title),
-                    pinned: false,
-                    trashed: false,
-                    created_at: time,
-                    updated_at: time,
-                    conflict_of: None,
-                    path: String::new(),
-                    read_only: false,
-                    filename: None,
-                    share: None,
-                    follow_title: None,
-                });
-                commit(store, next, "create")?;
+                let outcome = store
+                    .apply_note_command(NoteCommand::CreateNote {
+                        id,
+                        folder_id,
+                        title,
+                        source,
+                        created_at,
+                        activate: false,
+                    })
+                    .map_err(library_error)?;
+                created_note_id = outcome.note_id;
+            }
+            Command::TogglePin { id, version } => {
+                versioned_note(store, &id, &version)?;
+                store
+                    .apply_note_command(NoteCommand::TogglePin { id })
+                    .map_err(library_error)?;
+            }
+            Command::TrashNote {
+                id,
+                version,
+                trashed,
+            } => {
+                versioned_note(store, &id, &version)?;
+                store
+                    .apply_note_command(NoteCommand::TrashNote { id, trashed })
+                    .map_err(library_error)?;
+            }
+            Command::MoveNote {
+                id,
+                version,
+                folder_id,
+                source,
+            } => {
+                versioned_note(store, &id, &version)?;
+                if let Some(ref body) = source {
+                    validate_input(None, body)?;
+                }
+                if !store.data.folders.iter().any(|f| f.id == folder_id) {
+                    return Err(ApiError::not_found());
+                }
+                store
+                    .apply_note_command(NoteCommand::MoveNote {
+                        id,
+                        folder_id,
+                        source,
+                    })
+                    .map_err(library_error)?;
+            }
+            Command::SetShare { id, version, share } => {
+                versioned_note(store, &id, &version)?;
+                if !valid_share(&share) {
+                    return Err(ApiError::bad_request("Invalid share link"));
+                }
+                store
+                    .apply_note_command(NoteCommand::SetShare { id, share })
+                    .map_err(library_error)?;
+            }
+            Command::CreateMemo {
+                source,
+                stem,
+                now_ms,
+            } => {
+                validate_input(Some(&stem), &source)?;
+                let outcome = store
+                    .apply_note_command(NoteCommand::CreateMemo {
+                        source,
+                        stem,
+                        now_ms,
+                    })
+                    .map_err(library_error)?;
+                created_note_id = outcome.note_id;
             }
             Command::EditTitle {
                 version,
@@ -430,27 +523,18 @@ async fn change(
                 version,
                 new_id,
             } => {
-                check_id(store, &new_id)?;
-                let original = versioned_note(store, &id, &version)?.clone();
-                let mut next = store.data.clone();
-                let time = now();
-                next.notes.push(Note {
-                    id: new_id,
-                    source: original.source,
-                    folder_id: original.folder_id,
-                    created_at: time,
-                    updated_at: time,
-                    title: original.title,
-                    pinned: false,
-                    trashed: false,
-                    conflict_of: None,
-                    path: String::new(),
-                    filename: None,
-                    read_only: false,
-                    share: None,
-                    follow_title: None,
-                });
-                commit(store, next, &format!("duplicate:{id}"))?;
+                if let Some(ref value) = new_id {
+                    check_id(store, value)?;
+                }
+                versioned_note(store, &id, &version)?;
+                let outcome = store
+                    .apply_note_command(NoteCommand::DuplicateNote {
+                        id,
+                        new_id,
+                        activate: false,
+                    })
+                    .map_err(library_error)?;
+                created_note_id = outcome.note_id;
             }
             Command::RestoreNoteVersion {
                 id,
@@ -554,7 +638,7 @@ async fn change(
                 store.purge_notes(&ids).map_err(library_error)?;
             }
         }
-        view(store)
+        view_with_note(store, created_note_id)
     })
     .await
 }

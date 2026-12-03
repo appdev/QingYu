@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Notebook, folderNoteCounts, groupNotes, isShared, legacyDraftKey, libraryKey, mergeConcurrentSync, noteTitle, visibleNotes, type Library } from '../src/notebook';
+import { Notebook, folderNoteCounts, groupNotes, isShared, mergeConcurrentSync, noteTitle, validLibrary, visibleNotes, type Library } from '../src/notebook';
+import { legacyLibrarySeed } from '../src/legacy-library';
 import { noteFirstImage, noteMatches, noteSummary, noteText } from '../src/document-text';
 
 it('uses the first line for all notes and falls back to the file name for empty notes', () => {
@@ -16,10 +17,9 @@ function storage(initial: Record<string, string> = {}) {
   return { values, getItem: (key: string) => values.get(key) ?? null, setItem: vi.fn((key: string, value: string) => { values.set(key, value); }) };
 }
 
-describe('local notebook and legacy migration', () => {
+describe('notebook operations and legacy migration', () => {
   it('creates one daily note per local day and reopens a renamed note', async () => {
-    const memory = storage();
-    const book = new Notebook(memory, '# 普通笔记');
+    const book = new Notebook('# 普通笔记');
     const settings = { todayFolder: '', todayTitle: 'iso' } as const;
     const today = new Date(2026, 10, 16, 14, 5);
     await expect(Promise.all([book.openToday(settings, today), book.openToday(settings, today)])).resolves.toEqual([true, false]);
@@ -27,7 +27,7 @@ describe('local notebook and legacy migration', () => {
     expect(book.data.folders.find(folder => folder.id === book.current.folderId)?.name).toBe('每日笔记');
     expect(book.current.source).toBe('# 2026-11-16\n');
     await book.renameNote(id, '今日工作');
-    const reopened = new Notebook(memory, '');
+    const reopened = new Notebook(structuredClone(book.data));
     await expect(reopened.openToday({ ...settings, todayTitle: 'weekday' }, today)).resolves.toBe(false);
     expect(reopened.current.id).toBe(id);
     expect(reopened.current.title).toBe('今日工作');
@@ -36,7 +36,7 @@ describe('local notebook and legacy migration', () => {
     expect(reopened.current.id).not.toBe(id);
   });
   it('opens a previously imported ISO daily note and recreates it after moving it to trash', async () => {
-    const book = new Notebook(storage(), '# 普通笔记');
+    const book = new Notebook('# 普通笔记');
     const imported = await book.createFolder('Journal');
     const data = book.data;
     data.notes.push({ id: 'imported', folderId: imported, title: '2026-11-16', source: '旧日记', createdAt: 1000, updatedAt: 1000 });
@@ -49,25 +49,23 @@ describe('local notebook and legacy migration', () => {
     expect(book.current.source).toBe('# 2026-11-16\n');
     expect(book.current.id).not.toBe('imported');
   });
-  it('migrates the exact legacy source once and preserves the old key as a backup', async () => {
+  it('reads legacy localStorage library or draft for one-time Rust migration without mutating storage', () => {
     const source = '---\r\ntitle: 原样\r\n---\r\n# 中文 🌸\r\n\r\n| a | b |\r\n';
-    const store = storage({ [legacyDraftKey]: source });
-    const book = new Notebook(store, 'starter');
-    expect(book.current.source).toBe(source);
-    await book.save(source);
-    expect(store.values.get(legacyDraftKey)).toBe(source);
-    const loaded = new Notebook(store, 'starter');
-    expect(loaded.current.source).toBe(source);
-    await loaded.save(source);
-    expect(store.setItem).toHaveBeenCalledTimes(1);
+    const draftStore = storage({ 'qingyu.draft.v1': source });
+    const draftSeed = legacyLibrarySeed(draftStore);
+    expect(draftSeed?.notes[0]?.source).toBe(source);
+    expect(draftSeed?.notes[0]?.title).toBe('中文 🌸');
+    expect(draftStore.setItem).not.toHaveBeenCalled();
+
+    const emptyDraft = storage({ 'qingyu.draft.v1': '' });
+    expect(legacyLibrarySeed(emptyDraft)).toBeNull();
+
+    for (const raw of ['{broken', '{"version":99}', '{"version":1,"folders":[],"notes":[],"activeId":"x"}']) {
+      expect(legacyLibrarySeed(storage({ 'qingyu.notebook.v1': raw }))).toBeNull();
+    }
   });
-  it('preserves an intentionally empty legacy draft', async () => {
-    const book = new Notebook(storage({ [legacyDraftKey]: '' }), '# starter');
-    expect(book.current.source).toBe('');
-  });
-  it('persists separate documents, folders and selection without overwriting the first note', async () => {
-    const store = storage();
-    const book = new Notebook(store, '# 第一篇\n\n正文');
+  it('keeps separate documents, folders and selection without overwriting the first note', async () => {
+    const book = new Notebook('# 第一篇\n\n正文');
     const first = book.current.id;
     await book.save(book.current.source);
     const folder = await book.createFolder('旅行攻略');
@@ -76,47 +74,25 @@ describe('local notebook and legacy migration', () => {
     await book.save('# 第二篇\n\n旅途 🌱');
     await book.select(first);
     expect(book.current.source).toBe('# 第一篇\n\n正文');
-    const reloaded = new Notebook(store, 'starter');
-    expect(reloaded.current.id).toBe(first);
-    await reloaded.select(second);
-    expect(reloaded.current.source).toBe('# 第二篇\n\n旅途 🌱');
-    expect(reloaded.current.folderId).toBe(folder);
-    expect(reloaded.data.folders.map(f => f.name)).toEqual(['备忘录', '旅行攻略']);
+    await book.select(second);
+    expect(book.current.source).toBe('# 第二篇\n\n旅途 🌱');
+    expect(book.current.folderId).toBe(folder);
+    expect(book.data.folders.map(f => f.name)).toEqual(['备忘录', '旅行攻略']);
   });
-  it('keeps state and persisted content unchanged when saving, selecting or creating exceeds quota', async () => {
-    const store = storage();
-    const book = new Notebook(store, '# 已保存');
-    await book.createNote('default');
-    await book.save('# 第二篇');
-    const before = JSON.stringify(book.data), disk = store.values.get(libraryKey);
-    store.setItem.mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError'); });
-    for (const mutation of [() => book.save('# 尚未保存'), () => book.select(book.data.notes[1].id), () => book.createNote('default'), () => book.createFolder('工作')]) {
-      await expect(mutation()).rejects.toThrow();
-      expect(JSON.stringify(book.data)).toBe(before);
-      expect(store.values.get(libraryKey)).toBe(disk);
-    }
-  });
-  it('does not overwrite malformed or unsupported persisted libraries', async () => {
-    for (const raw of ['{broken', '{"version":99}', '{"version":1,"folders":[],"notes":[],"activeId":"x"}']) {
-      const store = storage({ [libraryKey]: raw });
-      const book = new Notebook(store, '# fallback');
-      expect(book.loadError).toBe(true);
-      await expect(book.save('# edit')).rejects.toThrow('未覆盖');
-      expect(store.setItem).not.toHaveBeenCalled();
-      expect(store.values.get(libraryKey)).toBe(raw);
-    }
-  });
-  it('rejects invalid references and duplicate ids instead of silently losing notes', async () => {
-    const store = storage();
-    const seed = new Notebook(store, '# first');
-    await seed.save(seed.current.source);
+  it('rejects invalid references and duplicate ids instead of silently losing notes', () => {
+    const seed = new Notebook('# first');
     for (const change of [(x: Library) => { x.activeId = 'missing'; }, (x: Library) => { x.notes[0].folderId = 'missing'; }, (x: Library) => { x.notes.push(x.notes[0]); }, (x: Library) => { x.notes[0].updatedAt = 1e25; }]) {
-      const data: Library = JSON.parse(store.values.get(libraryKey)!); change(data);
-      expect(new Notebook(storage({ [libraryKey]: JSON.stringify(data) }), '').loadError).toBe(true);
+      const data: Library = structuredClone(seed.data); change(data);
+      expect(validLibrary(data)).toBe(false);
     }
+  });
+  it('blocks writes when loadError is set', async () => {
+    const book = new Notebook('# fallback');
+    book.loadError = true;
+    await expect(book.save('# edit')).rejects.toThrow('未覆盖');
   });
   it('rejects blank or duplicate folders and unknown selection targets', async () => {
-    const book = new Notebook(storage(), '');
+    const book = new Notebook('');
     await expect(book.createFolder('   ')).rejects.toThrow('名称');
     await expect(book.createFolder('  备忘录  ')).rejects.toThrow('同名');
     await expect(book.select('missing')).rejects.toThrow('不存在');
@@ -126,7 +102,7 @@ describe('local notebook and legacy migration', () => {
 
 describe('note context operations', () => {
   it('renames the first line, finds the new title and duplicates the exact latest source', async () => {
-    const store = storage(), book = new Notebook(store, '# 原标题\r\n\r\n未修改正文\r\n');
+    const book = new Notebook('# 原标题\r\n\r\n未修改正文\r\n');
     const id = book.current.id;
     await book.renameNote(id, '独立名称');
     const source = book.current.source;
@@ -137,61 +113,55 @@ describe('note context operations', () => {
     expect(book.current.title).toBe('独立名称 Copy');
     expect(book.current.source).toBe(source + '最新内容');
     await book.duplicateNote(id); expect(book.current.title).toBe('独立名称 Copy 2');
-    expect(new Notebook(store, '').data).toEqual(book.data);
   });
   it('pins ahead of years and moves/trashes/restores without removing the last note or its bytes', async () => {
-    const store = storage(), book = new Notebook(store, '# 唯一笔记\r\n');
+    const book = new Notebook('# 唯一笔记\r\n');
     const id = book.current.id, source = book.current.source, folder = await book.createFolder('旅行');
     await book.togglePin(id); expect(groupNotes(visibleNotes(book.data, null, ''))[0].year).toBe(0);
     await book.moveNote(id, folder); await book.trashNote(id);
     expect(visibleNotes(book.data, null, '')).toEqual([]);
     expect(groupNotes(visibleNotes(book.data, null, '', true))[0].year).not.toBe(0);
     expect(book.current.source).toBe(source); expect(book.current.folderId).toBe(folder);
-    expect(new Notebook(store, '').loadError).toBe(false);
+    expect(validLibrary(book.data)).toBe(true);
     await book.trashNote(id, false); expect(visibleNotes(book.data, folder, '')[0].id).toBe(id);
     await book.togglePin(id); expect(book.current.pinned).toBe(false);
     await book.trashNote(id); await book.moveNote(id, 'default'); expect(book.current.trashed).toBe(false);
   });
   it('keeps share state in metadata, validates it and never copies it into a duplicate', async () => {
-    const store = storage(), book = new Notebook(store, '# 分享笔记');
+    const book = new Notebook('# 分享笔记');
     const id = book.current.id, url = 'https://share.example.com/n/abc';
     book.data.notes[0].share = { status: 'shared', url }; await book.save(book.current.source);
-    expect(new Notebook(store, '').current.share).toEqual({ status: 'shared', url });
+    expect(book.current.share).toEqual({ status: 'shared', url });
     expect(isShared(book.current)).toBe(true);
     expect(isShared({ share: { status: 'unshared', url } })).toBe(false);
     expect(isShared({ share: { status: 'shared', url }, trashed: true })).toBe(false);
     expect(isShared({})).toBe(false);
     await expect(book.setShare(id, { status: 'shared', url: 'ftp://share.example.com/n/abc' })).rejects.toThrow('分享链接无效');
-    await book.setShare(id, { status: 'unshared' }); expect(new Notebook(store, '').current.share).toEqual({ status: 'unshared' });
+    await book.setShare(id, { status: 'unshared' }); expect(book.current.share).toEqual({ status: 'unshared' });
     await book.setShare(id, { status: 'shared', url });
     await book.duplicateNote(id);
     expect(book.current.id).not.toBe(id); expect(book.current.share).toBeUndefined();
     for (const share of [null, 'shared', { status: 'public' }, { status: 'shared', url: 1 }, { status: 'shared', url: 'javascript:alert(1)' }, { status: 'shared', url: 'not a url' }]) {
       const invalid = structuredClone(book.data); (invalid.notes[0] as { share?: unknown }).share = share;
-      expect(new Notebook(storage({ [libraryKey]: JSON.stringify(invalid) }), '').loadError).toBe(true);
+      expect(validLibrary(invalid)).toBe(false);
     }
   });
-  it('rejects invalid targets, names and metadata, and preserves all state on storage failure', async () => {
-    const store = storage(), book = new Notebook(store, '# 内容'); await book.save(book.current.source);
+  it('rejects invalid targets, names and metadata', async () => {
+    const book = new Notebook('# 内容'); await book.save(book.current.source);
     await expect(book.renameNote(book.current.id, '  ')).rejects.toThrow();
     await expect(book.renameNote(book.current.id, 'a\nb')).rejects.toThrow();
     await expect(book.moveNote(book.current.id, 'missing')).rejects.toThrow();
     await expect(book.duplicateNote('missing')).rejects.toThrow();
     for (const patch of [{ title: '' }, { pinned: 'yes' }, { trashed: 1 }]) {
       const invalid = structuredClone(book.data); Object.assign(invalid.notes[0], patch);
-      expect(new Notebook(storage({ [libraryKey]: JSON.stringify(invalid) }), '').loadError).toBe(true);
-    }
-    const before = JSON.stringify(book.data);
-    store.setItem.mockImplementation(() => { throw new Error('disk full'); });
-    for (const run of [() => book.renameNote(book.current.id, '新名称'), () => book.togglePin(book.current.id), () => book.moveNote(book.current.id, 'default'), () => book.trashNote(book.current.id), () => book.duplicateNote(book.current.id)]) {
-      await expect(run()).rejects.toThrow(); expect(JSON.stringify(book.data)).toBe(before); expect(store.values.get(libraryKey)).toBe(before);
+      expect(validLibrary(invalid)).toBe(false);
     }
   });
 });
 
 describe('sidebar document information', () => {
   it('defaults to newest creation first for sorting and date grouping', () => {
-    const book = new Notebook(storage(), '# 笔记');
+    const book = new Notebook('# 笔记');
     const first = book.current;
     book.data.notes = [
       { ...first, id: 'older', createdAt: +new Date(2025, 0, 1), updatedAt: +new Date(2026, 1, 1) },
@@ -204,7 +174,7 @@ describe('sidebar document information', () => {
   });
 
   it('keeps pinned notes first and sorts equal titles by latest edit in either direction', () => {
-    const book = new Notebook(storage(), '# 笔记');
+    const book = new Notebook('# 笔记');
     const first = book.current;
     book.data.notes = [
       { ...first, id: 'older', title: '旧文件名', source: '# 项目 2', updatedAt: 100 },
@@ -221,7 +191,7 @@ describe('sidebar document information', () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date(2026, 10, 11));
-      const first = new Notebook(storage(), '# 笔记').current;
+      const first = new Notebook('# 笔记').current;
       const notes = [
         { ...first, id: 'april', updatedAt: new Date(2026, 3, 2).getTime() },
         { ...first, id: 'february-a', updatedAt: new Date(2026, 1, 27).getTime() },
@@ -249,7 +219,7 @@ describe('sidebar document information', () => {
     expect(noteText('# 只有标题')).toEqual({ title: '只有标题', summary: '无更多文本' });
   });
   it('filters title/body case-insensitively within a folder and groups by modification year', async () => {
-    const book = new Notebook(storage(), '# 2021');
+    const book = new Notebook('# 2021');
     const first = book.current;
     const library: Library = { ...book.data, folders: [...book.data.folders, { id: 'travel', name: '旅行攻略' }], notes: [
       { ...first, id: 'a', source: '# CodeMirror\n\n检索正文', updatedAt: new Date(2021, 3, 29).getTime() },

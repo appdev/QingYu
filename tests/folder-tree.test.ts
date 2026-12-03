@@ -23,7 +23,7 @@ function renameField() {
 }
 
 function fixture() {
-  const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# 根笔记');
+  const book = new Notebook('# 根笔记');
   book.data.folders.push({ id: 'parent', name: '父目录', path: '父目录' }, { id: 'child', name: '子目录', path: '父目录/子目录' }, { id: 'peer', name: '同级', path: '同级' });
   const note = book.current;
   book.data.notes.push({ ...note, id: 'nested', folderId: 'child', title: '子笔记', source: '# 子笔记' });

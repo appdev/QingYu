@@ -159,6 +159,7 @@ pub fn run() {
             file_library::workspace::workspace_cancel_exit,
             file_library::workspace::library_hide_main,
             file_library::library_commit,
+            file_library::library_command,
             file_library::library_save_note,
             file_library::library_select,
             file_library::library_purge_notes,

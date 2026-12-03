@@ -21,7 +21,7 @@ it('groups creation and management for the clicked folder and protects the libra
 it('returns to All and restores the current note after removing the selected empty folder', async () => {
   document.body.innerHTML = readFileSync('index.html', 'utf8').match(/<body[^>]*>([\s\S]*)<\/body>/)![1];
   vi.stubGlobal('CSS', { escape: (text: string) => text });
-  const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# 原文');
+  const book = new Notebook('# 原文');
   const folder = await book.createFolder('空文件夹');
   vi.spyOn(book, 'root', 'get').mockReturnValue('/test-library');
   let showing = true;
@@ -46,7 +46,7 @@ it('returns to All and restores the current note after removing the selected emp
 it('creates a note in the folder that was right-clicked without first changing the current list', async () => {
   document.body.innerHTML = readFileSync('index.html', 'utf8').match(/<body[^>]*>([\s\S]*)<\/body>/)![1];
   vi.stubGlobal('CSS', { escape: (text: string) => text });
-  const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# 原文');
+  const book = new Notebook('# 原文');
   const target = await book.createFolder('目标');
   const create = vi.fn(async () => true);
   const select = vi.fn(async () => true);
@@ -69,7 +69,7 @@ it('opens an icon menu and compact preview without selecting the long-pressed fo
   const { showModal } = HTMLDialogElement.prototype;
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   try {
-    const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# 原文');
+    const book = new Notebook('# 原文');
     const id = await book.createFolder('空文件夹');
     vi.spyOn(book, 'root', 'get').mockReturnValue('/test-library');
     const select = vi.fn(async () => true);
@@ -107,7 +107,7 @@ it('opens an icon menu and compact preview without selecting the long-pressed fo
 });
 
 it.each([false, true])('omits memo folders from move destinations (mobile: %s)', async mobile => {
-  const book = new Notebook({ getItem: () => null, setItem() {} }, '# 原文');
+  const book = new Notebook('# 原文');
   const from = await book.createFolder('来源');
   await book.createFolder('目标');
   book.data.folders.push({ id: 'memo-alias', name: 'JÓTS', path: 'JÓTS' },

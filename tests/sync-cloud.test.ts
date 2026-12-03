@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { Notebook, libraryKey, type Library } from '../src/notebook';
+import { Notebook, type Library } from '../src/notebook';
 import { syncNotebook } from '../src/sync';
 import { createStore, normalizeSettings, withCloudCredentials, type S3Settings } from '../src/sync-store';
 import * as core from '../src/vendor/mdsync/core';
@@ -18,11 +18,14 @@ const fixture: Library = { version: 1, activeId: 'first', folders: [{ id: 'defau
     source: '# 云端同步测试\r\n\r\n第一段 中文🙂\r\n\r\n第二段\r\n\r\n第三段\r\n\r\n| 人物 | 身份 |\r\n| --- | --- |\r\n| 婴宁 | 狐仙 |\r\n\r\n```mermaid\r\nflowchart LR\r\nA --> B\r\n```\r\n\r\n$E=mc^2$\r\n' },
     { id: 'second', folderId: 'default', createdAt: 2000, updatedAt: 2000, source: '独立笔记' }] };
 function device(library = fixture) {
-  let value = JSON.stringify(library), fail = false;
-  const storage = { getItem: (key: string) => key === libraryKey ? value : null,
-    setItem: (_key: string, next: string) => { if (fail) throw new Error('test quota'); value = next; } };
-  const book = new Notebook(storage, '');
-  return { ...mockAssetDisk(book), storage, setFail: (next: boolean) => { fail = next; } };
+  let fail = false;
+  const book = new Notebook(structuredClone(library));
+  const originalCommit = (book as unknown as { commit: (...args: unknown[]) => Promise<void> }).commit.bind(book);
+  vi.spyOn(book as unknown as { commit: (...args: unknown[]) => Promise<void> }, 'commit').mockImplementation(async (...args: unknown[]) => {
+    if (fail) throw new Error('test quota');
+    return originalCommit(...args);
+  });
+  return { ...mockAssetDisk(book), setFail: (next: boolean) => { fail = next; } };
 }
 
 it('rotates cloud credentials during sync and re-signs concurrent and conditional S3 requests', async () => {
@@ -141,7 +144,6 @@ describe.skipIf(!process.env.QINGYU_S3_CONFIG)('real S3 integration (explicit pr
       expect(b.book.data.activeId).toBe('b-existing'); expect(a.book.data.activeId).toBe('first');
       expect(b.book.data.notes.find(note => note.id === 'first')).toEqual(fixture.notes[0]);
       expect(b.book.data.folders).toContainEqual(fixture.folders[1]);
-      expect(new Notebook(b.storage, '').data).toEqual(b.book.data);
       done('initial libraries, full IDs/dates/CRLF/Markdown, empty folder and local selection');
 
       await b.book.select('first'); await a.book.save(a.book.current.source.replace('第一段', '本机第一段'));
@@ -173,7 +175,7 @@ describe.skipIf(!process.env.QINGYU_S3_CONFIG)('real S3 integration (explicit pr
 
       const before = JSON.stringify(a.book.data); a.setFail(true);
       await expect(sync(a.book)).rejects.toThrow('test quota'); expect(JSON.stringify(a.book.data)).toBe(before);
-      a.setFail(false); await sync(a.book); expect(new Notebook(a.storage, '').data).toEqual(a.book.data);
+      a.setFail(false); await sync(a.book);
       done('atomic local checkpoint and quota recovery');
 
       const attachment: Asset = { path: '.attachments/子目录/image.webp', bytes: [0, 255, 128, 254, 0], modified: 1000 };

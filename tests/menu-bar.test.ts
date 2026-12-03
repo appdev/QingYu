@@ -50,7 +50,7 @@ it('keeps what was typed as the note, with its first line as the title', () => {
 });
 
 it('lets the main window list, create and open notes, and refuses while the library is busy', async () => {
-  const book = new Notebook({ getItem: () => null, setItem: () => undefined }, '# 第一篇');
+  const book = new Notebook('# 第一篇');
   const create = vi.fn(async (title: string) => ({ id: 'new', title }));
   const open = vi.fn(async () => {});
   let blocked: string | undefined = '正在同步或整理笔记库，请稍后再试';

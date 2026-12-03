@@ -12,6 +12,28 @@ beforeEach(() => {
     if (command === 'library_commit') {
       const request = args as { next: Library; revision: number };
       expect(request.revision).toBe(revision); disk = structuredClone(request.next); revision++;
+    } else if (command === 'library_command') {
+      const request = args as { command: Record<string, unknown>; revision: number };
+      expect(request.revision).toBe(revision);
+      const cmd = request.command;
+      let noteId: string | undefined;
+      if (cmd.kind === 'createNote') {
+        noteId = (cmd.id as string | undefined) ?? crypto.randomUUID();
+        const now = (cmd.createdAt as number | undefined) ?? Date.now();
+        disk.notes.unshift({ id: noteId, folderId: cmd.folderId as string, source: (cmd.source as string) ?? '', createdAt: now, updatedAt: now, ...(cmd.title ? { title: cmd.title as string } : {}) });
+        if (cmd.activate !== false || !disk.activeId) disk.activeId = noteId;
+      } else if (cmd.kind === 'togglePin') {
+        const note = disk.notes.find(n => n.id === cmd.id)!; note.pinned = !note.pinned;
+      } else if (cmd.kind === 'trashNote') {
+        const note = disk.notes.find(n => n.id === cmd.id)!; note.trashed = Boolean(cmd.trashed);
+      } else if (cmd.kind === 'moveNote') {
+        const note = disk.notes.find(n => n.id === cmd.id)!; note.folderId = cmd.folderId as string; note.trashed = false;
+        if (typeof cmd.source === 'string') note.source = cmd.source;
+      } else if (cmd.kind === 'setShare') {
+        const note = disk.notes.find(n => n.id === cmd.id)!; note.share = cmd.share as Library['notes'][number]['share'];
+      }
+      revision++;
+      return { library: structuredClone(disk), root: '/test/documents/QingYu', revision, ...(noteId ? { noteId } : {}) };
     } else if (command === 'library_save_note') {
       const request = args as { noteId: string; expectedSource: string; source: string; revision: number };
       const note = disk.notes.find(note => note.id === request.noteId)!;
@@ -27,7 +49,7 @@ beforeEach(() => {
     return { library: structuredClone(disk), root: '/test/documents/QingYu', revision };
   });
 });
-function fixture() { const storage = { getItem: () => null, setItem: vi.fn() }; return { storage, book: new Notebook(storage, '# 旧草稿') }; }
+function fixture() { const storage = { getItem: () => null, setItem: vi.fn() }; return { storage, book: new Notebook('# 旧草稿') }; }
 
 it('reads the native save conflict code independently of the error copy', async () => {
   const { book } = fixture();

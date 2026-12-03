@@ -4,16 +4,33 @@ import { activeTableCell, revealTableCellHorizontally } from "./table-selection.
 export function tableColumnWidths(text: readonly number[], available: number, fontSize: number, fill = false) {
   const insets = 2 * Math.max(8, Math.round(fontSize * 0.6));
   const maximum = Math.max(280, 280 * fontSize / 17);
-  const natural = text.map(width => Math.min(Math.max(width + insets + 8, 64), maximum));
   const sum = (widths: readonly number[]) => widths.reduce((total, width) => total + width, 0);
-  const total = sum(natural);
+  const full = text.map(width => Math.max(width + insets + 8, 64));
+  let natural = full.map(width => Math.min(width, maximum));
+  let total = sum(natural);
+  // 单列上限只是不让长列挤掉别的列。行里还有空位时，先还给被上限截断的列，
+  // 不然宽窗口下长列一直是省略号，旁边却空着一大块。
+  const clipped = sum(full) - total;
+  if (clipped > 0 && total < available) {
+    const grow = Math.min(clipped, available - total);
+    natural = natural.map((width, index) => width + (full[index]! - width) * grow / clipped);
+    total += grow;
+  }
   if (total < available && (fill || total >= available * 0.7)) return natural.map(width => width * available / total);
   if (total <= available) return natural;
 
   const tight = text.map((width, index) => Math.min(Math.max(width + insets, 44), natural[index]!));
   const least = sum(tight);
-  if (least >= available) return tight;
-  return natural.map((width, index) => width - (width - tight[index]!) * (total - available) / (total - least));
+  const squeeze = (from: readonly number[], to: readonly number[], fromTotal: number, toTotal: number) =>
+    from.map((width, index) => width - (width - to[index]!) * (fromTotal - available) / (fromTotal - toTotal));
+  if (least < available) return squeeze(natural, tight, total, least);
+
+  // 单行都放不下了，就继续压窄、让单元格换行，每列至少留两个字宽。
+  // 连这个都放不下时才横向滚动。
+  const floor = tight.map(width => Math.min(width, Math.max(44, insets + fontSize * 2)));
+  const smallest = sum(floor);
+  if (smallest >= available) return floor;
+  return squeeze(tight, floor, least, smallest);
 }
 
 const measuringCanvases = new WeakMap<Document, CanvasRenderingContext2D>();

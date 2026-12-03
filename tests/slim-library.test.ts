@@ -67,7 +67,7 @@ describe('slim library lazy body loading & Rust search', () => {
       throw new Error(`unexpected command: ${cmd}`);
     });
 
-    const book = new Notebook(memoryStorage(), '');
+    const book = new Notebook('');
     await book.openFiles();
     expect(book.isSlim).toBe(true);
 
@@ -124,7 +124,7 @@ describe('slim library lazy body loading & Rust search', () => {
       throw new Error(`unexpected command: ${cmd}`);
     });
 
-    const book = new Notebook(memoryStorage(), '');
+    const book = new Notebook('');
     await book.openFiles();
     for (let i = 1; i < 24; i++) {
       await book.select(`n${i}`);
@@ -185,7 +185,7 @@ describe('slim library lazy body loading & Rust search', () => {
       throw new Error(`unexpected command: ${cmd}`);
     });
 
-    const book = new Notebook(memoryStorage(), '');
+    const book = new Notebook('');
     await book.openFiles();
     for (let i = 1; i < 24; i++) {
       await book.select(`n${i}`);

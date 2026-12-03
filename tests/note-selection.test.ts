@@ -18,7 +18,7 @@ beforeEach(() => {
 afterEach(() => { dismissPopupMenu(); document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 function fixture(mobile = false) {
-  const book = new Notebook({ getItem: () => null, setItem() {} }, '# First');
+  const book = new Notebook('# First');
   const initial = book.current;
   const notes = Array.from({ length: 5 }, (_, index) => ({
     ...initial, id: `${initial.id}-${index}`, title: `Note ${index}`, source: `# Note ${index}`,

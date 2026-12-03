@@ -3,7 +3,7 @@ import { mountGlassButton, mountGlassToolbar } from './glass-controls';
 import 'glassy-liquid/components/progressive-blur';
 import { confirmLinkedNote, showNoteLinkPicker, showShare } from './reference-panels';
 import { openQuickOpen, type QuickCommand } from './quick-open';
-import starter from './starter.md?raw';
+import { legacyLibrarySeed } from './legacy-library';
 import { firstTitleLineEnd, markdownBody, noteFirstImage, noteText, plainMarkdownLine } from './document-text';
 import { editorItemMove, moveEditorItem, type Format } from './format';
 import { inlineFormatIcons, openEditorFormatPanel } from './editor-format-panel';
@@ -94,16 +94,13 @@ if (noteWindow) {
   message.textContent = uiText('missingNote');
 }
 const canAddAttachments = native || serverLibrary;
-const notebook = new Notebook({ getItem: key => documentWindow || serverLibrary ? null : localStorage.getItem(key), setItem: (key, value) => {
-  if (documentWindow || serverLibrary) throw new Error('当前笔记不能转存到浏览器笔记库');
-  localStorage.setItem(key, value);
-} }, documentWindow || serverLibrary ? '' : starter);
+const notebook = new Notebook();
 if ('__TAURI_INTERNALS__' in window) {
   setStatus(documentWindow ? '正在打开文档…' : '正在打开本地笔记文件夹…');
   try {
     if (noteWindow) await notebook.attachNoteWindow();
     else if (documentWindow) await notebook.attachExternal();
-    else await notebook.openFiles();
+    else await notebook.openFiles(legacyLibrarySeed());
   }
   catch (error) { notebook.loadError = true; setStatus(error instanceof Error ? error.message : String(error), true); }
 }
@@ -1385,14 +1382,12 @@ if ((mobile || !native || document.documentElement.dataset.platform === 'macos')
     account.title = account.ariaLabel = uiText('settings.title');
   }
   account.onclick = () => {
-    const section = !mobile && (native || serverLibrary) && account.hasAttribute('data-signed-in') ? 'account' : undefined;
+    const section = !mobile && account.hasAttribute('data-signed-in') ? 'account' : undefined;
     void showSettings(section).catch(() => setStatus('无法打开设置', true));
   };
-  if (native || serverLibrary) {
-    const refreshAccount = sidebarAccount(account);
-    window.addEventListener('focus', refreshAccount);
-    void refreshAccount();
-  }
+  const refreshAccount = sidebarAccount(account);
+  window.addEventListener('focus', refreshAccount);
+  void refreshAccount();
 }
 const memoView = createMemoView(() => notebook, {
   async openNote(id, folderId) { await sidebar?.openConvertedMemo(id, folderId); },

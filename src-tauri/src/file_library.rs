@@ -46,6 +46,7 @@ const JOURNAL: &str = ".qingyu/transaction.json";
 pub mod api;
 pub(crate) mod assets;
 pub(crate) mod attachments;
+pub(crate) mod commands;
 pub(crate) mod external;
 pub(crate) mod folders;
 pub(crate) mod history;
@@ -973,6 +974,15 @@ impl Operation {
 
 impl DiskLibrary {
     pub fn open(root: PathBuf, seed: Option<Library>) -> Result<Self> {
+        Self::open_inner(root, seed, false)
+    }
+
+    #[cfg(feature = "app")]
+    fn open_for_app(root: PathBuf, seed: Option<Library>) -> Result<Self> {
+        Self::open_inner(root, seed, true)
+    }
+
+    fn open_inner(root: PathBuf, seed: Option<Library>, create_starter: bool) -> Result<Self> {
         fs::create_dir_all(&root).map_err(error)?;
         let root = fs::canonicalize(root).map_err(error)?;
         let meta = checked(&root, META)?;
@@ -1140,6 +1150,9 @@ impl DiskLibrary {
                 merged.notes.extend(store.data.notes.clone());
                 drop(scan_lock);
                 store.commit(merged, "migration")?;
+            } else if create_starter && store.data.notes.is_empty() {
+                drop(scan_lock);
+                store.commit(starter_library(), "starter")?;
             } else {
                 store.persist_index(&store.data, 1)?;
                 store.revision = 1;
@@ -2394,6 +2407,45 @@ pub enum SnapshotReply {
     Slim(summary::SlimSnapshot),
 }
 
+/// 新建空笔记库又没有旧版 WebView 笔记可迁移时放入的语法指南，只在首次创建时用到。
+const STARTER_NOTE: &str = include_str!("file_library/starter.md");
+
+fn starter_library() -> Library {
+    let time = now();
+    let id = id();
+    let title = STARTER_NOTE
+        .lines()
+        .next()
+        .map(|line| line.trim_start_matches('#').trim().to_owned())
+        .filter(|title| !title.is_empty());
+    Library {
+        version: 1,
+        folders: vec![Folder {
+            id: "default".into(),
+            name: "备忘录".into(),
+            path: String::new(),
+        }],
+        notes: vec![Note {
+            id: id.clone(),
+            folder_id: "default".into(),
+            source: STARTER_NOTE.into(),
+            created_at: time,
+            updated_at: time,
+            title,
+            pinned: false,
+            trashed: false,
+            conflict_of: None,
+            path: String::new(),
+            read_only: false,
+            filename: None,
+            share: None,
+            follow_title: None,
+        }],
+        active_id: id,
+        sync: None,
+    }
+}
+
 #[cfg(feature = "app")]
 #[tauri::command]
 pub async fn library_open(
@@ -2507,7 +2559,7 @@ async fn open_accessible_library(root: PathBuf, seed: Option<Library>) -> Result
         // macOS can block this probe until the user answers the Documents access prompt.
         let timeout = (!cfg!(target_os = "macos")).then_some(std::time::Duration::from_secs(10));
         check_directory_access(root.clone(), timeout, read_library_directory)?;
-        DiskLibrary::open(root, seed)
+        DiskLibrary::open_for_app(root, seed)
     })
     .await
     .map_err(error)?
@@ -2557,6 +2609,52 @@ pub async fn library_commit(
     drop(lock);
     workspace::library_changed(window.app_handle(), &root, Some(window.label()));
     Ok(reply)
+}
+
+#[cfg(feature = "app")]
+#[tauri::command]
+pub async fn library_command(
+    window: tauri::WebviewWindow,
+    state: State<'_, FileLibrary>,
+    command: commands::NoteCommand,
+    revision: u64,
+    slim: Option<bool>,
+    loaded_ids: Option<Vec<String>>,
+) -> Result<commands::CommandReply> {
+    let mut lock = state.0.lock().map_err(error)?;
+    let store = lock.as_mut().ok_or("请先打开本地笔记库")?;
+    let note_window =
+        workspace::check_library_window(window.app_handle(), window.label(), &store.root)?;
+    if store.revision != revision {
+        return Err("笔记库已发生变化，请重新打开后再操作".into());
+    }
+    if note_window && matches!(command, commands::NoteCommand::CreateMemo { .. }) {
+        return Err("请在主窗口管理笔记库".into());
+    }
+    let previous_active = note_window.then(|| store.data.active_id.clone());
+    let outcome = store.apply_note_command(command)?;
+    if let Some(active_id) = previous_active {
+        if store.data.active_id != active_id {
+            store.data.active_id = active_id;
+            store.persist_index(&store.data, store.revision)?;
+        }
+    }
+    let root = store.root.to_string_lossy().into_owned();
+    let snapshot = if slim.unwrap_or(false) {
+        let mut keep: HashSet<String> = loaded_ids.unwrap_or_default().into_iter().collect();
+        if let Some(ref id) = outcome.note_id {
+            keep.insert(id.clone());
+        }
+        SnapshotReply::Slim(store.slim_snapshot(&keep))
+    } else {
+        SnapshotReply::Full(store.snapshot())
+    };
+    drop(lock);
+    workspace::library_changed(window.app_handle(), &root, Some(window.label()));
+    Ok(commands::CommandReply {
+        snapshot,
+        note_id: outcome.note_id,
+    })
 }
 
 #[cfg(feature = "app")]
