@@ -274,25 +274,38 @@ fn with_store<T>(
 }
 
 #[cfg(feature = "app")]
-pub fn response(
-    app: &tauri::AppHandle,
-    label: &str,
+pub fn response_async(
+    app: tauri::AppHandle,
+    label: String,
     request: tauri::http::Request<Vec<u8>>,
-) -> tauri::http::Response<Vec<u8>> {
-    let result: Result<Option<(&str, Vec<u8>)>> = (|| {
+    responder: tauri::UriSchemeResponder,
+) {
+    use tauri::Manager;
+
+    enum Target {
+        File(PathBuf),
+        Placeholder,
+    }
+
+    let parsed: Result<(Target, Option<u32>)> = (|| {
         if request.method() != tauri::http::Method::GET {
             return Err("不支持的资源请求".into());
         }
         let url = tauri::Url::parse(&request.uri().to_string()).map_err(error)?;
         let id = url.path().trim_start_matches('/');
-        let value = url
-            .query_pairs()
-            .find(|(key, _)| key == "path")
-            .ok_or("附件路径缺失")?
-            .1
-            .into_owned();
-        with_store(app, label, |store| match resolve(store, id, &value) {
-            Ok(path) => Ok(Some((mime(&path), read(&path)?))),
+        let mut value: Option<String> = None;
+        let mut width_raw: Option<String> = None;
+        for (key, val) in url.query_pairs() {
+            if key == "path" {
+                value = Some(val.into_owned());
+            } else if key == "w" {
+                width_raw = Some(val.into_owned());
+            }
+        }
+        let value = value.ok_or("附件路径缺失")?;
+        let width = thumbnails::parse_width(width_raw.as_deref());
+        let target = with_store(&app, &label, |store| match resolve(store, id, &value) {
+            Ok(path) => Ok(Target::File(path)),
             Err(reason)
                 if store
                     .data
@@ -304,36 +317,54 @@ pub fn response(
                 if !checked(&store.root, &relative)?.exists()
                     && assets::placeholders::load(store)?.contains_key(&relative)
                 {
-                    Ok(None)
+                    Ok(Target::Placeholder)
                 } else {
                     Err(reason)
                 }
             }
             Err(reason) => Err(reason),
-        })
+        })?;
+        Ok((target, width))
     })();
-    match result {
-        Ok(Some((mime, bytes))) => tauri::http::Response::builder()
-            .header("Content-Type", mime)
-            .header("Cache-Control", "no-store")
-            .header("X-Content-Type-Options", "nosniff")
-            .header(
-                "Content-Security-Policy",
-                "sandbox; default-src 'none'; style-src 'unsafe-inline'",
-            )
-            .body(bytes)
-            .unwrap(),
-        Ok(None) => tauri::http::Response::builder()
-            .status(404)
-            .header("X-QingYu-Placeholder", "1")
-            .header("Cache-Control", "no-store")
-            .body(Vec::new())
-            .unwrap(),
-        Err(_) => tauri::http::Response::builder()
-            .status(404)
-            .body(Vec::new())
-            .unwrap(),
-    }
+
+    let cache_dir = app.path().app_cache_dir().ok().map(|d| d.join("thumbnails"));
+    tauri::async_runtime::spawn_blocking(move || {
+        let http_response = match parsed {
+            Ok((Target::File(path), width)) => {
+                let served = width
+                    .and_then(|w| thumbnails::get_or_create_thumbnail(&path, w, cache_dir.as_deref()))
+                    .map(Ok)
+                    .unwrap_or_else(|| read(&path).map(|bytes| (mime(&path), bytes)));
+                match served {
+                    Ok((content_type, bytes)) => tauri::http::Response::builder()
+                        .header("Content-Type", content_type)
+                        .header("Cache-Control", "no-store")
+                        .header("X-Content-Type-Options", "nosniff")
+                        .header(
+                            "Content-Security-Policy",
+                            "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+                        )
+                        .body(bytes)
+                        .unwrap(),
+                    Err(_) => tauri::http::Response::builder()
+                        .status(404)
+                        .body(Vec::new())
+                        .unwrap(),
+                }
+            }
+            Ok((Target::Placeholder, _)) => tauri::http::Response::builder()
+                .status(404)
+                .header("X-QingYu-Placeholder", "1")
+                .header("Cache-Control", "no-store")
+                .body(Vec::new())
+                .unwrap(),
+            Err(_) => tauri::http::Response::builder()
+                .status(404)
+                .body(Vec::new())
+                .unwrap(),
+        };
+        responder.respond(http_response);
+    });
 }
 
 #[cfg(feature = "app")]

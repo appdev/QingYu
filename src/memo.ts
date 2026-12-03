@@ -1,7 +1,7 @@
 import MarkdownIt from 'markdown-it';
 import taskLists from 'markdown-it-task-lists';
 import { dailyDateKey } from './daily-note';
-import { noteMatches } from './document-text';
+import { foldText, noteMatches } from './document-text';
 import type { Folder, Library, Note } from './notebook';
 import { uiText } from './ui-language';
 
@@ -109,7 +109,7 @@ export function regularNotes(library: Library) {
 }
 
 export function memoNotes(library: Library, filter: MemoFilter, query: string) {
-  const id = findMemoFolder(library)?.id, search = query.trim().toLocaleLowerCase();
+  const id = findMemoFolder(library)?.id, search = foldText(query.trim());
   if (!id) return [];
   return library.notes.filter(note => note.folderId === id && !note.trashed
     && (!search || noteMatches(note, search))

@@ -1,5 +1,18 @@
-import { expect, it } from 'vitest';
-import { MARKRA_MATH_MAX_LENGTH, renderMarkraMathToString } from '../src/vendor/markra/editor/math-render';
+import { expect, it, vi } from 'vitest';
+import { isMarkraMathReady, loadMarkraMath, MARKRA_MATH_MAX_LENGTH, onMarkraMathReady, renderMarkraMathToString } from '../src/vendor/markra/editor/math-render';
+
+it('shows escaped source until KaTeX loads, then tells listeners once', async () => {
+  expect(isMarkraMathReady()).toBe(false);
+  const ready = vi.fn();
+  onMarkraMathReady(ready);
+  expect(renderMarkraMathToString('a<b', 'inline')).toBe('<span class="markra-math-pending">a&#60;b</span>');
+  await loadMarkraMath();
+  expect(isMarkraMathReady()).toBe(true);
+  expect(ready).toHaveBeenCalledTimes(1);
+  const late = vi.fn();
+  onMarkraMathReady(late);
+  expect(late).not.toHaveBeenCalled();
+});
 
 it('renders ordinary formulas with KaTeX', () => {
   expect(renderMarkraMathToString('\\frac{a}{b}', 'inline')).toContain('class="katex"');

@@ -173,7 +173,7 @@ describe('file-backed Notebook contract', () => {
     await expect(book.save('不能覆盖')).rejects.toThrow('笔记库读取失败');
     expect(storage.setItem).not.toHaveBeenCalled();
     await book.reload();
-    expect(invoke).toHaveBeenLastCalledWith('library_open', { seed: null });
+    expect(invoke).toHaveBeenLastCalledWith('library_open', { seed: null, slim: true });
     expect(book.loadError).toBe(false); expect(book.current.id).toBe('disk');
   });
   it('uses disk source on open and never writes the localStorage backup after migration', async () => {

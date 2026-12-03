@@ -157,12 +157,15 @@ async function restoreReferencedFolders(files: SyncFiles, deps: core.Dependencie
   return restored;
 }
 
-type SyncBook = Pick<Notebook, 'data' | 'loadError' | 'root' | 'revision' | 'readSyncAssets' | 'readAssetPlaceholders' | 'readAsset' | 'stageAsset' | 'readStagedAsset' | 'releaseAssetStage' | 'commitSync'>;
+type SyncBook = Pick<Notebook, 'data' | 'loadError' | 'root' | 'revision' | 'readSyncAssets' | 'readAssetPlaceholders' | 'readAsset' | 'stageAsset' | 'readStagedAsset' | 'releaseAssetStage' | 'commitSync'> & {
+  ensureNotesLoaded?: (ids?: string[]) => Promise<void>;
+};
 
 export async function syncNotebook(book: SyncBook, settings: S3Connection, progress: (message: string) => void = () => undefined, beforeCommit: () => boolean | Promise<boolean> = () => true, resolveKey = openKey): Promise<{
   conflicts: number; notes: number; folders: number; assets: number; notice?: string;
 }> {
   if (book.loadError) throw new Error('本机笔记库读取失败，已停止同步');
+  await book.ensureNotesLoaded?.();
   const library = structuredClone(book.data);
   if (library.notes.some(note => note.readOnly)) throw new Error('笔记库含不可读或损坏的文件，已停止同步，避免上传不完整正文');
   const config = normalizeSettings(settings), storage = createStore(config), target = storage.identity();

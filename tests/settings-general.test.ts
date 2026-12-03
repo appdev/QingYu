@@ -215,7 +215,7 @@ it('refreshes MCP, shortcut and theme labels in the mounted settings view', asyn
     await vi.waitFor(() => expect(text('.settings-shortcut-status')).toBe('快捷键组合无效'));
     expect(text('[data-color-theme=forest] > span:last-child')).toBe('森林');
     preferences.update({ language: 'fr' });
-    expect(text('#settings-mcp-heading')).toBe('Configuration du client');
+    await vi.waitFor(() => expect(text('#settings-mcp-heading')).toBe('Configuration du client'));
     expect(text('#settings-mcp-copy')).toBe('Copier la configuration');
     expect(text('.settings-mcp-address')).toContain('http://127.0.0.1:49152/mcp');
     expect(text('[data-color-theme=forest] > span:last-child')).toBe('Forêt');

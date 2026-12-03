@@ -18,6 +18,7 @@ import { formatLabel, translatedLabel, uiText } from './ui-language';
 import { allMemos, findMemoFolder, memoNotes, memoTagCounts, memoTagKey, regularNotes, type MemoFilter } from './memo';
 import type { createMemoView } from './memo-view';
 import { bounce, canAnimate, springEasing } from './motion';
+import { preferences } from './preferences';
 
 const pageDepth = { folders: 0, notes: 1, memos: 1, note: 2 } as const;
 type MobilePage = keyof typeof pageDepth;
@@ -46,6 +47,8 @@ export function createSidebar(getBook: () => Notebook, actions: {
   status?(message: string): void;
   memoView?: ReturnType<typeof createMemoView>;
   restoreTitle?(): void;
+  /** 在列表里改了名。改的若是编辑器正打开的笔记，要把编辑器换成新正文，否则自动保存会把旧标题写回去。 */
+  noteRenamed?(id: string, before: string): void;
   openNoteWindow?(id: string): Promise<void>;
   localizeRemoteImages?(id: string): Promise<void>;
   /** 列表行尾缩略图的图片地址，没有可显示的图片时返回 undefined。 */
@@ -91,9 +94,34 @@ export function createSidebar(getBook: () => Notebook, actions: {
     const saved = localStorage.getItem(key);
     return saved === 'true' || (saved !== 'false' && order.grouped);
   };
+  // 结果记下是基于哪一版笔记列表算的，笔记新建、编辑、删除或同步后重新搜一次。
+  let rustSearchQuery = '', rustSearchMatches: Set<string> | null = null, rustSearchRequest = 0;
+  let rustSearchNotes: readonly Note[] | undefined, rustSearchPendingNotes: readonly Note[] | undefined;
+  const triggerRustSearch = () => {
+    const book = getBook(), q = search.value.trim(), notes = book.data.notes;
+    if (!book.isSlim || !q) {
+      rustSearchQuery = '';
+      rustSearchMatches = null;
+      rustSearchNotes = rustSearchPendingNotes = undefined;
+      return;
+    }
+    const req = ++rustSearchRequest;
+    rustSearchPendingNotes = notes;
+    void book.searchNoteIds(q).then(matches => {
+      if (req !== rustSearchRequest || search.value.trim() !== q) return;
+      rustSearchQuery = q;
+      rustSearchMatches = matches;
+      rustSearchNotes = notes;
+      refresh();
+    }).catch(() => {});
+  };
   const notesIn = (id: string | null, query = search.value, isTrash = trash) => {
     const book = getBook(), data = book.data;
-    return visibleNotes(book.external || isTrash ? data : { ...data, notes: regularNotes(data) }, id, query, isTrash, order);
+    const current = book.isSlim && query.trim() && rustSearchQuery === query.trim();
+    // 旧结果先接着用，新结果回来再刷新，免得列表闪一下退回只搜摘要的结果。
+    if (current && rustSearchNotes !== data.notes && rustSearchPendingNotes !== data.notes && query === search.value) triggerRustSearch();
+    const matched = current ? rustSearchMatches : null;
+    return visibleNotes(book.external || isTrash ? data : { ...data, notes: regularNotes(data) }, id, query, isTrash, order, matched);
   };
   const hasMemos = () => Boolean(actions.memoView) && !externalWindow && !actions.noteWindow && !getBook().external;
   const libraryFolders = () => {
@@ -150,12 +178,15 @@ export function createSidebar(getBook: () => Notebook, actions: {
   function updateToday() {
     clearTimeout(todayTimer);
     const now = new Date();
+    const enabled = preferences.value.todayEnabled;
     todayGlyph.textContent = String(now.getDate());
-    today.disabled = !actions.openToday || getBook().external || getBook().loadError;
+    today.hidden = !enabled;
+    today.disabled = !enabled || !actions.openToday || getBook().external || getBook().loadError;
     const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
     todayTimer = setTimeout(refresh, midnight.getTime() - now.getTime());
   }
   today.onclick = () => { updateToday(); if (!today.disabled) void actions.openToday?.(); };
+  preferences.subscribe(updateToday);
   window.addEventListener('focus', () => {
     if (new Date().toDateString() !== listDay) refresh();
     else updateToday();
@@ -197,7 +228,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
       refresh(); navigate('notes');
     });
   }
-  const contextMenu = createNoteMenu(getBook, { save: actions.save, share: actions.share, error: actions.error, status: actions.status, mobile, activate: actions.select, selection: () => [...selectedNotes], folderOrder: () => folderOrder, openNoteWindow: actions.openNoteWindow, localizeRemoteImages: actions.localizeRemoteImages, noteWindow: actions.noteWindow, revealTitle() {
+  const contextMenu = createNoteMenu(getBook, { save: actions.save, share: actions.share, error: actions.error, status: actions.status, mobile, activate: actions.select, selection: () => [...selectedNotes], folderOrder: () => folderOrder, openNoteWindow: actions.openNoteWindow, localizeRemoteImages: actions.localizeRemoteImages, noteWindow: actions.noteWindow, renamed: actions.noteRenamed, revealTitle() {
     if (documentColumn.inert) navigate('note');
   }, async change(mutate, reload) {
     if (document.body.dataset.libraryBusy === 'true') { actions.error('笔记库正在处理其他操作，请完成后重试'); return; }
@@ -904,6 +935,8 @@ export function createSidebar(getBook: () => Notebook, actions: {
     const locale = document.documentElement.lang || 'zh-CN';
     $('#notes-count').textContent = uiText('notesCount').replace('{count}', notes.length.toLocaleString(locale));
     list.toggleAttribute('data-show-folders', !folderId);
+    // 正在列表里改笔记名时不重建列表，否则输入框会被换掉；改完会再刷新一次。
+    if (list.querySelector('.note-row[data-renaming=""]')) return;
     const existingRows = new Map<string, HTMLButtonElement>();
     for (const row of list.querySelectorAll<HTMLButtonElement>('[data-note-id]')) {
       const id = row.dataset.noteId;
@@ -1139,12 +1172,13 @@ export function createSidebar(getBook: () => Notebook, actions: {
   // 搜索每输入一个字都要重建列表。空闲时第一下立即刷新，连续输入时最多每 100ms 刷新一次，最后一下一定会刷新。
   search.oninput = event => {
     if ((event as InputEvent).isComposing) return;
+    triggerRustSearch();
     const wait = lastSearchRefresh + 100 - performance.now();
     if (wait <= 0) refresh();
     else { clearTimeout(searchTimer); searchTimer = setTimeout(refresh, wait); }
   };
   // compositionend also covers IMEs that do not emit a final input event.
-  search.addEventListener('compositionend', refresh);
+  search.addEventListener('compositionend', () => { triggerRustSearch(); refresh(); });
   // Keep WebKit from blurring/saving and replacing the clicked row before its click arrives.
   $('#library-sidebar').addEventListener('pointerdown', event => {
     if (event.pointerType !== 'touch' && !(event.target as HTMLElement).closest('input') && (event.target as HTMLElement).closest('button')) event.preventDefault();
@@ -1546,7 +1580,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
     searchAll(query: string) {
       closeMemos();
       folderId = null; trash = false; search.value = query;
-      refresh(); list.scrollTop = 0; focusSearch(); search.select();
+      triggerRustSearch(); refresh(); list.scrollTop = 0; focusSearch(); search.select();
     },
     openCurrent() {
       closeMemos();

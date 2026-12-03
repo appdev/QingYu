@@ -599,10 +599,11 @@ export function mountSettings(root: HTMLElement, syncSource: SyncClient | undefi
     copyAi.onclick = () => { void copyConfig(true); };
     renderConfig();
   } else if (mcpPage) hint('ai', ['请在轻羽桌面应用中启动本地 MCP 服务。']);
-  const todayFolder = setting('today', 'todayFolder', ['folders'], '', [['', [dailyFolderName]]]) as HTMLSelectElement;
+  setting('today', 'todayEnabled', ['启用今日笔记'], '');
+  const todayFolder = setting('today', 'todayFolder', ['folders'], '', [['', [dailyFolderName]]], true) as HTMLSelectElement;
   const todayTitle = setting('today', 'todayTitle', ['标题'], '', dailyTitleStyles.map(style => [style, dailyTitle(new Date(), style, document.documentElement.lang || undefined)])) as HTMLSelectElement;
   hint('today', ['每天用一篇笔记记录当天的内容。']);
-  setting('today', 'todayOpenOnLaunch', ['启动时打开今日笔记'], '', undefined, true);
+  const todayOpenOnLaunch = setting('today', 'todayOpenOnLaunch', ['启动时打开今日笔记'], '', undefined, true) as HTMLInputElement;
   function updateDailyTitleExamples() {
     const now = new Date();
     for (const option of todayTitle.options) option.text = dailyTitle(now, option.value as Preferences['todayTitle'], document.documentElement.lang || undefined);
@@ -1255,6 +1256,8 @@ export function mountSettings(root: HTMLElement, syncSource: SyncClient | undefi
       if (control instanceof HTMLInputElement) control.checked = Boolean(preferences.value[key]);
       else { const value = String(preferences.value[key]); if (![...control.options].some(option => option.value === value)) control.add(new Option(value, value)); control.value = value; }
     }
+    const todayDisabled = !preferences.value.todayEnabled;
+    todayFolder.disabled = todayTitle.disabled = todayOpenOnLaunch.disabled = todayDisabled;
     for (const choice of choices) choice.update();
     refreshSyncControls?.();
   }

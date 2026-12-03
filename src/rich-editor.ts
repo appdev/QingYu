@@ -35,7 +35,6 @@ import type { PictureRange } from './note-picture';
 import { checklistSorting } from './editor-checklist';
 import type { createNoteRelationsFooter } from './editor-note-relations';
 import { localizeStatus, uiText } from './ui-language';
-import 'katex/dist/katex.min.css';
 import './rich-editor.css';
 
 type NoteLinkSuggestion = { title: string; target: string; detail?: string };

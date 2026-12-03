@@ -171,6 +171,7 @@ pub fn apply_preferences(
     always_on_top: bool,
     note_text_size: Option<u16>,
     menu_bar: Option<bool>,
+    today_enabled: Option<bool>,
     menu_labels: Option<std::collections::HashMap<String, String>>,
 ) -> Result<(), String> {
     let theme = match appearance.as_str() {
@@ -214,9 +215,21 @@ pub fn apply_preferences(
                 .map_err(|error| error.to_string())?;
         }
     }
+    #[cfg(desktop)]
+    if let (Some(enabled), Some(menu)) = (today_enabled, app.menu()) {
+        for entry in menu.items().map_err(|e| e.to_string())? {
+            if let Some(item) = entry
+                .as_submenu()
+                .and_then(|submenu| submenu.get("library-today"))
+                .and_then(|entry| entry.as_menuitem().cloned())
+            {
+                item.set_enabled(enabled).map_err(|e| e.to_string())?;
+            }
+        }
+    }
     #[cfg(mobile)]
     {
-        let _ = (app, theme, always_on_top, menu_bar, menu_labels);
+        let _ = (app, theme, always_on_top, menu_bar, today_enabled, menu_labels);
     }
     #[cfg(target_os = "macos")]
     if let (Some(size), Some(menu)) = (note_text_size, app.menu()) {

@@ -28,15 +28,15 @@ function fixture(mobile = false) {
   book.data.notes = notes;
   book.data.activeId = notes[0].id;
   book.data.folders.push({ id: 'target', name: '目标目录' });
-  const save = vi.fn(async () => true), error = vi.fn();
+  const save = vi.fn(async () => true), error = vi.fn(), noteRenamed = vi.fn();
   const select = vi.fn(async (id: string | null) => { if (!await save()) return false; if (id) await book.select(id); return true; });
-  const sidebar = createSidebar(() => book, { select, save, error, async create() { return true; }, reload() {} }, mobile);
+  const sidebar = createSidebar(() => book, { select, save, error, noteRenamed, async create() { return true; }, reload() {} }, mobile);
   const row = (index: number) => document.querySelector<HTMLButtonElement>(`.note-row[data-note-id="${notes[index].id}"]`)!;
   const selected = () => [...document.querySelectorAll<HTMLElement>('.note-row[aria-selected=true]')].map(row => row.dataset.noteId);
   const click = (index: number, init: MouseEventInit = {}) => row(index).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init }));
   const menu = (index: number) => row(index).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
   const item = (label: string) => document.querySelector<HTMLButtonElement>(`[role=menuitem][aria-label="${label}"]`)!;
-  return { book, notes, sidebar, save, error, select, row, selected, click, menu, item };
+  return { book, notes, sidebar, save, error, select, noteRenamed, row, selected, click, menu, item };
 }
 
 it('labels root notes as All Notes and preserves a real folder called 备忘录', async () => {
@@ -112,6 +112,95 @@ it('clears hidden selections on search and folder changes, and follows the visib
   document.querySelector<HTMLButtonElement>('.folder-row[data-folder-id="target"]')!.click();
   await vi.waitFor(() => expect(document.querySelector('#notes-list .note-row')).toBeNull());
   expect(selected()).toEqual([]);
+});
+
+it('runs the Rust body search in slim mode when ⌘P hands a query over, and again after the notes change', async () => {
+  const { book, notes, sidebar, row } = fixture();
+  vi.spyOn(book, 'isSlim', 'get').mockReturnValue(true);
+  let hits = [notes[3].id];
+  const search = vi.spyOn(book, 'searchNoteIds').mockImplementation(async () => new Set(hits));
+  sidebar.searchAll('只在正文里');
+  await vi.waitFor(() => expect(row(3)).not.toBeNull());
+  expect(search).toHaveBeenCalledTimes(1);
+  hits = [notes[1].id];
+  book.data = { ...book.data, notes: [...book.data.notes] };
+  sidebar.refresh();
+  await vi.waitFor(() => expect(row(1)).not.toBeNull());
+  expect(row(3)).toBeNull();
+  expect(search).toHaveBeenCalledTimes(2);
+});
+
+it('renames a note in its list row without opening it', async () => {
+  const { book, notes, row, menu, item, select, noteRenamed } = fixture();
+  const rename = vi.spyOn(book, 'renameNote').mockImplementation(async (id, title) => {
+    book.data = { ...book.data, notes: book.data.notes.map(note => note.id === id ? { ...note, title, source: `# ${title}` } : note) };
+  });
+  menu(2);
+  await vi.waitFor(() => expect(item('重命名')).not.toBeNull());
+  item('重命名').click();
+  const input = await vi.waitFor(() => {
+    const found = document.querySelector<HTMLInputElement>('#notes-pane > .rename-note-row');
+    expect(found).not.toBeNull();
+    return found!;
+  });
+  expect(input.value).toBe('Note 2');
+  // 输入框浮在行上，行本身不换、不搬子节点，只把标题藏起来。
+  expect(row(2).dataset.renaming).toBe('');
+  expect(row(2).tagName).toBe('BUTTON');
+  expect(row(2).querySelector('.note-row-title')!.textContent).toBe('Note 2');
+  expect(document.activeElement).toBe(input);
+  expect(document.querySelector('#note-title input')).toBeNull();
+  input.value = '新名字';
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await vi.waitFor(() => expect(rename).toHaveBeenCalledWith(notes[2].id, '新名字'));
+  // 改名前的正文交给编辑器那边比对，改的若是正打开的笔记就换成新正文。
+  expect(noteRenamed).toHaveBeenCalledWith(notes[2].id, '# Note 2');
+  await vi.waitFor(() => expect(row(2).querySelector('.note-row-title')!.textContent).toBe('新名字'));
+  expect(document.querySelector('.rename-note-row')).toBeNull();
+  expect(row(2).dataset.renaming).toBeUndefined();
+  expect(select).not.toHaveBeenCalled();
+  expect(book.data.activeId).toBe(notes[0].id);
+});
+
+it('closes the row rename and reports the error when the row is gone by the time the rename fails', async () => {
+  const { book, notes, row, menu, item, error } = fixture();
+  vi.spyOn(book, 'renameNote').mockImplementation(async () => {
+    row(2).remove();
+    throw new Error('文件名已被占用');
+  });
+  menu(2);
+  await vi.waitFor(() => expect(item('重命名')).not.toBeNull());
+  item('重命名').click();
+  const input = await vi.waitFor(() => {
+    const found = document.querySelector<HTMLInputElement>('.rename-note-row');
+    expect(found).not.toBeNull();
+    return found!;
+  });
+  input.value = '新名字';
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await vi.waitFor(() => expect(error).toHaveBeenCalledWith('文件名已被占用'));
+  expect(document.querySelector('.rename-note-row')).toBeNull();
+  expect(notes[2].title).toBe('Note 2');
+});
+
+it('keeps the old name when the row rename is cancelled with Escape', async () => {
+  const { book, notes, row, menu, item } = fixture();
+  const rename = vi.spyOn(book, 'renameNote');
+  menu(1);
+  await vi.waitFor(() => expect(item('重命名')).not.toBeNull());
+  item('重命名').click();
+  const input = await vi.waitFor(() => {
+    const found = document.querySelector<HTMLInputElement>('.rename-note-row');
+    expect(found).not.toBeNull();
+    return found!;
+  });
+  input.value = '不要';
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  expect(row(1).querySelector('.note-row-title')!.textContent).toBe('Note 1');
+  expect(document.querySelector('.rename-note-row')).toBeNull();
+  expect(row(1).dataset.renaming).toBeUndefined();
+  expect(rename).not.toHaveBeenCalled();
+  expect(notes[1].title).toBe('Note 1');
 });
 
 it('extends the selection with Shift and arrows and opens its menu from the keyboard', async () => {

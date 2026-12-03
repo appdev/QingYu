@@ -42,10 +42,11 @@ export function assetBase(book: Notebook, noteId = book.current?.id) {
 }
 
 /** 某篇笔记里相对路径附件的地址：桌面走资源协议，服务器笔记库走 Web 接口。 */
-export function attachmentUrl(book: Notebook, noteId: string, source: string) {
+export function attachmentUrl(book: Notebook, noteId: string, source: string, width?: number) {
   let path: string;
   try { path = decodeURIComponent(source.split(/[?#]/)[0]); } catch { return; }
   const query = new URLSearchParams({ path });
+  if (native && width && width > 0) query.set('w', String(Math.round(width)));
   if (native) return `${convertFileSrc(noteId, 'qingyu-asset')}?v=${book.revision}&${query}`;
   if (book.server) return `/api/web/assets/${encodeURIComponent(noteId)}?${query}`;
 }

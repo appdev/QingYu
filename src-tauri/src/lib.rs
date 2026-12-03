@@ -28,12 +28,13 @@ pub fn run() {
         );
     }));
     let builder = builder
-        .register_uri_scheme_protocol("qingyu-asset", |context, request| {
-            file_library::attachments::response(
-                context.app_handle(),
-                context.webview_label(),
+        .register_asynchronous_uri_scheme_protocol("qingyu-asset", |context, request, responder| {
+            file_library::attachments::response_async(
+                context.app_handle().clone(),
+                context.webview_label().to_string(),
                 request,
-            )
+                responder,
+            );
         })
         .plugin(tauri_plugin_dialog::init())
         .plugin(
@@ -133,6 +134,11 @@ pub fn run() {
             #[cfg(target_os = "ios")]
             note_ui::show_native_menu,
             file_library::library_open,
+            file_library::library_read_note,
+            file_library::library_read_notes,
+            file_library::library_search,
+            file_library::library_text_search,
+            file_library::library_link_candidates,
             #[cfg(desktop)]
             file_library::api::desktop::local_mcp,
             file_library::workspace::workspace_open,

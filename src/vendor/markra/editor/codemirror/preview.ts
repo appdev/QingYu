@@ -45,6 +45,7 @@ import { syntaxTreeChanged, updateOnlyInsertsPlainText } from "./changes.ts";
 import { imageSelectionKey } from "./image.ts";
 import { blockSpacingExtension } from "./block-spacing.ts";
 import { readWikiLink, wikiLinkAvailability, wikiLinksChanged } from "./wiki-link.ts";
+import { hasRenderAssetsLoaded } from "./lazy-render-assets.ts";
 
 const HEADING_CLASSES: Readonly<Record<string, string>> = {
   ATXHeading1: "cm-markra-h1",
@@ -1059,7 +1060,8 @@ function previewPlugin(config: LivePreviewConfig): Extension {
           !update.selectionSet &&
           update.transactions.length > 0 &&
           syntaxTreeChanged(update.startState, update.state);
-        const wikiChanged = update.transactions.some(transaction => transaction.effects.some(effect => effect.is(wikiLinksChanged)));
+        const wikiChanged = update.transactions.some(transaction => transaction.effects.some(effect => effect.is(wikiLinksChanged)))
+          || hasRenderAssetsLoaded(update.transactions);
 
         if (
           this.pointerHeld &&

@@ -26,6 +26,7 @@ import {
 import { createCellTableControls, createTableControls, defaultTableLabels, type TableControlLabels, type TableMenuTrigger } from "./table-controls.ts";
 import { layoutTableColumns, tableDisplayChanged } from "./table-layout.ts";
 import type { MarkraSourceRange } from "../math-syntax.ts";
+import { isMarkraMathReady } from "../math-render.ts";
 import {
   renderInlineMarkdown,
   serializeInlineMarkdown,
@@ -1983,7 +1984,8 @@ class TableWidget extends WidgetType {
     readonly searchKey: string,
   ) {
     super();
-    this.contentKey = tablePreviewContentKey(preview);
+    // 单元格里的公式在 KaTeX 加载前后渲染结果不同，加载完要让表格重画。
+    this.contentKey = tablePreviewContentKey(preview) + (isMarkraMathReady() ? "" : "\u0000math-pending");
     this.labelsKey = JSON.stringify(labels);
     this.runtime = {
       controls: null,

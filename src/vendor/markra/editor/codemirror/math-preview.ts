@@ -16,9 +16,11 @@ import {
 import {
   createMarkraMathMacros,
   isMarkraMathMacroDefinitionSource,
+  isMarkraMathReady,
   renderMarkraMathToString,
   type MarkraMathMacros,
 } from "../math-render.ts";
+import { hasRenderAssetsLoaded, renderAssetsRefresh } from "./lazy-render-assets.ts";
 import {
   findMarkraMathRanges,
   type MarkraMathRange,
@@ -165,7 +167,7 @@ function renderMath(
   range: CodeMirrorMathRange,
   macros: MarkraMathMacros,
 ) {
-  if (Object.keys(macros).length > 0) {
+  if (Object.keys(macros).length > 0 || !isMarkraMathReady()) {
     return renderMarkraMathToString(range.tex, range.kind, macros);
   }
   const key = `${range.kind}\u0000${range.tex}`;
@@ -358,7 +360,8 @@ function createMathPreviewExtension() {
 
       if (
         transaction.docChanged ||
-        syntaxTreeChanged(transaction.startState, transaction.state)
+        syntaxTreeChanged(transaction.startState, transaction.state) ||
+        hasRenderAssetsLoaded([transaction])
       ) {
         return createMathDecorationState(transaction.state, context);
       }
@@ -416,6 +419,7 @@ function createMathPreviewExtension() {
   return [
     field,
     initializeFocus,
+    renderAssetsRefresh,
     EditorView.domEventHandlers({
       blur(_event, view) {
         syncFocusedState(view, false);

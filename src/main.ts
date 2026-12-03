@@ -15,7 +15,7 @@ import { isBlankNote, isShared, Notebook, noteTitle, type Note, type NoteShare }
 import { copyShareLink, showNotice } from './mock-web-share';
 import { createSidebar } from './sidebar';
 import { createMemoView } from './memo-view';
-import { isMemo, regularNotes } from './memo';
+import { findMemoFolder, isMemo, regularNotes } from './memo';
 import { changeNoteTextSize, noteTextSizeShortcut, preferences, settingsShortcut, native, mobile } from './preferences';
 import { optimizeTypography } from './typography';
 import { connectPreferences, hostSync } from './settings-bridge';
@@ -257,7 +257,7 @@ mountDesktopWindowBar({
           command('更改笔记库位置…', 'library-choose', FolderOpen, { needsUserActivation: true }),
           command('重新读取笔记文件夹', 'library-reload', RefreshCw),
         ] },
-        command('今日笔记', 'library-today', Calendar, { shortcut: '⌘T' }),
+        ...(preferences.value.todayEnabled ? [command('今日笔记', 'library-today', Calendar, { shortcut: '⌘T' })] : []),
       ]),
       { text: '' },
       { text: workflowText('帮助'), icon: icon(CircleHelp), run: () => showSettings('help') },
@@ -299,6 +299,7 @@ let closeFormatPanel: (() => void) | undefined;
 let refreshFormatPanel: (() => void) | undefined;
 let formatCell: ReturnType<RichEditor['captureTableFormat']> | undefined;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let draftStageTimer: ReturnType<typeof setTimeout> | undefined;
 let draftWrites = Promise.resolve(true);
 
 function applyFormat(action: Format, keepMenu = false) {
@@ -309,6 +310,8 @@ function applyFormat(action: Format, keepMenu = false) {
 const noteRelations = createNoteRelationsFooter({
   context: () => ({ library: notebook.data, note: notebook.external || notebook.loadError ? undefined : notebook.current }),
   report: message => setStatus(message, true),
+  expand: (linkNames, needles, targetId) => notebook.withLinkCandidates(linkNames, needles, { excludeId: targetId }),
+  load: id => notebook.ensureNoteLoaded(id),
   async open(id, line) {
     if (!await selectNote(id)) return;
     sidebar?.revealCurrent();
@@ -343,10 +346,8 @@ const richEditor = createRichEditor($('#rich-editor'), () => {
     if (!notebook.external && title !== noteText(note.source, '').title) pendingTitleEdit = note.id;
   }
   updateCompose();
-  if (notebook.server) {
-    try { notebook.stageDraft(sourceForSave()); }
-    catch { setStatus('本地草稿备份失败，请保持页面打开并等待服务器保存', true); }
-  }
+  // 服务器模式的本地草稿备份是整篇写 localStorage，大笔记逐键写会卡，合并到 300ms 一次。
+  if (notebook.server && draftStageTimer === undefined) draftStageTimer = setTimeout(stageServerDraft, 300);
   if (document.body.dataset.statusError !== 'true') setStatus('正在保留草稿…');
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => { void saveDraft(); }, 500);
@@ -390,7 +391,7 @@ const richEditor = createRichEditor($('#rich-editor'), () => {
   suggestNoteLinks(query, draft) {
     const { data, current } = notebook;
     const titles = () => noteLinkChoices(data, current?.id ?? '', query);
-    return query.includes('#') ? noteLinkHeadingChoices(data, current, query, draft).then(choices => choices.length ? choices : titles())
+    return query.includes('#') ? noteLinkHeadingChoices(data, current, query, draft, note => notebook.noteSource(note)).then(choices => choices.length ? choices : titles())
       : titles();
   },
   onError: message => setStatus(message, true),
@@ -445,7 +446,16 @@ function refreshTitle(force = false, resolvedDraftTitle?: string) {
   }
   wordCountEl.textContent = showingNote ? uiText('characterCount').replace('{count}', view.state.doc.length.toLocaleString(document.documentElement.lang)) : '';
 }
+function stageServerDraft() {
+  clearTimeout(draftStageTimer); draftStageTimer = undefined;
+  // 定时器触发时编辑器可能已经换成别的笔记，正文对不上就不写，免得存到错误的笔记名下。
+  if (!showingNote || displayedNoteId !== notebook.current?.id) return true;
+  try { notebook.stageDraft(sourceForSave()); return true; }
+  catch { setStatus('本地草稿备份失败，请保持页面打开并等待服务器保存', true); return false; }
+}
 function saveDraft(includeTitle = false, forceFilename = false) {
+  // 切换笔记、离开页面前先把还没写的本地备份补上，别让它落到下一篇笔记头上。
+  if (draftStageTimer !== undefined) stageServerDraft();
   const write = draftWrites.then(() => persistDraft(includeTitle, forceFilename));
   draftWrites = write.catch(() => false);
   return write;
@@ -461,6 +471,17 @@ async function openBrowserNote(id: string) {
     }
   } catch (error) { tab.close(); throw error; }
   tab.close();
+}
+
+/** 列表里改名会改正文第一行。改的是正打开的笔记时要把编辑器换成新正文，不然下一次自动保存会把旧标题写回去。 */
+function syncRenamedNote(id: string, before: string) {
+  const saved = notebook.current;
+  if (!showingNote || id !== displayedNoteId || saved?.id !== id || saved.source === before) return;
+  // 改名前已经存过一次，编辑器里还是改名前的正文才替换；万一中途又有改动，交给正常的保存流程。
+  if (sourceForSave() === editorSource(before)) {
+    richEditor.activate(editorSource(saved.source), saved.id, notebook.server || native ? saved.id : undefined, assetBase(notebook), Boolean(saved.readOnly));
+  }
+  refreshTitle(true);
 }
 
 async function persistDraft(includeTitle: boolean, forceFilename = false): Promise<boolean> {
@@ -661,7 +682,7 @@ async function createNote(folderId: string, title = '') {
 }
 let openingToday = false;
 async function openTodayNote() {
-  if (openingToday || notebook.loadError || notebook.external || document.body.dataset.libraryBusy === 'true' ||
+  if (!preferences.value.todayEnabled || openingToday || notebook.loadError || notebook.external || document.body.dataset.libraryBusy === 'true' ||
     document.querySelector('dialog[open]')) return;
   openingToday = true;
   try {
@@ -1162,10 +1183,11 @@ function toggleQuickOpen() {
   trackEvent('feature.quickOpen.opened');
   quickOpen = openQuickOpen({
     library: { ...notebook.data, notes: regularNotes(notebook.data) },
+    textSearch: (query, excludeIds, limit) => notebook.textSearch(query, excludeIds, findMemoFolder(notebook.data)?.id, limit),
     commands() {
       const rows: QuickCommand[] = [
         { title: '新建笔记', icon: SquarePen, shortcut: '⌘N', keywords: ['new note', 'create'], run: () => { const compose = $<HTMLButtonElement>('#new-note-button'); if (compose.disabled) focusEditor(); else compose.click(); } },
-        { title: '今日笔记', icon: Calendar, shortcut: '⌘T', keywords: ['today', 'daily'], run: () => { void openTodayNote(); } },
+        ...(preferences.value.todayEnabled ? [{ title: '今日笔记' as const, icon: Calendar, shortcut: '⌘T', keywords: ['today', 'daily'], run: () => { void openTodayNote(); } }] : []),
         { title: '新建文件夹', icon: FolderPlus, shortcut: '⇧⌘N', keywords: ['new folder'], run: () => $('#new-folder-button').click() },
       ];
       const note = notebook.current;
@@ -1318,8 +1340,7 @@ function preserveOnLeave() {
   if (!showingNote) return true;
   if (!notebook.server) { void saveDraft(true).then(() => notebook.flushActive()); return true; }
   // Navigation can abort HTTP saves; the per-note draft is recovered after reopening.
-  try { notebook.stageDraft(sourceForSave()); return true; }
-  catch { setStatus('本地草稿备份失败，请保持页面打开并等待服务器保存', true); return false; }
+  return stageServerDraft();
 }
 window.addEventListener('pagehide', preserveOnLeave);
 document.addEventListener('visibilitychange', () => { if (document.hidden) preserveOnLeave(); });
@@ -1409,12 +1430,12 @@ const memoView = createMemoView(() => notebook, {
 });
 sidebar = createSidebar(() => notebook, {
   select: selectNote, create: createNote, openToday: openTodayNote, focusEditor, blankNote, save: () => saveDraft(true),
-  memoView, restoreTitle: () => refreshTitle(true),
+  memoView, restoreTitle: () => refreshTitle(true), noteRenamed: syncRenamedNote,
   share: shareNote,
   quickOpen: toggleQuickOpen,
   thumbnail(note) {
     const image = noteFirstImage(note);
-    return image ? attachmentUrl(notebook, note.id, image) : undefined;
+    return image ? attachmentUrl(notebook, note.id, image, 160) : undefined;
   },
   mountThumbnail(note, image, row, url) {
     if (!native || notebook.data.sync?.version !== 2) return;
@@ -1436,7 +1457,7 @@ if (!documentWindow) {
   trackEvent('app.launched', {
     appearance: preferences.value.appearance,
     theme: preferences.value.theme,
-    todayOnLaunch: String(preferences.value.todayOpenOnLaunch),
+    todayOnLaunch: String(preferences.value.todayEnabled && preferences.value.todayOpenOnLaunch),
   });
 }
 window.addEventListener('ui-language-change', () => {
@@ -1452,7 +1473,7 @@ window.addEventListener('ui-language-change', () => {
   updateCompose();
 });
 if (!notebook.loadError) {
-  if (!documentWindow && preferences.value.todayOpenOnLaunch) await openTodayNote();
+  if (!documentWindow && preferences.value.todayEnabled && preferences.value.todayOpenOnLaunch) await openTodayNote();
   else void saveDraft();
 }
 refreshTitle();
@@ -1487,7 +1508,7 @@ if (serverLibrary && !notebook.loadError) {
     const current = notebook.current, id = notebook.data.activeId, source = sourceForSave();
     const ready = () => {
       return !document.body.inert && document.body.dataset.libraryBusy !== 'true'
-      && !document.querySelector('#rename-note,.rename-folder,dialog[open],.note-context-menu')
+      && !document.querySelector('#rename-note,.rename-note-row,.rename-folder,dialog[open],.note-context-menu')
       && !notebook.loadError && !saveTimer && !richEditor.composing
       && id === notebook.data.activeId && source === sourceForSave()
       && (!notebook.current || source.replace(/\r\n?/g, '\n') === notebook.current.source.replace(/\r\n?/g, '\n'));

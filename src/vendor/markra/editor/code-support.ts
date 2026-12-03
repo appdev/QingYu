@@ -1,4 +1,4 @@
-import { common, createLowlight } from "lowlight";
+type Lowlight = ReturnType<typeof import("lowlight").createLowlight>;
 
 type HighlightAstNode = {
   children?: HighlightAstNode[];
@@ -13,7 +13,35 @@ export interface MarkraCodeHighlightSpan {
   readonly to: number;
 }
 
-const lowlight = createLowlight(common);
+// lowlight 带了三十多种语言的语法，第一次遇到代码块再加载，加载完之前代码块先不上色。
+let lowlight: Lowlight | undefined;
+let lowlightLoading: Promise<void> | undefined;
+const lowlightListeners = new Set<() => void>();
+
+export function isMarkraCodeHighlightReady() {
+  return lowlight !== undefined;
+}
+
+export function loadMarkraCodeHighlight() {
+  lowlightLoading ??= import("lowlight")
+    .then(({ common, createLowlight }) => {
+      lowlight = createLowlight(common);
+      for (const listener of [...lowlightListeners]) listener();
+      lowlightListeners.clear();
+    })
+    .catch((error: unknown) => {
+      lowlightLoading = undefined;
+      console.warn("代码高亮加载失败，代码块先不上色", error);
+    });
+  return lowlightLoading;
+}
+
+/** 高亮库加载完成时回调一次；已经加载好的话不会调用。返回取消订阅的函数。 */
+export function onMarkraCodeHighlightReady(listener: () => void) {
+  if (lowlight) return () => {};
+  lowlightListeners.add(listener);
+  return () => { lowlightListeners.delete(listener); };
+}
 
 export function normalizeMarkraCodeLanguage(language: unknown) {
   if (typeof language !== "string") return "";
@@ -56,7 +84,12 @@ export function highlightMarkraCode(language: string, code: string) {
   if (!code.trim()) return [];
 
   const normalizedLanguage = normalizeMarkraCodeLanguage(language);
-  if (!normalizedLanguage || !lowlight.registered(normalizedLanguage)) return [];
+  if (!normalizedLanguage) return [];
+  if (!lowlight) {
+    void loadMarkraCodeHighlight();
+    return [];
+  }
+  if (!lowlight.registered(normalizedLanguage)) return [];
   const ranges: MarkraCodeHighlightSpan[] = [];
   try {
     const tree = lowlight.highlight(normalizedLanguage, code);

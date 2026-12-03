@@ -51,7 +51,13 @@ pub(crate) mod folders;
 pub(crate) mod history;
 #[cfg(any(feature = "app", feature = "server"))]
 pub(crate) mod remote_image;
+#[cfg_attr(not(feature = "app"), allow(dead_code))]
+pub(crate) mod search;
 pub(crate) mod storage_usage;
+#[cfg(any(feature = "app", test))]
+pub(crate) mod summary;
+#[cfg(any(feature = "app", test))]
+pub(crate) mod thumbnails;
 #[cfg(feature = "app")]
 pub(crate) mod workspace;
 
@@ -212,6 +218,7 @@ pub struct DiskLibrary {
     folder_identities: HashMap<String, [u64; 2]>,
     index_stamp: StampCell,
     disk_state: Option<DiskState>,
+    search_index: search::SearchIndex,
 }
 /// 上次读盘或自己写盘后看到的笔记目录：每个笔记文件的指纹，加上文件夹列表。
 /// 监听到变化时先按它用 stat 核对，都没变就不用把所有笔记重读一遍。
@@ -1089,6 +1096,7 @@ impl DiskLibrary {
             folder_identities: HashMap::new(),
             index_stamp: Default::default(),
             disk_state: None,
+            search_index: Default::default(),
         };
         store.scan()?;
         if store.revision == 0 {
@@ -1633,8 +1641,10 @@ impl DiskLibrary {
                 .or_else(|| next.folders.first())
                 .map(|f| f.id.clone())
                 .unwrap_or_else(|| "default".into());
+            // 先收集一次 id，避免每篇旧笔记都把新列表扫一遍。
+            let next_ids: HashSet<String> = next.notes.iter().map(|n| n.id.clone()).collect();
             for old in &self.data.notes {
-                if !next.notes.iter().any(|n| n.id == old.id) {
+                if !next_ids.contains(&old.id) {
                     let mut old = old.clone();
                     old.trashed = true;
                     if !next.folders.iter().any(|f| f.id == old.folder_id) {
@@ -1781,6 +1791,9 @@ impl DiskLibrary {
             }
         }
         let mut ids = HashSet::new();
+        // 几千篇笔记时按 id 线性查找旧版本是 O(N²)，每次保存都要比较上千万次。
+        let old_notes: HashMap<&str, &Note> =
+            self.data.notes.iter().map(|n| (n.id.as_str(), n)).collect();
         for note in &mut next.notes {
             let requested_name = sync_names.then(|| (note.title.clone(), note.filename.clone()));
             if !ids.insert(note.id.clone()) {
@@ -1808,7 +1821,7 @@ impl DiskLibrary {
                     create_dirs.push(trash);
                 }
             }
-            let old = self.data.notes.iter().find(|n| n.id == note.id);
+            let old = old_notes.get(note.id.as_str()).copied();
             if let Some(old) = old {
                 let changed = note.source != old.source;
                 if changed && old.read_only {
@@ -2374,18 +2387,32 @@ fn default_library_directory(documents: PathBuf) -> PathBuf {
 }
 
 #[cfg(feature = "app")]
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum SnapshotReply {
+    Full(Snapshot),
+    Slim(summary::SlimSnapshot),
+}
+
+#[cfg(feature = "app")]
 #[tauri::command]
 pub async fn library_open(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     state: State<'_, FileLibrary>,
     seed: Option<Library>,
-) -> Result<Snapshot> {
+    slim: Option<bool>,
+) -> Result<SnapshotReply> {
+    let want_slim = slim.unwrap_or(false);
     if window.label() != "main" {
         return Err("请在主窗口打开笔记库".into());
     }
     if let Some(store) = state.0.lock().map_err(error)?.as_ref() {
-        return Ok(store.snapshot());
+        return Ok(if want_slim {
+            SnapshotReply::Slim(store.slim_snapshot(&HashSet::new()))
+        } else {
+            SnapshotReply::Full(store.snapshot())
+        });
     }
     let config = app.path().app_config_dir().map_err(error)?;
     let location = config.join("library-location.json");
@@ -2407,7 +2434,11 @@ pub async fn library_open(
     #[cfg(desktop)]
     let mut listener = mcp.0.lock().await;
     if let Some(store) = state.0.lock().map_err(error)?.as_ref() {
-        return Ok(store.snapshot());
+        return Ok(if want_slim {
+            SnapshotReply::Slim(store.slim_snapshot(&HashSet::new()))
+        } else {
+            SnapshotReply::Full(store.snapshot())
+        });
     }
     #[cfg(desktop)]
     if let Err(reason) =
@@ -2415,9 +2446,13 @@ pub async fn library_open(
     {
         eprintln!("无法恢复 MCP 服务：{reason}");
     }
-    let snapshot = opened.snapshot();
+    let reply = if want_slim {
+        SnapshotReply::Slim(opened.slim_snapshot(&HashSet::new()))
+    } else {
+        SnapshotReply::Full(opened.snapshot())
+    };
     *state.0.lock().map_err(error)? = Some(opened);
-    Ok(snapshot)
+    Ok(reply)
 }
 
 // Probe before taking the library lock or touching its index while the OS is asking for permission.
@@ -2482,11 +2517,13 @@ async fn open_accessible_library(root: PathBuf, seed: Option<Library>) -> Result
 pub async fn library_commit(
     window: tauri::WebviewWindow,
     state: State<'_, FileLibrary>,
-    mut next: Library,
+    next: summary::CommitLibrary,
     revision: u64,
     intent: String,
     assets: Option<assets::AssetSync>,
-) -> Result<Snapshot> {
+    slim: Option<bool>,
+    loaded_ids: Option<Vec<String>>,
+) -> Result<SnapshotReply> {
     if intent == "purge" {
         return Err("请从废纸篓永久删除笔记".into());
     }
@@ -2497,22 +2534,29 @@ pub async fn library_commit(
     if store.revision != revision {
         return Err("笔记库已发生变化，请重新打开后再操作".into());
     }
+    let mut hydrated = store.hydrate_commit(next);
     if note_window {
-        if next.folders != store.data.folders
-            || next.sync != store.data.sync
+        if hydrated.folders != store.data.folders
+            || hydrated.sync != store.data.sync
             || assets.is_some()
             || !(matches!(intent.as_str(), "edit" | "create" | "title-edit")
                 || intent.starts_with("duplicate:"))
         {
             return Err("请在主窗口管理笔记库".into());
         }
-        next.active_id.clone_from(&store.data.active_id);
+        hydrated.active_id.clone_from(&store.data.active_id);
     }
-    store.commit_bytes(next, &intent, &HashMap::new(), assets.as_ref())?;
-    let snapshot = store.snapshot();
+    store.commit_bytes(hydrated, &intent, &HashMap::new(), assets.as_ref())?;
+    let root = store.root.to_string_lossy().into_owned();
+    let reply = if slim.unwrap_or(false) {
+        let keep: HashSet<String> = loaded_ids.unwrap_or_default().into_iter().collect();
+        SnapshotReply::Slim(store.slim_snapshot(&keep))
+    } else {
+        SnapshotReply::Full(store.snapshot())
+    };
     drop(lock);
-    workspace::library_changed(window.app_handle(), &snapshot.root, Some(window.label()));
-    Ok(snapshot)
+    workspace::library_changed(window.app_handle(), &root, Some(window.label()));
+    Ok(reply)
 }
 
 #[cfg(feature = "app")]
@@ -2747,16 +2791,129 @@ pub async fn library_choose(
 pub async fn library_reload(
     window: tauri::WebviewWindow,
     state: State<'_, FileLibrary>,
-) -> Result<Snapshot> {
+    slim: Option<bool>,
+    loaded_ids: Option<Vec<String>>,
+) -> Result<SnapshotReply> {
     let mut lock = state.0.lock().map_err(error)?;
     let current = lock.as_ref().ok_or("请先打开本地笔记库")?;
     workspace::check_library_window(window.app_handle(), window.label(), &current.root)?;
     let reopened = DiskLibrary::open(current.root.clone(), None)?;
-    let snapshot = reopened.snapshot();
+    let root = reopened.root.to_string_lossy().into_owned();
+    let reply = if slim.unwrap_or(false) {
+        let keep: HashSet<String> = loaded_ids.unwrap_or_default().into_iter().collect();
+        SnapshotReply::Slim(reopened.slim_snapshot(&keep))
+    } else {
+        SnapshotReply::Full(reopened.snapshot())
+    };
     *lock = Some(reopened);
     drop(lock);
-    workspace::library_changed(window.app_handle(), &snapshot.root, Some(window.label()));
-    Ok(snapshot)
+    workspace::library_changed(window.app_handle(), &root, Some(window.label()));
+    Ok(reply)
+}
+
+#[cfg(feature = "app")]
+#[tauri::command]
+pub async fn library_read_note(
+    window: tauri::WebviewWindow,
+    state: State<'_, FileLibrary>,
+    root: String,
+    note_id: String,
+) -> Result<summary::NoteBody> {
+    let lock = state.0.lock().map_err(error)?;
+    let store = lock.as_ref().ok_or("请先打开本地笔记库")?;
+    workspace::check_library_window(window.app_handle(), window.label(), &store.root)?;
+    if store.root.to_str() != Some(root.as_str()) {
+        return Err("笔记库位置已更改，请重新加载".into());
+    }
+    store.read_note_body(&note_id)
+}
+
+#[cfg(feature = "app")]
+#[tauri::command]
+pub async fn library_read_notes(
+    window: tauri::WebviewWindow,
+    state: State<'_, FileLibrary>,
+    root: String,
+    note_ids: Option<Vec<String>>,
+) -> Result<Vec<summary::NoteBody>> {
+    let lock = state.0.lock().map_err(error)?;
+    let store = lock.as_ref().ok_or("请先打开本地笔记库")?;
+    workspace::check_library_window(window.app_handle(), window.label(), &store.root)?;
+    if store.root.to_str() != Some(root.as_str()) {
+        return Err("笔记库位置已更改，请重新加载".into());
+    }
+    Ok(store.read_note_bodies(note_ids.as_deref()))
+}
+
+/// 检索要把整库过一遍，首次还要建缓存，放到阻塞线程里跑，不占用异步运行时。
+#[cfg(feature = "app")]
+async fn read_library_blocking<T: Send + 'static>(
+    window: tauri::WebviewWindow,
+    root: String,
+    run: impl FnOnce(&DiskLibrary) -> T + Send + 'static,
+) -> Result<T> {
+    let app = window.app_handle().clone();
+    let label = window.label().to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<FileLibrary>();
+        let lock = state.0.lock().map_err(error)?;
+        let store = lock.as_ref().ok_or("请先打开本地笔记库")?;
+        workspace::check_library_window(&app, &label, &store.root)?;
+        if store.root.to_str() != Some(root.as_str()) {
+            return Err("笔记库位置已更改，请重新加载".into());
+        }
+        Ok(run(store))
+    })
+    .await
+    .map_err(error)?
+}
+
+#[cfg(feature = "app")]
+#[tauri::command]
+pub async fn library_search(
+    window: tauri::WebviewWindow,
+    root: String,
+    query: String,
+    folder_id: Option<String>,
+    trashed: Option<bool>,
+) -> Result<Vec<String>> {
+    read_library_blocking(window, root, move |store| {
+        store.search_note_ids(&query, folder_id.as_deref(), trashed)
+    })
+    .await
+}
+
+#[cfg(feature = "app")]
+#[tauri::command]
+pub async fn library_text_search(
+    window: tauri::WebviewWindow,
+    root: String,
+    query: String,
+    exclude_ids: Vec<String>,
+    exclude_folder_id: Option<String>,
+    limit: usize,
+) -> Result<Vec<search::TextHit>> {
+    read_library_blocking(window, root, move |store| {
+        let exclude: HashSet<String> = exclude_ids.into_iter().collect();
+        store.text_search(&query, &exclude, exclude_folder_id.as_deref(), limit)
+    })
+    .await
+}
+
+#[cfg(feature = "app")]
+#[tauri::command]
+pub async fn library_link_candidates(
+    window: tauri::WebviewWindow,
+    root: String,
+    link_names: Vec<String>,
+    needles: Vec<String>,
+    exclude_id: Option<String>,
+    include_read_only: bool,
+) -> Result<Vec<String>> {
+    read_library_blocking(window, root, move |store| {
+        store.link_candidates(&link_names, &needles, exclude_id.as_deref(), include_read_only)
+    })
+    .await
 }
 
 #[cfg(all(feature = "app", desktop))]

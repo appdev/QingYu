@@ -1,11 +1,11 @@
-import { noteMatches, noteText, noteTitle, replaceFirstTitleLine } from './document-text';
+import { foldText, noteMatches, noteText, noteTitle, replaceFirstTitleLine } from './document-text';
 import { dailyFolderName, dailyNoteId, dailyTitle, findDailyNote, type DailyNoteSettings } from './daily-note';
 import type { State } from './vendor/mdsync/core';
 import { invoke } from '@tauri-apps/api/core';
 import type { AssetPlaceholders, AssetStat, AssetSync, StagedAsset } from './sync-files';
 import { ServerLibrary, ServerVersionConflict, type ServerSnapshot } from './server-library';
 import { uiText } from './ui-language';
-import { retargetNoteLinks } from './note-links';
+import { noteLinkKeys, retargetNoteLinks } from './note-links';
 import { findMemoFolder, isInsideMemoFolder, isMemo, isMemoFolderName, memoFileTitle, memoFolderName } from './memo';
 import { rebaseMarkdownLocalLinks } from './vendor/markra/markdown/links';
 
@@ -15,7 +15,10 @@ export type Folder = { id: string; name: string; path?: string };
 // 分享状态只记在元数据里；没有 share 等同于未分享。
 export type NoteShare = { status: 'shared' | 'unshared'; url?: string };
 // followTitle records the last confirmed filename stem before collision suffixes.
-export type Note = { id: string; folderId: string; source: string; createdAt: number; updatedAt: number; conflictOf?: string; title?: string; pinned?: boolean; trashed?: boolean; path?: string; filename?: string; readOnly?: boolean; share?: NoteShare; followTitle?: string };
+export type Note = { id: string; folderId: string; source: string; createdAt: number; updatedAt: number; conflictOf?: string; title?: string; pinned?: boolean; trashed?: boolean; path?: string; filename?: string; readOnly?: boolean; share?: NoteShare; followTitle?: string; sourceLoaded?: boolean; previewTitle?: string; summary?: string; firstImage?: string; byteLen?: number };
+type NoteBodyReply = { id: string; source: string; updatedAt: number; readOnly: boolean; byteLen: number };
+type TextHitReply = { id: string; lines: string[]; more: number };
+const MAX_LOADED_BODIES = 20;
 
 /** 还没写过一个字的新笔记：正文完全为空、不在废纸篓、可以编辑。 */
 export function isBlankNote(note: Note | undefined, source = note?.source ?? '') {
@@ -286,10 +289,13 @@ export class Notebook {
   external = false;
   noteWindow = false;
   private remote?: ServerLibrary;
+  private slimMode = false;
+  private loadedOrder: string[] = [];
   onLocalChange?: () => void;
   trashedFolders: readonly string[] = [];
   onSyncApply?: () => (applied: boolean) => void;
   get server() { return Boolean(this.remote); }
+  get isSlim() { return this.slimMode && Boolean(this.disk) && !this.external && !this.remote; }
   constructor(private storage: Storage, starter: string) {
     this.data = initialLibrary(starter);
     this.loadError = false;
@@ -380,17 +386,140 @@ export class Notebook {
   }); }
   async openFiles() {
     const seed = this.loadError ? null : { ...this.data, notes: this.data.notes.map(note => ({ ...note, title: note.title ?? (note.source.trim() ? noteText(note.source).title : undefined) })) };
-    try { this.adopt(await invoke('library_open', { seed })); }
+    try {
+      const snapshot = await invoke<FileSnapshot>('library_open', { seed, slim: true });
+      this.slimMode = snapshot.library.notes.some(note => typeof note.sourceLoaded === 'boolean');
+      this.adopt(snapshot);
+    }
     catch (error) { this.loadError = true; throw error; }
+  }
+  private touchLoaded(id: string) {
+    if (!id) return;
+    const memoFolderId = findMemoFolder(this.data)?.id;
+    const target = this.data.notes.find(note => note.id === id);
+    if (memoFolderId && target && !target.trashed && target.folderId === memoFolderId) return;
+    this.loadedOrder = [id, ...this.loadedOrder.filter(entry => entry !== id)];
+    if (this.loadedOrder.length > MAX_LOADED_BODIES) this.dropUnusedBodies();
+  }
+  /** 只留最近打开的几篇和随记的正文，其余换回摘要，正文需要时再从磁盘读。 */
+  private dropUnusedBodies() {
+    if (!this.isSlim) return;
+    const memoFolderId = findMemoFolder(this.data)?.id;
+    const keep = new Set(this.loadedOrder.slice(0, MAX_LOADED_BODIES));
+    if (this.data.activeId) keep.add(this.data.activeId);
+    let evicted = false;
+    const notes = this.data.notes.map(note => {
+      if (note.sourceLoaded === false || keep.has(note.id) || (memoFolderId && !note.trashed && note.folderId === memoFolderId)) return note;
+      evicted = true;
+      const meta = noteText(note.source, '');
+      return {
+        ...note,
+        source: '',
+        sourceLoaded: false,
+        previewTitle: note.previewTitle ?? (meta.title || undefined),
+        summary: note.summary ?? meta.summary,
+        byteLen: note.byteLen ?? new TextEncoder().encode(note.source).length,
+      };
+    });
+    if (evicted) {
+      this.data = { ...this.data, notes };
+      this.loadedOrder = this.loadedOrder.filter(entry => keep.has(entry));
+    }
+  }
+  async ensureNoteLoaded(id = this.data.activeId): Promise<Note | undefined> {
+    const target = this.data.notes.find(note => note.id === id);
+    if (!target) return undefined;
+    if (target.sourceLoaded !== false || !this.disk || this.external || this.remote) {
+      this.touchLoaded(target.id);
+      return target;
+    }
+    const body = await invoke<NoteBodyReply>('library_read_note', { root: this.disk.root, noteId: id });
+    let loaded: Note | undefined;
+    this.data = {
+      ...this.data,
+      notes: this.data.notes.map(note => {
+        if (note.id !== id) return note;
+        loaded = { ...note, source: body.source, updatedAt: body.updatedAt, readOnly: body.readOnly, byteLen: body.byteLen, sourceLoaded: true };
+        return loaded;
+      }),
+    };
+    this.touchLoaded(id);
+    return loaded;
+  }
+  async ensureNotesLoaded(ids?: string[]): Promise<void> {
+    if (!this.disk || this.external || this.remote || !this.slimMode) return;
+    const wanted = ids
+      ? ids.filter(id => this.data.notes.some(note => note.id === id && note.sourceLoaded === false))
+      : this.data.notes.filter(note => note.sourceLoaded === false).map(note => note.id);
+    if (!wanted.length) return;
+    const bodies = await invoke<NoteBodyReply[]>('library_read_notes', { root: this.disk.root, noteIds: ids ? wanted : null });
+    const byId = new Map(bodies.map(item => [item.id, item]));
+    this.data = {
+      ...this.data,
+      notes: this.data.notes.map(note => {
+        const body = byId.get(note.id);
+        return body ? { ...note, source: body.source, updatedAt: body.updatedAt, readOnly: body.readOnly, byteLen: body.byteLen, sourceLoaded: true } : note;
+      }),
+    };
+    if (ids) for (const id of wanted) this.touchLoaded(id);
+  }
+  async searchNoteIds(query: string, folderId?: string | null, trashed?: boolean): Promise<Set<string> | null> {
+    if (!this.isSlim || !this.disk) return null;
+    const trimmed = query.trim();
+    if (!trimmed) return null;
+    const ids = await invoke<string[]>('library_search', {
+      root: this.disk.root,
+      query: trimmed,
+      folderId: folderId ?? null,
+      trashed: trashed ?? null,
+    });
+    return new Set(ids);
+  }
+  /** ⌘P 正文搜索。精简模式下大部分正文不在前端，交给 Rust；其他情况返回 null，由前端自己扫。query 要先用 foldText 归一。 */
+  async textSearch(query: string, excludeIds: string[], excludeFolderId: string | undefined, limit: number): Promise<TextHitReply[] | null> {
+    if (!this.isSlim || !this.disk) return null;
+    return invoke<TextHitReply[]>('library_text_search', { root: this.disk.root, query, excludeIds, excludeFolderId: excludeFolderId ?? null, limit });
+  }
+  /** 取一篇笔记的正文。精简模式下没加载的临时读一次，不计入已加载列表。 */
+  async noteSource(note: Note): Promise<string> {
+    if (note.sourceLoaded !== false || !this.disk) return note.source;
+    return (await invoke<NoteBodyReply>('library_read_note', { root: this.disk.root, noteId: note.id })).source;
+  }
+  /**
+   * 反向链接、改名重定向这类操作要看其他笔记的正文。精简模式下先请 Rust 找出可能相关的笔记，
+   * 把它们的正文临时补进一份笔记库副本里返回，不计入已加载列表；非精简模式直接返回当前数据。
+   * linkNames 按 titleKey 归一，needles 按 foldText 归一。
+   */
+  async withLinkCandidates(linkNames: string[], needles: string[], options: { excludeId?: string; includeReadOnly?: boolean; extraIds?: string[] } = {}): Promise<Library> {
+    const data = this.data;
+    if (!this.isSlim || !this.disk) return data;
+    const root = this.disk.root;
+    const ids = await invoke<string[]>('library_link_candidates', {
+      root, linkNames, needles, excludeId: options.excludeId ?? null, includeReadOnly: Boolean(options.includeReadOnly),
+    });
+    const unloaded = new Set(data.notes.filter(note => note.sourceLoaded === false).map(note => note.id));
+    const wanted = [...new Set([...ids, ...(options.extraIds ?? [])])].filter(id => unloaded.has(id));
+    if (!wanted.length) return data;
+    const bodies = new Map((await invoke<NoteBodyReply[]>('library_read_notes', { root, noteIds: wanted })).map(body => [body.id, body]));
+    return { ...data, notes: data.notes.map(note => {
+      const body = bodies.get(note.id);
+      return body && note.sourceLoaded === false ? { ...note, source: body.source, readOnly: body.readOnly, byteLen: body.byteLen, sourceLoaded: true } : note;
+    }) };
   }
   private adopt(snapshot: FileSnapshot, activeId?: string) {
     if (!validLibrary(snapshot.library)) throw new Error('本地文件笔记库格式无效');
-    if (snapshot.root !== this.disk?.root) { clearTimeout(this.activeTimer); this.unsavedActive = undefined; }
+    if (snapshot.root !== this.disk?.root) { clearTimeout(this.activeTimer); this.unsavedActive = undefined; this.loadedOrder = []; }
     activeId ??= this.noteWindow ? this.data.activeId : this.unsavedActive ?? snapshot.library.activeId;
     this.data = activeId === snapshot.library.activeId ? snapshot.library
       : { ...snapshot.library, activeId: snapshot.library.notes.some(note => note.id === activeId) ? activeId : '' };
     this.disk = { root: snapshot.root, revision: snapshot.revision }; this.persisted = true; this.loadError = false;
     this.trashedFolders = snapshot.trashed_folders ?? [];
+    if (this.data.notes.some(note => note.sourceLoaded === false)) this.slimMode = true;
+    const loadedNow = new Set(this.data.notes.filter(note => note.sourceLoaded !== false).map(note => note.id));
+    this.loadedOrder = this.loadedOrder.filter(id => loadedNow.has(id));
+    if (this.data.activeId && loadedNow.has(this.data.activeId)) this.touchLoaded(this.data.activeId);
+    // 文件夹操作、导入、外部改动等命令回的是带全部正文的快照，这里重新精简，不让整库正文留在内存里。
+    this.dropUnusedBodies();
   }
   private run<T>(action: () => Promise<T>): Promise<T> {
     const operation = this.pending.then(action); this.pending = operation.catch(() => undefined); return operation;
@@ -403,7 +532,9 @@ export class Notebook {
       if (snapshot) this.adoptServer(snapshot, next.activeId); else this.data = next;
     }
     else if (this.disk) {
-      this.adopt(await invoke(this.external ? 'workspace_commit' : 'library_commit', { next, intent, revision: this.disk.revision, ...(assets ? { assets } : {}) }), this.noteWindow ? next.activeId : undefined);
+      const args: Record<string, unknown> = { next, intent, revision: this.disk.revision, ...(assets ? { assets } : {}) };
+      if (!this.external && this.slimMode) { args.slim = true; args.loadedIds = this.loadedOrder; }
+      this.adopt(await invoke(this.external ? 'workspace_commit' : 'library_commit', args), this.noteWindow ? next.activeId : undefined);
       if (this.unsavedActive === next.activeId) this.unsavedActive = undefined;
     }
     else { this.storage.setItem(libraryKey, JSON.stringify(next)); this.data = next; this.persisted = true; }
@@ -469,12 +600,20 @@ export class Notebook {
   }); }
   select(id: string) {
     if (this.disk && !this.external && !this.noteWindow && !this.loadError) {
-      if (!this.data.notes.some(note => note.id === id)) return Promise.reject(new Error('笔记不存在'));
-      this.data = { ...this.data, activeId: id };
-      this.unsavedActive = id;
-      clearTimeout(this.activeTimer);
-      this.activeTimer = setTimeout(() => { void this.flushActive(); }, 1500);
-      return Promise.resolve(true);
+      const target = this.data.notes.find(note => note.id === id);
+      if (!target) return Promise.reject(new Error('笔记不存在'));
+      const finish = () => {
+        this.data = { ...this.data, activeId: id };
+        this.unsavedActive = id;
+        clearTimeout(this.activeTimer);
+        this.activeTimer = setTimeout(() => { void this.flushActive(); }, 1500);
+        return true;
+      };
+      if (target.sourceLoaded === false) {
+        return this.ensureNoteLoaded(id).then(() => finish());
+      }
+      this.touchLoaded(id);
+      return Promise.resolve(finish());
     }
     return this.run(async () => {
     if (!this.data.notes.some(note => note.id === id)) throw new Error('笔记不存在');
@@ -649,9 +788,13 @@ export class Notebook {
   renameNote(id: string, title: string) { return this.run(async () => {
     title = title.trim();
     if (!title || title.length > 500 || /[\r\n\0]/.test(title)) throw new Error('文件名称无效，不能包含换行或为空');
-    const note = this.data.notes.find(note => note.id === id);
+    if (this.external) {
+      if (!this.data.notes.some(note => note.id === id)) throw new Error('笔记不存在');
+      return this.updateNote(id, { title });
+    }
+    // 精简模式下没打开过的笔记正文是空的，要先读进来才能改第一行标题。
+    const note = await this.ensureNoteLoaded(id);
     if (!note) throw new Error('笔记不存在');
-    if (this.external) return this.updateNote(id, { title });
     if (note.readOnly || note.trashed) throw new Error('当前笔记不可重命名');
     if (!noteText(title, '').title) throw new Error('请输入有效的标题文字');
     const source = replaceFirstTitleLine(note.source, title);
@@ -682,10 +825,20 @@ export class Notebook {
   private async commitTitle(before: Note, note: Note) {
     const time = Date.now();
     const renamed = note.title !== before.title && note.title !== undefined;
+    // 精简模式下其他笔记大多没有正文，先把可能链到这篇的补上；路径链接只认扩展名做宽松预筛。
+    const extension = before.path?.match(/\.[^./]+$/u)?.[0];
+    const library = renamed ? await this.withLinkCandidates(noteLinkKeys(this.data, before), extension ? [foldText(extension)] : [], { excludeId: note.id }) : this.data;
+    const loaded = new Map(library.notes.map(other => [other.id, other]));
     const notes = this.data.notes.map(other => {
-      const current = other.id === note.id ? note : other;
-      const source = renamed && !current.readOnly && !current.trashed ? retargetNoteLinks(this.data, before, note.title!, current) : current.source;
-      return source !== other.source ? { ...current, source, updatedAt: time } : current;
+      const retarget = (current: Note) => renamed && !current.readOnly && !current.trashed ? retargetNoteLinks(library, before, note.title!, current) : current.source;
+      if (other.id === note.id) {
+        const source = retarget(note);
+        return source !== other.source ? { ...note, source, updatedAt: time } : note;
+      }
+      const current = other.sourceLoaded === false ? loaded.get(other.id) ?? other : other;
+      const source = retarget(current);
+      // 为预筛临时读来的正文没改动，就照旧按未加载提交，免得整篇正文白白传一遍。
+      return source !== current.source ? { ...current, source, updatedAt: time } : other;
     });
     await this.commit({ ...this.data, notes }, 'title-edit');
   }
@@ -701,7 +854,10 @@ export class Notebook {
   moveNote(id: string, folderId: string) { return this.run(async () => {
     const folder = this.data.folders.find(candidate => candidate.id === folderId);
     if (!folder) throw new Error('文件夹不存在');
-    const note = this.data.notes.find(candidate => candidate.id === id);
+    let note = this.data.notes.find(candidate => candidate.id === id);
+    if (note?.path && !note.trashed && note.folderId !== folderId && isMemo(this.data, note) && note.sourceLoaded === false) {
+      note = await this.ensureNoteLoaded(id);
+    }
     const source = note?.path && !note.trashed && note.folderId !== folderId && isMemo(this.data, note)
       ? rebaseMarkdownLocalLinks(note.source, note.path, [folder.path ?? (folder.id === 'default' ? '' : folder.name), 'note.md'].filter(Boolean).join('/'))
       : undefined;
@@ -715,7 +871,7 @@ export class Notebook {
     this.onLocalChange?.();
   }); }
   duplicateNote(id: string) { return this.run(async () => {
-    const note = this.data.notes.find(note => note.id === id);
+    const note = await this.ensureNoteLoaded(id);
     if (!note) throw new Error('笔记不存在');
     if (note.readOnly) throw new Error('文件不可读，无法复制');
     // Duplicated names use " Copy", then " Copy 2", without changing the body.
@@ -832,7 +988,16 @@ export class Notebook {
   reload() {
     if (this.remote) return this.run(async () => { this.adoptServer(await this.remote!.load()); });
     if (this.external && this.disk) return this.reconcile(this.disk.root).then(() => {});
-    return this.run(async () => { if (this.disk) this.adopt(await invoke('library_reload')); else await this.openFiles(); });
+    return this.run(async () => {
+      if (this.disk) {
+        const snapshot = this.slimMode
+          ? await invoke<FileSnapshot>('library_reload', { slim: true, loadedIds: this.loadedOrder })
+          : await invoke<FileSnapshot>('library_reload');
+        this.adopt(snapshot);
+      } else {
+        await this.openFiles();
+      }
+    });
   }
   reconcile(root: string, buffer?: EditorBuffer) { return this.run(async () => {
     if (!this.disk || this.disk.root !== root) return { changed: false, backups: [] as string[] };
@@ -856,12 +1021,12 @@ function compareNotes(order: NoteOrder, a: Note, b: Note) {
   return order.reverse ? -difference : difference;
 }
 
-export function visibleNotes(library: Library, folderId: string | null, query: string, trashed = false, order = defaultNoteOrder) {
-  const search = query.trim().toLocaleLowerCase();
+export function visibleNotes(library: Library, folderId: string | null, query: string, trashed = false, order = defaultNoteOrder, matchedIds?: ReadonlySet<string> | null) {
+  const search = foldText(query.trim());
   const selected = library.folders.find(folder => folder.id === folderId);
   const path = selected?.path ?? selected?.name;
   const included = new Set(library.folders.filter(folder => folder.id === folderId || path && (folder.path ?? folder.name).startsWith(path + '/')).map(folder => folder.id));
-  return library.notes.filter(note => Boolean(note.trashed) === trashed && (!folderId || included.has(note.folderId)) && (!search || noteMatches(note, search)))
+  return library.notes.filter(note => Boolean(note.trashed) === trashed && (!folderId || included.has(note.folderId)) && (!search || (matchedIds ? matchedIds.has(note.id) : noteMatches(note, search))))
     .sort((a, b) => compareNotes(order, a, b));
 }
 

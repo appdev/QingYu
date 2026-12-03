@@ -425,6 +425,7 @@ fn open_file(path: &Path) -> Result<DiskLibrary> {
         folder_identities: HashMap::new(),
         index_stamp: Default::default(),
         disk_state: None,
+        search_index: Default::default(),
         data: Library {
             version: 1,
             folders: vec![Folder {

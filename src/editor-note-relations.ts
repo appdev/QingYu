@@ -10,6 +10,10 @@ export function createNoteRelationsFooter(actions: {
   open(id: string, line: number): Promise<void>;
   write(id: string, before: string, after: string, target: string): Promise<boolean>;
   report(text: string): void;
+  /** 精简模式下补上可能相关笔记的正文，见 findNoteRelations。 */
+  expand?(linkNames: string[], needles: string[], targetId: string): Promise<Library>;
+  /** 把笔记正文加载进当前笔记库，改写别的笔记前要用。 */
+  load?(id: string): Promise<Note | undefined>;
 }) {
   let view: EditorView | undefined, target: string | undefined;
   let snapshot: Library | undefined, scan: AbortController | undefined;
@@ -98,6 +102,11 @@ export function createNoteRelationsFooter(actions: {
 
   async function linkLine(other: RelationNote, line: RelationLine) {
     if (busy) return;
+    // 引用列表里的正文是为扫描临时读的，改写前先正式加载，保存时才能和磁盘版本核对。
+    if (actions.context().library.notes.find(n => n.id === other.id)?.sourceLoaded === false && actions.load) {
+      busy = true;
+      try { await actions.load(other.id); } catch { /* 加载失败时下面按正文已变化处理 */ } finally { busy = false; }
+    }
     const { library, note } = actions.context();
     const original = library.notes.find(n => n.id === other.id);
     if (!note || note.id !== target || original?.source !== other.source || original.trashed || original.readOnly) {
@@ -149,7 +158,8 @@ export function createNoteRelationsFooter(actions: {
       // Start after the editor can paint the new note, then yield between batches.
       window.setTimeout(() => {
         if (running.signal.aborted) return;
-        void findNoteRelations(library, note, running.signal).then(result => {
+        const expand = actions.expand && ((names: string[], needles: string[]) => actions.expand!(names, needles, note.id));
+        void findNoteRelations(library, note, running.signal, expand).then(result => {
           if (running.signal.aborted) return;
           scan = undefined; found = result; render();
         }).catch(() => { if (!running.signal.aborted) scan = undefined; });

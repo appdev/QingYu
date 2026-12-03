@@ -99,7 +99,7 @@ describe('preferences persistence', () => {
     } finally { view.destroy(); }
   });
 
-  it('follows preferred locales until the user chooses a language', () => {
+  it('follows preferred locales until the user chooses a language', async () => {
     expect(systemLanguage(['ar', 'zh-HK'])).toBe('zh-TW');
     expect(systemLanguage(['zh-Hans-HK'])).toBe('zh-CN');
     expect(systemLanguage(['pt-PT'])).toBe('pt-BR');
@@ -108,10 +108,10 @@ describe('preferences persistence', () => {
     try {
       Object.defineProperty(navigator, 'languages', { configurable: true, value: ['ja-JP', 'en-US'] });
       window.dispatchEvent(new Event('languagechange'));
-      expect(document.documentElement.lang).toBe('ja');
+      await vi.waitFor(() => expect(document.documentElement.lang).toBe('ja'));
       preferences.update({ language: 'de' });
       window.dispatchEvent(new Event('languagechange'));
-      expect(document.documentElement.lang).toBe('de');
+      await vi.waitFor(() => expect(document.documentElement.lang).toBe('de'));
       preferences.update({ language: 'system' });
       expect(document.documentElement.lang).toBe('ja');
     } finally {
@@ -126,15 +126,27 @@ describe('preferences persistence', () => {
     const view = mountSettings(root, client, vi.fn(), undefined, () => ({ folders: [['project', '项目']] }));
     try {
       view.select('today');
+      const enabled = root.querySelector<HTMLInputElement>('[name=todayEnabled]')!;
       const folder = root.querySelector<HTMLSelectElement>('[name=todayFolder]')!;
       const title = root.querySelector<HTMLSelectElement>('[name=todayTitle]')!;
+      const openOnLaunch = root.querySelector<HTMLInputElement>('[name=todayOpenOnLaunch]')!;
+      expect(enabled.checked).toBe(true);
       await vi.waitFor(() => expect([...folder.options].map(item => item.text)).toEqual([workflowText('每日笔记'), '项目']));
       expect(root.querySelector('[name=todayTemplate]')).toBeNull();
       for (const [element, value] of [[folder, 'project'], [title, 'iso']] as const) {
         element.value = value; element.dispatchEvent(new Event('change'));
       }
-      root.querySelector<HTMLInputElement>('[name=todayOpenOnLaunch]')!.click();
-      expect(new PreferenceStore(localStorage).value).toMatchObject({ todayFolder: 'project', todayTitle: 'iso', todayOpenOnLaunch: true });
+      openOnLaunch.click();
+      expect(new PreferenceStore(localStorage).value).toMatchObject({ todayEnabled: true, todayFolder: 'project', todayTitle: 'iso', todayOpenOnLaunch: true });
+      enabled.click();
+      expect(folder.disabled).toBe(true);
+      expect(title.disabled).toBe(true);
+      expect(openOnLaunch.disabled).toBe(true);
+      expect(new PreferenceStore(localStorage).value).toMatchObject({ todayEnabled: false, todayFolder: 'project', todayTitle: 'iso', todayOpenOnLaunch: true });
+      enabled.click();
+      expect(folder.disabled).toBe(false);
+      expect(title.disabled).toBe(false);
+      expect(openOnLaunch.disabled).toBe(false);
     } finally { view.destroy(); root.remove(); }
   });
   it('validates stored values and discards unknown fields', () => {

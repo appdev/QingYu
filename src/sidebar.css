@@ -84,10 +84,17 @@ html[data-note-dragging] #app-shell .folder-entry > .folder-row[data-drop-target
 .notes-year { position: sticky; top: 0; z-index: 1; margin: 0; padding: 14px 11px 8px; background: var(--list); font-size: 16px; font-weight: 600; }
 .note-row { display: flex; flex-direction: column; gap: 3px; text-align: left; width: 100%; position: relative; border: 0; border-radius: 7px; background: transparent; padding: 10px 11px; cursor: pointer; }
 .note-row::after { content: ''; position: absolute; bottom: 0; left: 11px; right: 11px; height: 1px; background: var(--line); }
+/* 几百行加缩略图时，屏幕外的行不参与布局和绘制；auto 记住上次实际高度，滚动条不会跳。 */
+.note-row { content-visibility: auto; contain-intrinsic-size: auto 61px; }
 .note-row[aria-selected='true'] { background: var(--note-selection); }
 .note-row[aria-selected='true']:focus-visible { outline: none; }
 .note-row[aria-selected='true']::after, .note-row:has(+ .note-row[aria-selected='true'])::after { background: transparent; }
 .note-row:hover { background: var(--note-selection); }
+/* 列表里改笔记名的输入框，脚本按标题位置摆放，比标题左右各宽出 6px。 */
+.rename-note-row { position: absolute; z-index: 2; box-sizing: content-box; height: 24px; margin: -12px 0 0 -6px; padding: 0 6px; border: 0; outline: 1px solid var(--brand); border-radius: 6px; font: 600 14px/24px var(--font); color: var(--ink); background: var(--paper); }
+#app-shell:not([data-mobile-page]) .rename-note-row { font-weight: 400; }
+#app-shell[data-mobile-page] .rename-note-row { font-size: 17px; }
+.note-row[data-renaming] .note-row-title { visibility: hidden; }
 .note-row-title { font-size: 14px; font-weight: 600; color: var(--ink); width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 20px; }
 .note-row-info { display: flex; gap: 7px; width: 100%; min-width: 0; font-size: 12px; line-height: 18px; }
 .note-row-info time { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }

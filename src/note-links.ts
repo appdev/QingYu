@@ -1,5 +1,5 @@
 import type { Library, Note } from './notebook';
-import { markdownBody, noteText, noteTitle, plainMarkdownLine } from './document-text';
+import { markdownBody, noteSummary, noteTitle, plainMarkdownLine } from './document-text';
 import { parseMarkdownLocalResourceReferences } from './vendor/markra/markdown/links';
 import { GFM, parser } from '@lezer/markdown';
 import { markraWikiLink, readWikiLink } from './vendor/markra/editor/codemirror/wiki-link';
@@ -11,6 +11,11 @@ const fullTitle = (library: Library, note: Note, title = linkTitle(note)) => {
   const folder = library.folders.find(folder => folder.id === note.folderId);
   return folder ? `${folder.path || folder.name}/${title}` : title;
 };
+
+/** 指向这篇笔记的链接可能写成的名字（已按 titleKey 归一），给 Rust 端预筛引用用。 */
+export function noteLinkKeys(library: Library, note: Note) {
+  return [...new Set([linkTitle(note), noteTitle(note), fullTitle(library, note), fullTitle(library, note, noteTitle(note))].map(titleKey))];
+}
 
 export function resolveNoteLink(library: Library, written: string, current: Note | undefined) {
   function find(target: string) {
@@ -50,14 +55,15 @@ export async function noteHeadingOffset(source: string, heading: string) {
   return exact?.from ?? headings.find(heading => heading.key.replace(/[^\p{L}\p{N} -]/gu, '').replace(/ +/g, '-') === key)?.from;
 }
 
-export async function noteLinkHeadingChoices(library: Library, current: Note | undefined, query: string, draft?: string) {
+export async function noteLinkHeadingChoices(library: Library, current: Note | undefined, query: string, draft?: string,
+  readSource: (note: Note) => Promise<string> = async note => note.source) {
   const hash = query.indexOf('#');
   if (hash === -1) return [];
   const target = query.slice(0, hash).trim();
   if (!target) return [];
   const { note } = resolveNoteLink(library, target, current);
   if (!note || note.readOnly) return [];
-  const body = markdownBody(note.id === current?.id ? draft ?? note.source : note.source).body;
+  const body = markdownBody(note.id === current?.id ? draft ?? note.source : await readSource(note)).body;
   const first = body.search(/\S/u);
   const typed = titleKey(query.slice(hash + 1));
   const seen = new Set<string>();
@@ -76,7 +82,7 @@ export async function noteLinkHeadingChoices(library: Library, current: Note | u
 export function describeNoteLink(library: Library, target: string, current: Note | undefined) {
   const { note } = resolveNoteLink(library, target, current);
   if (!note) return undefined;
-  const { summary } = noteText(note.source);
+  const summary = noteSummary(note);
   const folder = library.folders.find(item => item.id === note.folderId)?.name ?? '备忘录';
   return { detail: summary === '无更多文本' ? undefined : summary, folder };
 }

@@ -1,6 +1,6 @@
 import { themeNames, themePalette, type Theme } from './themes';
 import { dailyTitleStyles, type DailyNoteSettings } from './daily-note';
-import { isAppLanguage, type AppLanguage } from './vendor/markra/shared/i18n';
+import { isAppLanguage, isLanguageLoaded, loadLanguage, type AppLanguage } from './vendor/markra/shared/i18n';
 
 export const preferencesKey = 'qingyu.preferences.v1';
 export const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
@@ -20,6 +20,7 @@ export type Preferences = DailyNoteSettings & {
   /** 是否发送匿名使用统计（仅统计启动与功能热度，不含任何笔记内容）。 */
   telemetry: boolean;
   sortCheckedItems: boolean;
+  todayEnabled: boolean;
   todayOpenOnLaunch: boolean;
   previewWidth: number;
   previewFont: string; previewFontSize: number;
@@ -31,7 +32,7 @@ export type Preferences = DailyNoteSettings & {
 export const defaults: Preferences = {
   version: 1, language: 'system', appearance: 'system', theme: 'default', buttonDisplay: 'always', alwaysOnTop: false, menuBar: true, telemetry: true,
   sortCheckedItems: true, previewWidth: 1000,
-  todayFolder: '', todayTitle: 'long', todayOpenOnLaunch: false,
+  todayEnabled: true, todayFolder: '', todayTitle: 'long', todayOpenOnLaunch: false,
   previewFont: 'system', previewFontSize: mobile ? 17 : 16,
   syncInterval: 3, autoSyncS3: true, autoSyncCloudAccount: '', cloudSyncAccount: '',
 };
@@ -43,6 +44,7 @@ export function parsePreferences(value: unknown): Preferences {
     || !['always', 'hover'].includes(p.buttonDisplay) || typeof p.alwaysOnTop !== 'boolean' || typeof p.menuBar !== 'boolean'
     || typeof p.telemetry !== 'boolean'
     || typeof p.sortCheckedItems !== 'boolean'
+    || typeof p.todayEnabled !== 'boolean'
     || !dailyTitleStyles.includes(p.todayTitle) || typeof p.todayOpenOnLaunch !== 'boolean'
     || typeof p.todayFolder !== 'string' || p.todayFolder.length > 500 || /[\x00-\x1f]/.test(p.todayFolder)
     || ![0, 600, 800, 1000, 1200, 1400].includes(p.previewWidth)
@@ -152,8 +154,11 @@ if (window.nativeAppearance && appShell) {
 }
 function apply() {
   const p = preferences.value, root = document.documentElement, preview = previewPreferences();
-  const language = interfaceLanguage(), languageChanged = root.lang !== language;
-  root.lang = language;
+  // 词典没到之前先保持原来的语言，加载完再走一遍，避免界面先闪一下英文。
+  const language = interfaceLanguage(), ready = isLanguageLoaded(language);
+  if (!ready) void loadLanguage(language).then(apply);
+  const languageChanged = ready && root.lang !== language;
+  if (ready) root.lang = language;
   const theme = preview.dark ? 'dark' : 'light';
   root.dataset.theme = theme;
   const colors = themePalette(p.theme, preview.dark);
@@ -172,6 +177,8 @@ function apply() {
   window.dispatchEvent(new Event('preferences-applied'));
   if (languageChanged) window.dispatchEvent(new Event('ui-language-change'));
 }
+// 首屏标签是同步取词的，所以启动时先等当前语言的词典到位。
+if (!isLanguageLoaded(interfaceLanguage())) await loadLanguage(interfaceLanguage());
 preferences.subscribe(apply); appearance.addEventListener('change', apply); apply();
 window.addEventListener('languagechange', apply);
 window.addEventListener('storage', event => {

@@ -1,14 +1,14 @@
-import { markupLabel, translatedLabel } from './ui-language';
+import { formatLabel, markupLabel, translatedLabel } from './ui-language';
 import { FileText, Folder, List, Search, TextSearch, X, type IconNode } from 'lucide';
 import { createLucideIcon } from './vendor/markra/shared/lucide';
-import { markdownBody, noteText, noteTitle, plainMarkdownLine } from './document-text';
+import { foldText, markdownBody, noteText, noteTitle, plainMarkdownLine } from './document-text';
 import type { Library, Note } from './notebook';
 
 export type QuickCommand = { title: string; icon: IconNode; detail?: string; shortcut?: string; keywords?: string[]; run: () => void };
 type Choice = { id?: string; title: string; preview?: string; folder?: string; shortcut?: string; lines?: string[]; icon: IconNode; run: () => void };
 type Section = { title?: string; rows: Choice[] };
 const limit = 8;
-const normalize = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase();
+const normalize = foldText;
 
 function matchText(target: HTMLElement, original: string, query: string) {
   const text = original.normalize('NFC'), folded = normalize(text);
@@ -60,15 +60,19 @@ export async function quickOpenTextHits(notes: readonly Note[], query: string, s
         sliceStart = performance.now();
       }
     }
-    if (count > 3) lines.push(`另有 ${count - 3} 处匹配`);
+    if (count > 3) lines.push(formatLabel('moreMatches', { count: count - 3 }));
     if (lines.length) hits.push({ note, lines });
     if (hits.length === limit + 1) break;
   }
   return hits;
 }
 
-export function openQuickOpen({ library, commands, openNote, showAll, restore, closed }: {
+/** 由 Rust 端做的正文搜索，返回 null 表示当前笔记库不支持，退回前端逐篇扫描。 */
+export type QuickOpenTextSearch = (query: string, excludeIds: string[], limit: number) => Promise<{ id: string; lines: string[]; more: number }[] | null>;
+
+export function openQuickOpen({ library, commands, openNote, showAll, restore, closed, textSearch }: {
   library: Library;
+  textSearch?: QuickOpenTextSearch;
   commands: () => QuickCommand[];
   openNote: (note: Note) => void;
   showAll: (query: string) => void;
@@ -189,7 +193,12 @@ export function openQuickOpen({ library, commands, openNote, showAll, restore, c
     const controller = read = new AbortController();
     const listed = new Set(matches.map(({ note }) => note.id));
     timer = window.setTimeout(async () => {
-      const hits = await quickOpenTextHits(notes.filter(({ note }) => !listed.has(note.id)).map(({ note }) => note), query, controller.signal);
+      // 精简模式下大部分正文不在前端，交给 Rust 搜；出错时退回只搜已加载的正文。
+      const remote = await textSearch?.(query, [...listed], limit + 1).catch(() => null);
+      if (controller.signal.aborted) return;
+      const byId = new Map(notes.map(entry => [entry.note.id, entry.note]));
+      const hits = remote ? remote.flatMap(hit => { const note = byId.get(hit.id); return note ? [{ note, lines: hit.more ? [...hit.lines, formatLabel('moreMatches', { count: hit.more })] : hit.lines }] : []; })
+        : await quickOpenTextHits(notes.filter(({ note }) => !listed.has(note.id)).map(({ note }) => note), query, controller.signal);
       if (controller.signal.aborted) return;
       const textSection = { title: '笔记正文', rows: hits.slice(0, limit).map(({ note, lines }) => ({
         id: note.id, title: noteTitle(note), folder: folders.get(note.folderId), lines, icon: TextSearch, run: () => openNote(note),

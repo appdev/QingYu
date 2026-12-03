@@ -1,6 +1,11 @@
 import { markdownImageSizeSuffix, unescapeMarkdown } from './vendor/markra/editor/codemirror/syntax';
 import { isLocalAsset } from './server-assets';
 
+/** 搜索用的归一：去掉重音、统一大小写。Rust 端 `search::fold` 按同样规则处理，两边要一起改。 */
+export function foldText(value: string) {
+  return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+}
+
 export function markdownBody(source: string): { body: string; offset: number } {
   const match = source.match(/^---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)(?:\r?\n|$)/);
   if (!match) return { body: source, offset: 0 };
@@ -74,7 +79,7 @@ export function firstLocalImage(source: string) {
 
 // 笔记列表每次刷新、按标题排序都要取几百篇笔记的标题和首图。按笔记对象缓存，
 // 正文没变就直接用上次的结果；笔记被替换成新对象或正文变了会重新解析。
-type NoteMeta = { source: string; title: string; summary: string; image?: string | null; lower?: string };
+type NoteMeta = { source: string; title: string; summary: string; image?: string | null; folded?: string };
 const noteMeta = new WeakMap<object, NoteMeta>();
 function metaOf(note: { source: string }) {
   let meta = noteMeta.get(note);
@@ -86,22 +91,39 @@ function metaOf(note: { source: string }) {
   return meta;
 }
 
-export function noteTitle(note: { source: string; title?: string; filename?: string }) {
+export type PreviewableNote = {
+  source: string;
+  title?: string;
+  filename?: string;
+  sourceLoaded?: boolean;
+  previewTitle?: string;
+  summary?: string;
+  firstImage?: string;
+};
+
+export function noteTitle(note: PreviewableNote) {
+  if (note.sourceLoaded === false) return note.previewTitle || (note.title ?? '未命名');
   return metaOf(note).title || (note.title ?? '未命名');
 }
 
-export function noteSummary(note: { source: string }) {
+export function noteSummary(note: PreviewableNote) {
+  if (note.sourceLoaded === false) return note.summary ?? '无更多文本';
   return metaOf(note).summary;
 }
 
-/** 正文或标题里是否包含已经转成小写的搜索词。小写正文第一次搜索时生成，之后正文不变就一直复用。 */
-export function noteMatches(note: { source: string; title?: string; filename?: string }, query: string) {
+/** 正文或标题里是否包含已经用 foldText 归一过的搜索词。归一后的正文第一次搜索时生成，之后正文不变就一直复用。 */
+export function noteMatches(note: PreviewableNote, query: string) {
+  if (note.sourceLoaded === false) {
+    return foldText(noteTitle(note)).includes(query)
+      || (note.summary !== undefined && foldText(note.summary).includes(query));
+  }
   const meta = metaOf(note);
-  meta.lower ??= note.source.toLocaleLowerCase();
-  return meta.lower.includes(query) || noteTitle(note).toLocaleLowerCase().includes(query);
+  meta.folded ??= foldText(note.source);
+  return meta.folded.includes(query) || foldText(noteTitle(note)).includes(query);
 }
 
-export function noteFirstImage(note: { source: string }) {
+export function noteFirstImage(note: PreviewableNote) {
+  if (note.sourceLoaded === false) return note.firstImage;
   const meta = metaOf(note);
   if (meta.image === undefined) meta.image = firstLocalImage(note.source) ?? null;
   return meta.image ?? undefined;

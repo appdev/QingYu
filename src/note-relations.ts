@@ -1,7 +1,7 @@
 import { GFM, parser } from '@lezer/markdown';
 import { markdownBody, plainMarkdownLine } from './document-text';
 import { noteTitle, type Library, type Note } from './notebook';
-import { resolveNoteLink } from './note-links';
+import { noteLinkKeys, resolveNoteLink } from './note-links';
 import { markraWikiLink, readWikiLink } from './vendor/markra/editor/codemirror/wiki-link';
 
 type Range = { from: number; to: number };
@@ -142,13 +142,20 @@ function cachedRelationData(note: Note) {
   return entry;
 }
 
-export async function findNoteRelations(library: Library, target: Note, signal: AbortSignal): Promise<NoteRelations> {
+/**
+ * expand 用于精简模式：按链接名和提及词请 Rust 预筛，把可能相关的正文补进笔记库副本。
+ * 没补上正文的笔记不可能命中，直接跳过。
+ */
+export async function findNoteRelations(library: Library, target: Note, signal: AbortSignal,
+  expand?: (linkNames: string[], needles: string[]) => Promise<Library>): Promise<NoteRelations> {
   const related: NoteRelations = { linked: [], mentions: [] };
   const needles = names(target);
   const key = (title: string) => title.trim().replace(/\s+/gu, ' ').toLowerCase();
-  const title = noteTitle(target), folder = library.folders.find(item => item.id === target.folderId);
-  const linkNames = [key(title), ...(folder ? [key(`${folder.path || folder.name}/${title}`)] : [])];
-  const peers = library.notes.filter(note => note.id !== target.id && !note.trashed && !note.readOnly)
+  // 文件名和正文标题不同时，[[文件名]] 也指向这篇，和改名重定向用同一套名字。
+  const linkNames = noteLinkKeys(library, target);
+  if (expand) library = await expand(linkNames, needles);
+  if (signal.aborted) return related;
+  const peers = library.notes.filter(note => note.id !== target.id && !note.trashed && !note.readOnly && note.sourceLoaded !== false)
     .sort((a, b) => b.updatedAt - a.updatedAt);
   let chunk = performance.now();
   for (const note of peers) {

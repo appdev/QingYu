@@ -35,7 +35,7 @@ async function connect() {
     language = next;
     menuBar = preferences.value.menuBar;
     return invoke('apply_preferences', { appearance: preferences.value.appearance, alwaysOnTop: preferences.value.alwaysOnTop,
-      menuBar, noteTextSize: preferences.value.previewFontSize, menuLabels: labels }).catch(error => {
+      menuBar, todayEnabled: preferences.value.todayEnabled, noteTextSize: preferences.value.previewFontSize, menuLabels: labels }).catch(error => {
       if (labels && language === next) language = '';
       throw error;
     });

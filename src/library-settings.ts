@@ -27,7 +27,7 @@ export async function libraryStorageUsage(): Promise<StorageUsage> {
   if (saved) {
     const { notes } = JSON.parse(saved) as Library;
     const encoder = new TextEncoder();
-    for (const note of notes) usage[note.trashed ? 'trash' : 'notes'] += encoder.encode(note.source).length;
+    for (const note of notes) usage[note.trashed ? 'trash' : 'notes'] += note.byteLen ?? encoder.encode(note.source).length;
   }
   return usage;
 }

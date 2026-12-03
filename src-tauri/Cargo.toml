@@ -52,6 +52,8 @@ autocorrect = "2.14.2"
 encoding_rs = "0.8"
 chardetng = "0.1"
 unicode-segmentation = "1"
+unicode-normalization = "0.1"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-global-shortcut = { version = "2", optional = true }
 notify = { version = "8.2.2", optional = true }

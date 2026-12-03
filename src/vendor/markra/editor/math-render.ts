@@ -1,7 +1,39 @@
-import { renderToString, type KatexOptions } from "katex";
+import type { KatexOptions } from "katex";
 
 export type MarkraMathKind = "display" | "inline";
 export type MarkraMathMacros = NonNullable<KatexOptions["macros"]>;
+
+// KaTeX 连同样式有三百多 KB，不放进首屏。第一次遇到公式时才加载，
+// 加载完之前先显示源码，加载好后通知编辑器重画。
+let katex: typeof import("katex") | undefined;
+let katexLoading: Promise<void> | undefined;
+const katexListeners = new Set<() => void>();
+
+export function isMarkraMathReady() {
+  return katex !== undefined;
+}
+
+export function loadMarkraMath() {
+  katexLoading ??= Promise.all([import("katex"), import("katex/dist/katex.min.css")])
+    .then(([module]) => {
+      katex = module;
+      for (const listener of [...katexListeners]) listener();
+      katexListeners.clear();
+    })
+    .catch((error: unknown) => {
+      // 留给下一个公式重试
+      katexLoading = undefined;
+      console.warn("KaTeX 加载失败，公式先显示源码", error);
+    });
+  return katexLoading;
+}
+
+/** KaTeX 加载完成时回调一次；已经加载好的话不会调用。返回取消订阅的函数。 */
+export function onMarkraMathReady(listener: () => void) {
+  if (katex) return () => {};
+  katexListeners.add(listener);
+  return () => { katexListeners.delete(listener); };
+}
 
 export function createMarkraMathMacros(): MarkraMathMacros {
   return {};
@@ -26,7 +58,11 @@ export function renderMarkraMathToString(
     const title = `公式超过 ${MARKRA_MATH_MAX_LENGTH} 个字符，未渲染`;
     return `<span class="katex-error" title="${title}" style="color:#cc0000">${escapeMathSource(tex)}</span>`;
   }
-  return renderToString(tex, {
+  if (!katex) {
+    void loadMarkraMath();
+    return `<span class="markra-math-pending">${escapeMathSource(tex)}</span>`;
+  }
+  return katex.renderToString(tex, {
     displayMode: kind === "display",
     globalGroup: true,
     macros,

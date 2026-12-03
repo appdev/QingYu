@@ -1,8 +1,8 @@
 import { CircleArrowOutUpRight, CopyPlus, Folder as FolderIcon, History, ImageDown, Pin, PinOff, Trash2, Undo2 } from 'lucide';
 import { noteTitle, type Notebook, type Library, type Note } from './notebook';
-import { markdownBody, plainMarkdownLine } from './document-text';
+import { markdownBody, noteSummary, plainMarkdownLine } from './document-text';
 import { showMenu, dismissPopupMenu as dismiss, popupMenuOpen, type MenuItem as Item } from './popup-menu';
-import { noteLinkTargets, resolveNoteLink } from './note-links';
+import { noteLinkKeys, noteLinkTargets, resolveNoteLink } from './note-links';
 import { folderRows } from './folder-tree';
 import folderIcon from '../public/preview/icons/folder.svg?raw';
 import { createLucideIcon } from './vendor/markra/shared/lucide';
@@ -123,6 +123,7 @@ export function createNoteMenu(getBook: () => Notebook, actions: {
   error(message: string): void;
   status?(message: string): void;
   revealTitle?(): void;
+  renamed?(id: string, before: string): void;
   mobile?: boolean;
   activate?(id: string): Promise<boolean>;
   selection?(): readonly string[];
@@ -181,7 +182,7 @@ export function createNoteMenu(getBook: () => Notebook, actions: {
     if (!event.altKey && !note.trashed) {
       if (event.shiftKey && event.key.toLowerCase() === 'p') run = () => actions.change(() => getBook().togglePin(note.id));
       if (!event.shiftKey && event.key.toLowerCase() === 'd') run = () => actions.change(() => getBook().duplicateNote(note.id), true);
-      if (!event.shiftKey && event.key.toLowerCase() === 'r' && !note.readOnly) run = () => renameSelected(note.id);
+      if (!event.shiftKey && event.key.toLowerCase() === 'r' && !note.readOnly) run = () => renameInList(note.id);
       if (event.key === 'Backspace' && !getBook().external) run = () => actions.change(() => getBook().trashNote(note.id));
     }
     if (run) { event.preventDefault(); if (await actions.save()) await run(); }
@@ -221,6 +222,66 @@ export function createNoteMenu(getBook: () => Notebook, actions: {
     };
     input.onblur = () => { void finish(); };
   }
+  /** 从笔记列表发起的重命名：就地在这一行上改，不切换笔记，也不跳到编辑区顶部。行不在屏幕上时退回标题栏改名。 */
+  function renameInList(id: string) {
+    const note = getBook().data.notes.find(note => note.id === id);
+    const pane = document.querySelector<HTMLElement>('#notes-pane');
+    const row = pane?.querySelector<HTMLElement>(`#notes-list .note-row[data-note-id="${CSS.escape(id)}"]`);
+    const label = row?.querySelector<HTMLElement>('.note-row-title');
+    if (!note || !pane || !row || !label || row.closest('[inert]') || row.checkVisibility?.() === false) return renameSelected(id);
+    if (pane.querySelector('.rename-note-row')) return;
+    dismissInfo();
+    // 输入框浮在标题上面，不动列表行本身：行带 content-visibility，WebKit 里把行换掉或搬动子节点后会留下画不出来的空白行；
+    // 按钮里也不能直接放输入框，读屏读不到，点击还会被当成点这一行。
+    const input = document.createElement('input'); input.className = 'rename-note-row'; input.ariaLabel = translatedLabel('笔记名称');
+    input.value = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\.md$/i.test(note.filename ?? '') ? '' : noteTitle(note);
+    input.placeholder = translatedLabel('无标题'); input.maxLength = 500;
+    const place = () => {
+      const box = label.getBoundingClientRect(), base = pane.getBoundingClientRect();
+      input.style.cssText = `top:${box.top - base.top + box.height / 2}px;left:${box.left - base.left}px;width:${box.width}px`;
+    };
+    place();
+    row.dataset.renaming = '';
+    pane.append(input); input.focus(); input.select();
+    const list = pane.querySelector<HTMLElement>('#notes-list');
+    const close = () => {
+      input.remove(); delete row.dataset.renaming;
+      list?.removeEventListener('scroll', commitOnMove); window.removeEventListener('resize', commitOnMove);
+    };
+    let finishing = false;
+    const finish = async (cancel = false) => {
+      if (finishing) return; finishing = true;
+      if (cancel || !input.value.trim() || input.value.trim() === noteTitle(note)) { close(); row.focus({ preventScroll: true }); return; }
+      // 提交期间侧栏照常刷新，不再护着这一行。
+      row.dataset.renaming = 'committing';
+      try {
+        if (!await actions.save()) throw new Error('当前笔记还没保存，请稍后再试');
+        const before = getBook().data.notes.find(note => note.id === id)?.source ?? '';
+        await getBook().renameNote(id, input.value);
+        actions.renamed?.(id, before);
+        close();
+        await actions.change(async () => undefined);
+        document.querySelector<HTMLElement>(`#notes-list .note-row[data-note-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+      } catch (reason) {
+        const message = reason instanceof Error ? reason.message : '重命名失败';
+        // 提交期间列表照常刷新，这一行可能已经不在了，输入框没处可放，报错后收起。
+        if (!input.isConnected || !row.isConnected) { close(); actions.error(message); return; }
+        finishing = false; input.ariaInvalid = 'true';
+        row.dataset.renaming = ''; place();
+        actions.error(message);
+        input.focus();
+      }
+    };
+    // 列表滚动或窗口变化时输入框会和行错开，像 Finder 一样直接按当前内容提交。
+    function commitOnMove() { if (!finishing) input.blur(); }
+    list?.addEventListener('scroll', commitOnMove, { passive: true }); window.addEventListener('resize', commitOnMove);
+    input.onkeydown = event => {
+      event.stopPropagation(); if (event.isComposing) return;
+      if (event.key === 'Enter' || event.key === 'Escape') { event.preventDefault(); void finish(event.key === 'Escape'); }
+    };
+    // 文件监听核对笔记库时会临时把界面设为 inert，那次失焦不算改完。
+    input.onblur = () => { if (!input.closest('[inert]')) void finish(); };
+  }
   async function renameSelected(id: string) {
     if (getBook().data.activeId !== id && !await actions.activate?.(id)) return;
     rename(id);
@@ -234,7 +295,11 @@ export function createNoteMenu(getBook: () => Notebook, actions: {
     const row = document.querySelector<HTMLElement>(toolbar ? '#note-more-button' : `.note-row[data-note-id="${CSS.escape(id)}"]`);
     if (!row) return;
     dismissInfo();
-    const info = noteInformation(getBook().data, id), anchor = row.getBoundingClientRect();
+    const book = getBook(), target = book.data.notes.find(note => note.id === id);
+    // 精简模式下其他笔记大多没有正文，先补上可能链到这篇的，连同这篇自己（字数要用）。
+    const library = target ? await book.withLinkCandidates(noteLinkKeys(book.data, target), [], { excludeId: id, includeReadOnly: true, extraIds: [id] })
+      .catch(() => book.data) : book.data;
+    const info = noteInformation(library, id), anchor = row.getBoundingClientRect();
     if ('__TAURI_INTERNALS__' in window && document.documentElement.dataset.platform === 'macos') {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
@@ -374,7 +439,7 @@ export function createNoteMenu(getBook: () => Notebook, actions: {
     }] : [];
     const details: Item[] = [
       { text: '显示简介', shortcut: '⌥⌘I', run: () => showInfo(id, Boolean(anchor)) },
-      { text: '重命名', shortcut: '⌘R', enabled: !note.readOnly, run: () => renameSelected(id) },
+      { text: '重命名', shortcut: '⌘R', enabled: !note.readOnly, run: () => detail ? renameSelected(id) : renameInList(id) },
     ];
     if (!actions.mobile && '__TAURI_INTERNALS__' in window && getBook().root && note.path) {
       const platform = navigator.platform;
@@ -411,7 +476,8 @@ export function createNoteMenu(getBook: () => Notebook, actions: {
       const title = document.createElement('strong');
       title.textContent = noteTitle(note);
       const body = document.createElement('div');
-      const source = markdownBody(note.source).body.replace(/^\s*#[^\n]*\n?/, '');
+      // 精简模式下没加载正文的笔记只有摘要，先拿摘要顶上。
+      const source = note.sourceLoaded === false ? noteSummary(note) : markdownBody(note.source).body.replace(/^\s*#[^\n]*\n?/, '');
       for (const line of source.trim().split(/\r?\n/).slice(0, 12)) {
         const text = plainMarkdownLine(line);
         if (!text) continue;

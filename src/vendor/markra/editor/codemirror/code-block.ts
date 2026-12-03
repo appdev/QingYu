@@ -19,8 +19,10 @@ import {
 } from "@codemirror/view";
 import {
   highlightMarkraCode,
+  isMarkraCodeHighlightReady,
   normalizeMarkraCodeLanguage,
 } from "../code-support.ts";
+import { renderAssetsRefresh } from "./lazy-render-assets.ts";
 import {
   formatMermaidError,
   isMermaidLanguage,
@@ -1054,6 +1056,9 @@ export function codeBlockPreviewPlugin(
       highlighted = [];
     }
 
+    // 高亮库还在加载时拿到的是空结果，不能缓存，否则加载完也不会上色。
+    if (!isMarkraCodeHighlightReady()) return highlighted;
+
     // Edits outside a fenced block create a new EditorState while leaving its
     // source unchanged. Cache by the actual highlighter inputs so that common
     // typing does not synchronously re-highlight untouched blocks.
@@ -1219,6 +1224,7 @@ export function codeBlockPreviewPlugin(
       codeBlockKeymap,
       codeBlockPointerHandlers,
       codeBlockTheme,
+      renderAssetsRefresh,
     ],
   });
 }
