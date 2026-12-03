@@ -59,21 +59,22 @@ it('uses shared folder commands and never falls back to browser storage when the
   expect(notebook.current.source).toBe('# Server');
 });
 
-it('opens the other tab’s daily note after racing both the folder and note writes', async () => {
+it('opens or creates today’s note with a single atomic server command', async () => {
   vi.stubGlobal('crypto', webcrypto);
   const now = new Date(2026, 10, 16, 10);
   const dayFolder = { id: 'daily', name: '每日笔记', path: '每日笔记' };
   const id = await dailyNoteId(dayFolder.id, now, 0);
-  const folderExists = snapshot(); folderExists.folders.push(dayFolder);
-  const noteExists = structuredClone(folderExists);
+  const noteExists = snapshot();
+  noteExists.folders.push(dayFolder);
   noteExists.notes.push({ ...note, id, folderId: dayFolder.id, source: '# 2026-11-16\n', title: '2026-11-16', createdAt: now.getTime() });
-  fetchMock.mockResolvedValueOnce(ok(snapshot()))
-    .mockResolvedValueOnce({ ok: false, status: 409 }).mockResolvedValueOnce(ok(folderExists))
-    .mockResolvedValueOnce({ ok: false, status: 400 }).mockResolvedValueOnce(ok(noteExists));
+  noteExists.noteId = id;
+  noteExists.created = false;
+  fetchMock.mockResolvedValueOnce(ok(snapshot())).mockResolvedValueOnce(ok(noteExists));
   const notebook = book(); await notebook.openServer();
   await expect(notebook.openToday({ todayFolder: '', todayTitle: 'iso' }, now)).resolves.toBe(false);
   expect(notebook.current.id).toBe(id);
-  expect(fetchMock).toHaveBeenCalledTimes(5);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({ kind: 'openToday', dateKey: '2026-11-16', title: '2026-11-16' });
 });
 
 it('isolates drafts and successful-save cleanup across tabs, including identical text', async () => {

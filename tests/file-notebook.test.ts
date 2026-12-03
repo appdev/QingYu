@@ -31,6 +31,21 @@ beforeEach(() => {
         if (typeof cmd.source === 'string') note.source = cmd.source;
       } else if (cmd.kind === 'setShare') {
         const note = disk.notes.find(n => n.id === cmd.id)!; note.share = cmd.share as Library['notes'][number]['share'];
+      } else if (cmd.kind === 'renameNote') {
+        const note = disk.notes.find(n => n.id === cmd.id)!;
+        const title = String(cmd.title).trim();
+        note.title = title; note.followTitle = title; note.source = title;
+      } else if (cmd.kind === 'confirmTitle') {
+        const note = disk.notes.find(n => n.id === cmd.id)!;
+        const source = String(cmd.source);
+        note.source = source;
+        const heading = source.replace(/^#+\s*/, '').trim();
+        if (heading) {
+          const occupied = new Set(disk.notes.filter(n => n.id !== note.id).map(n => n.title));
+          let title = heading, suffix = 2;
+          while (occupied.has(title)) title = `${heading} ${suffix++}`;
+          note.title = title; note.followTitle = heading;
+        }
       }
       revision++;
       return { library: structuredClone(disk), root: '/test/documents/QingYu', revision, ...(noteId ? { noteId } : {}) };
@@ -120,16 +135,16 @@ describe('file-backed Notebook contract', () => {
     expect(book.current.title).toBe('再次修改');
   });
 
-  it('uses an imported note’s first line immediately and rewrites its links on confirmed rename', async () => {
+  it('delegates confirmed title updates to Rust library_command without sending the whole library', async () => {
     const { book } = fixture();
-    disk.notes.push({ id: 'links', folderId: 'default', source: '[[磁盘名称#段落|有别名]]\n[文件](磁盘名称.md#part)\n`[[磁盘名称]]`', path: 'links.md', title: 'links', createdAt: 1, updatedAt: 1 });
     await book.openFiles();
     expect(noteTitle(book.current)).toBe('来自真实文件');
     expect(book.current.title).toBe('磁盘名称');
     await book.save(book.current.source, 'disk', undefined, true);
+    expect(invoke).toHaveBeenLastCalledWith('library_command', expect.objectContaining({
+      command: { kind: 'confirmTitle', id: 'disk', source: '# 来自真实文件\r\n' },
+    }));
     expect(book.current).toMatchObject({ id: 'disk', title: '来自真实文件', followTitle: '来自真实文件', source: '# 来自真实文件\r\n' });
-    expect(book.data.notes[1].source).toBe('[[备忘录/来自真实文件#段落|有别名]]\n[文件](%E6%9D%A5%E8%87%AA%E7%9C%9F%E5%AE%9E%E6%96%87%E4%BB%B6.md#part)\n`[[磁盘名称]]`');
-    expect(invoke).toHaveBeenLastCalledWith('library_commit', expect.objectContaining({ intent: 'title-edit' }));
   });
   it('reads attachment bytes from the captured disk revision through either IPC encoding', async () => {
     const { book } = fixture();
