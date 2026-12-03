@@ -17,6 +17,7 @@ import { createLucideIcon } from './vendor/markra/shared/lucide';
 import { formatLabel, translatedLabel, uiText } from './ui-language';
 import { allMemos, findMemoFolder, memoNotes, memoTagCounts, memoTagKey, regularNotes, type MemoFilter } from './memo';
 import type { createMemoView } from './memo-view';
+import { bounce, canAnimate, springEasing } from './motion';
 
 const pageDepth = { folders: 0, notes: 1, memos: 1, note: 2 } as const;
 type MobilePage = keyof typeof pageDepth;
@@ -1083,7 +1084,9 @@ export function createSidebar(getBook: () => Notebook, actions: {
     type NoteDrag = { id: string; pointerId: number; x: number; y: number; ghost?: HTMLElement; lift?: HTMLElement; target?: HTMLElement; expandTimer?: number; scroll?: number };
     // 拖动卡片的几何：拿起后缩到 0.72 倍，左上角放在光标右下 (10, 8)。
     const liftedTransform = 'translate(10px, 8px) scale(0.72)';
-    const calmMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches || typeof document.documentElement.animate !== 'function';
+    const calmMotion = () => !canAnimate(document.documentElement);
+    // 拿起卡片用一个略带回弹的弹簧，落定后轻轻顶一下，比固定曲线更像被捏起来。
+    const liftMotion = springEasing(0.32, 0.8);
     const noteRowOf = (id: string) => list.querySelector<HTMLElement>(`.note-row[data-note-id="${CSS.escape(id)}"]`);
     const clearSources = () => { for (const row of list.querySelectorAll('[data-drag-source]')) row.removeAttribute('data-drag-source'); };
     // 卡片做成原来那一行的样子：多选时后面叠两层，右上角标篇数。
@@ -1118,7 +1121,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
       else lift.animate([
         { transform: `translate(${box.left - x}px, ${box.top - y}px) scale(1)` },
         { transform: liftedTransform },
-      ], { duration: 220, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)', fill: 'forwards' });
+      ], { ...liftMotion, fill: 'forwards' });
       for (const id of ids) noteRowOf(id)?.setAttribute('data-drag-source', '');
       return { ghost, lift };
     };
@@ -1149,13 +1152,9 @@ export function createSidebar(getBook: () => Notebook, actions: {
       void animation.finished.catch(() => undefined).then(() => { ghost.remove(); if (!moved) clearSources(); });
     };
     // 放进文件夹后，目标文件夹的图标轻轻弹一下，告诉用户落在了哪里。
-    const bounceFolder = (folderId: string) => {
-      if (calmMotion()) return;
-      folders.querySelector<HTMLElement>(`.folder-row[data-folder-id="${CSS.escape(folderId)}"] .sidebar-icon`)?.animate(
-        [{ transform: 'scale(1)' }, { transform: 'scale(1.3)' }, { transform: 'scale(1)' }],
-        { duration: 320, easing: 'cubic-bezier(0.3, 1.6, 0.5, 1)' },
-      );
-    };
+    // 连续放进同一个文件夹时从当前大小接着弹，不会跳回原大小重播。
+    const bounceFolder = (folderId: string) =>
+      bounce(folders.querySelector<HTMLElement>(`.folder-row[data-folder-id="${CSS.escape(folderId)}"] .sidebar-icon`));
     let drag: NoteDrag | undefined, swallowClick = false;
     const dropTarget = (x: number, y: number) => {
       const hit = document.elementFromPoint(x, y) as HTMLElement | null;

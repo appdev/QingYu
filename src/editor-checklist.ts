@@ -3,6 +3,7 @@ import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorSelection, EditorState, Transaction, type ChangeSpec, type Line, type Text } from '@codemirror/state';
 import { ViewPlugin, type EditorView } from '@codemirror/view';
 import { checklistItemPattern, taskMarker } from './format';
+import { canAnimate } from './motion';
 import { checklistToggleEvent, focusTaskCheckbox } from './vendor/markra/editor/codemirror/tasks';
 
 const sortEvent = 'input.type.checklistSort';
@@ -81,8 +82,7 @@ function playCheckPop(view: EditorView, line: number) {
   const { state } = view;
   const marker = taskMarker(state, line);
   const box = marker?.checked ? checkboxAt(view, marker.from) : null;
-  const motion = view.dom.ownerDocument.defaultView;
-  if (!box || typeof box.animate !== 'function' || motion?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  if (!canAnimate(box)) return;
   box.animate({ transform: ['scale(.55)', 'scale(1.12)', 'scale(.97)', 'scale(1)'], offset: [0, .45, .75, 1], easing: ['ease-out', 'ease-in-out', 'ease-in-out'] }, { duration: 320 });
   box.animate({ clipPath: ['inset(-2px 100% -2px -2px)', 'inset(-2px)'] }, { pseudoElement: '::before', duration: 200, delay: 60, easing: 'ease-out', fill: 'backwards' });
 
@@ -127,7 +127,7 @@ function playCheckPop(view: EditorView, line: number) {
     ], { duration: 800, delay: 80, fill: 'both' });
   }
   view.dom.ownerDocument.body.append(burst);
-  motion?.setTimeout(() => burst.remove(), 950);
+  view.dom.ownerDocument.defaultView?.setTimeout(() => burst.remove(), 950);
 }
 
 export function checklistSorting(enabled: () => boolean) {
@@ -154,7 +154,7 @@ export function checklistSorting(enabled: () => boolean) {
     const oldFrom = marker === undefined ? undefined : view.state.doc.lineAt(marker).from;
     const newFrom = oldFrom === undefined ? undefined : positions.get(oldFrom);
     const tops = new Map<number, number>();
-    if (typeof view.dom.animate === 'function' && !view.dom.ownerDocument.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    if (canAnimate(view.dom)) {
       for (const [from, to] of positions) {
         const row = taskRow(view, from);
         if (row) tops.set(to, row.getBoundingClientRect().top);

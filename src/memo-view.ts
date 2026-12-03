@@ -12,6 +12,7 @@ import { createRichEditor, type RichEditor } from './rich-editor';
 import { translatedLabel, uiText } from './ui-language';
 import { createLucideIcon } from './vendor/markra/shared/lucide';
 import { usesGlisse } from './web-glass-mount';
+import { reducedMotion } from './motion';
 
 type DraftAttachment = { file: File; image: boolean; preview?: string };
 type AudioRecording = { release?: () => void; stop?: () => void; timer?: ReturnType<typeof setInterval> };
@@ -28,7 +29,7 @@ function startWaveMeter(stream: MediaStream, wave: HTMLElement, host: HTMLElemen
   };
   reset();
   const Context = window.AudioContext ?? (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!Context || matchMedia('(prefers-reduced-motion: reduce)').matches) return reset;
+  if (!Context || reducedMotion()) return reset;
   let context: AudioContext;
   try { context = new Context(); } catch { return reset; }
   void context.resume().catch(() => {});

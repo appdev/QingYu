@@ -10,6 +10,7 @@ import { alertActions, showAlert } from './alert-dialog';
 import { formatLabel, markupLabel, translatedLabel, uiText } from './ui-language';
 import { bindVerticalPull } from './panel-pull';
 import { findMemoFolder } from './memo';
+import { canAnimate } from './motion';
 
 const newWindowIcon: typeof Pin = [
   ['path', { d: 'M11 19H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5M2 8h20M6 5.5h.01M9 5.5h.01' }],
@@ -45,7 +46,7 @@ export function showMoveFolderSheet(rows: { name: string; depth: number; current
       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg>
     </button></header><ul></ul>`;
   const grabber = dialog.querySelector<HTMLButtonElement>('.note-move-grabber')!;
-  const motion = () => typeof dialog.animate === 'function' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const motion = () => canAnimate(dialog);
   const slide = { transform: 'translateY(100%)' };
   let opening: Animation | undefined;
   let closing = false;

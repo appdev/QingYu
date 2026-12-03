@@ -6,6 +6,7 @@ import { haptic } from './vendor/liquid-glass/haptics';
 import { attachPress } from './vendor/liquid-glass/press';
 import type { MenuItem } from './popup-menu';
 import { formatLabel } from './ui-language';
+import { reducedMotion, springEasing } from './motion';
 
 // 和上游 GlassMenu 一致的手感。
 const OPEN = springFrom(0.36, 0.74);
@@ -44,10 +45,6 @@ function swallowNextClick() {
   setTimeout(() => window.addEventListener('pointerdown', remove, true));
 }
 
-const reducedMotion = () => {
-  try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; }
-};
-
 /**
  * 精简模式：弱设备上展开时不做条目模糊和水滴变形，玻璃一开始就是最终形状，只动缩放和透明度，交给合成线程，
  * 主线程卡的时候动画照样顺。4 核以下或内存 4GB 以下直接用，
@@ -64,22 +61,6 @@ function liteMode() {
 }
 function rememberLite() {
   try { localStorage.setItem(LITE_KEY, '1'); } catch { /* 存不下就下次打开再测 */ }
-}
-
-/** 把弹簧（从 0 弹到 1，初速为 0）预先算成 CSS 的 linear() 缓动，Web Animations 在合成线程上照着走。 */
-function springEasing(response: number, dampingFraction: number) {
-  const w = (2 * Math.PI) / response;
-  const decay = dampingFraction * w;
-  const wd = w * Math.sqrt(1 - dampingFraction * dampingFraction);
-  // 振幅衰减到 0.2% 就算落定。
-  const seconds = Math.log(500) / decay;
-  const points: string[] = [];
-  for (let i = 0; i <= 40; i++) {
-    const t = (seconds * i) / 40;
-    const x = 1 - Math.exp(-decay * t) * (Math.cos(wd * t) + (decay / wd) * Math.sin(wd * t));
-    points.push(x.toFixed(4));
-  }
-  return { duration: seconds * 1000, easing: `linear(${points.join(', ')})` };
 }
 
 /** 触感只是点缀：所在环境不支持时（没有 matchMedia 等）安静跳过，不能挡住选择。 */
