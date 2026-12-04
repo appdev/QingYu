@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { connectCloudAutoSync, startAutoSync } from '../src/auto-sync';
+import { ACTION_SYNC_DEBOUNCE_MS, connectCloudAutoSync, EDIT_SYNC_DEBOUNCE_MS, startAutoSync } from '../src/auto-sync';
 import { SyncSnapshotChanged } from '../src/notebook';
 import type { SyncStatus, SyncClient } from '../src/sync-session';
 import type { S3Settings } from '../src/sync-store';
@@ -59,19 +59,37 @@ it('pauses background work until the sync key is unlocked', async () => {
 it('coalesces saved edits and queues one follow-up while another sync is running', async () => {
   const { auto, client, publish } = fixture(); await vi.advanceTimersByTimeAsync(0);
   auto.changed();
-  await vi.advanceTimersByTimeAsync(300);
+  await vi.advanceTimersByTimeAsync(5000);
   auto.changed();
-  await vi.advanceTimersByTimeAsync(599);
+  await vi.advanceTimersByTimeAsync(EDIT_SYNC_DEBOUNCE_MS - 1);
   expect(client.run).toHaveBeenCalledTimes(1);
   await vi.advanceTimersByTimeAsync(1);
   expect(client.run).toHaveBeenCalledTimes(2);
   publish({ busy: true, error: false, message: '' });
   auto.changed(); auto.changed();
-  await vi.advanceTimersByTimeAsync(3000);
+  await vi.advanceTimersByTimeAsync(EDIT_SYNC_DEBOUNCE_MS + 3000);
   expect(client.run).toHaveBeenCalledTimes(2);
   publish({ busy: false, error: false, message: '' });
-  await vi.advanceTimersByTimeAsync(600);
+  await vi.advanceTimersByTimeAsync(EDIT_SYNC_DEBOUNCE_MS);
   expect(client.run).toHaveBeenCalledTimes(3);
+});
+it('uses a shorter debounce for discrete actions and flushes pending edits when hidden', async () => {
+  const { auto, client } = fixture(); await vi.advanceTimersByTimeAsync(0);
+  auto.changed('action');
+  await vi.advanceTimersByTimeAsync(ACTION_SYNC_DEBOUNCE_MS - 1);
+  expect(client.run).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(client.run).toHaveBeenCalledTimes(2);
+  auto.changed('edit');
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(client.run).toHaveBeenCalledTimes(2);
+  Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(client.run).toHaveBeenCalledTimes(3);
+  await vi.advanceTimersByTimeAsync(EDIT_SYNC_DEBOUNCE_MS);
+  expect(client.run).toHaveBeenCalledTimes(3);
+  Object.defineProperty(document, 'hidden', { value: false, configurable: true });
 });
 it('uses the selected interval and cloud account for launch, periodic and exit sync', async () => {
   let change!: (value: Preferences) => void;
@@ -188,9 +206,15 @@ it('syncs once after a local change without its own timer when the deployment sc
   dispose = auto.stop;
   await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
   expect(client.run).not.toHaveBeenCalled();
-  auto.changed(); auto.changed();
-  await vi.advanceTimersByTimeAsync(600);
+  auto.changed('edit'); auto.changed('edit');
+  await vi.advanceTimersByTimeAsync(EDIT_SYNC_DEBOUNCE_MS);
   expect(client.run).toHaveBeenCalledTimes(1);
+  auto.changed('edit');
+  Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(client.run).toHaveBeenCalledTimes(2);
+  Object.defineProperty(document, 'hidden', { value: false, configurable: true });
 });
 it('backs off on consecutive SyncSnapshotChanged errors and resets after a successful sync', async () => {
   const { auto, client, error } = fixture();
@@ -211,8 +235,10 @@ it('backs off on consecutive SyncSnapshotChanged errors and resets after a succe
   await vi.advanceTimersByTimeAsync(14999); expect(client.run).toHaveBeenCalledTimes(4);
   await vi.advanceTimersByTimeAsync(1); expect(client.run).toHaveBeenCalledTimes(5);
   expect(error).not.toHaveBeenCalled();
-  // After success, backoff resets to 600ms.
-  auto.changed();
-  await vi.advanceTimersByTimeAsync(600);
+  // After success, backoff resets to the normal debounce.
+  auto.changed('edit');
+  await vi.advanceTimersByTimeAsync(EDIT_SYNC_DEBOUNCE_MS - 1);
+  expect(client.run).toHaveBeenCalledTimes(5);
+  await vi.advanceTimersByTimeAsync(1);
   expect(client.run).toHaveBeenCalledTimes(6);
 });

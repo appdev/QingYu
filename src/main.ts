@@ -1541,7 +1541,7 @@ if ('__TAURI_INTERNALS__' in window) {
         clearTimeout(saveTimer); saveTimer = setTimeout(() => { void saveDraft(); }, 500);
       }
       sidebar?.refresh();
-      autoSync?.changed();
+      autoSync?.changed('edit');
       setStatus('已载入外部文件变化');
     },
     backedUp(paths) { setStatus(notebook.external ? `文件已在外部变化，你的版本已备份到：${paths.join('、')}` : '文件已在外部变化，你的版本已备份到笔记目录的 .qingyu-conflicts', true); },
@@ -1578,8 +1578,8 @@ if ('__TAURI_INTERNALS__' in window) {
         onError: message => setStatus(message, true),
       });
       const prevLocalChange = notebook.onLocalChange;
-      notebook.onLocalChange = () => {
-        prevLocalChange?.();
+      notebook.onLocalChange = kind => {
+        prevLocalChange?.(kind);
         void shareInbox.syncFolders();
       };
     }

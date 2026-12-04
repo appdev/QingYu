@@ -121,6 +121,7 @@ export function validLibrary(value: unknown): value is Library {
   return libraryValidationError(value) === null;
 }
 
+export type LocalChangeKind = 'edit' | 'action';
 
 export class Notebook {
   data: Library;
@@ -139,7 +140,7 @@ export class Notebook {
   private remote?: ServerLibrary;
   private slimMode = false;
   private loadedOrder: string[] = [];
-  onLocalChange?: () => void;
+  onLocalChange?: (kind?: LocalChangeKind) => void;
   trashedFolders: readonly string[] = [];
   get server() { return Boolean(this.remote); }
   get isSlim() { return this.slimMode && Boolean(this.disk) && !this.external && !this.remote; }
@@ -271,9 +272,9 @@ export class Notebook {
         sourceLoaded: false,
         previewTitle: note.previewTitle ?? (meta.title || undefined),
         summary: note.summary ?? meta.summary,
-        byteLen: note.byteLen ?? new TextEncoder().encode(note.source).length,
         // 正文换回摘要后列表和画廊只能靠这个字段找首图，正文可能改过，按当前正文重算。
         firstImage: firstLocalImage(note.source),
+        byteLen: note.byteLen ?? new TextEncoder().encode(note.source).length,
       };
     });
     if (evicted) {
@@ -313,12 +314,12 @@ export class Notebook {
     });
     return new Set(ids);
   }
-  /** ⌘P 正文搜索。精简模式下大部分正文不在前端，交给 Rust；其他情况返回 null，由前端自己扫。query 要先用 foldText 归一。 */
   /** 画廊卡片的迷你页。只给精简模式下没加载正文的笔记用，其余情况前端自己从正文算。 */
   async cardPreviews(ids: string[]): Promise<CardPreview[] | null> {
     if (!this.isSlim || !this.disk || !ids.length) return null;
     return invoke<CardPreview[]>('library_card_previews', { root: this.disk.root, noteIds: ids });
   }
+  /** ⌘P 正文搜索。精简模式下大部分正文不在前端，交给 Rust；其他情况返回 null，由前端自己扫。query 要先用 foldText 归一。 */
   async textSearch(query: string, excludeIds: string[], excludeFolderId: string | undefined, limit: number): Promise<TextHitReply[] | null> {
     if (!this.isSlim || !this.disk) return null;
     return invoke<TextHitReply[]>('library_text_search', { root: this.disk.root, query, excludeIds, excludeFolderId: excludeFolderId ?? null, limit });
@@ -367,7 +368,7 @@ export class Notebook {
   private run<T>(action: () => Promise<T>): Promise<T> {
     const operation = this.pending.then(action); this.pending = operation.catch(() => undefined); return operation;
   }
-  private async commit(next: Library, intent = 'edit') {
+  private async commit(next: Library, intent = 'edit', changeKind: LocalChangeKind = intent === 'edit' ? 'edit' : 'action') {
     if (this.loadError) throw new Error('笔记库读取失败，未覆盖原有数据');
     const changed = next.notes !== this.data.notes || next.folders !== this.data.folders;
     if (this.remote) {
@@ -381,7 +382,7 @@ export class Notebook {
       if (this.unsavedActive === next.activeId) this.unsavedActive = undefined;
     }
     else { this.data = next; this.persisted = true; }
-    if (changed) this.onLocalChange?.();
+    if (changed) this.onLocalChange?.(changeKind);
   }
   /** 桌面端通过单一意图命令修改本机笔记库，不再在前端拼装整个 Library。 */
   private async sendDiskCommand(command: NoteCommand, activeId?: string): Promise<CommandReply> {
@@ -391,7 +392,7 @@ export class Notebook {
     const reply = await invoke<CommandReply>('library_command', args);
     this.adopt(reply, this.noteWindow ? activeId : undefined);
     if (this.unsavedActive === this.data.activeId) this.unsavedActive = undefined;
-    if (command.kind !== 'openToday' || reply.created) this.onLocalChange?.();
+    if (command.kind !== 'openToday' || reply.created) this.onLocalChange?.('action');
     return reply;
   }
   save(source: string, id = this.data.activeId, expectedSource?: string, confirmTitle = false) { const externalRevision = this.externalRevision, root = this.disk?.root; return this.run(async () => {
@@ -408,7 +409,7 @@ export class Notebook {
       if (this.remote) {
         const snapshot = await this.remote.confirmTitle(id, source);
         this.adoptServer(snapshot, this.data.activeId);
-        this.onLocalChange?.();
+        this.onLocalChange?.('action');
         return;
       }
       if (this.disk) {
@@ -430,7 +431,7 @@ export class Notebook {
         this.data = { ...this.data, notes: this.data.notes.map(note => note.id === saved.note.id ? saved.note : note) };
         this.disk = { root: saved.root, revision: saved.revision }; this.persisted = true;
       }
-      this.onLocalChange?.();
+      this.onLocalChange?.('edit');
       return;
     }
     await this.commit(changed ? { ...this.data, notes: this.data.notes.map(note => note.id === current.id ? { ...note, source, updatedAt: Date.now() } : note) } : this.data);
@@ -492,7 +493,7 @@ export class Notebook {
     if (this.remote) {
       const snapshot = await this.remote.createNote(folderId, title, source, id, now);
       this.adoptServer(snapshot, activeId);
-      this.onLocalChange?.();
+      this.onLocalChange?.('action');
       return;
     }
     if (this.disk && !this.external) {
@@ -519,7 +520,7 @@ export class Notebook {
       const snapshot = await this.remote.createMemo(source, stem, nowMs);
       const id = snapshot.noteId ?? snapshot.notes[0]?.id ?? '';
       this.adoptServer(snapshot, this.data.activeId || id);
-      this.onLocalChange?.();
+      this.onLocalChange?.('action');
       return id;
     }
     if (this.disk) {
@@ -550,7 +551,7 @@ export class Notebook {
     if (this.remote) {
       const snapshot = await this.remote.openToday(args);
       this.adoptServer(snapshot, snapshot.noteId ?? this.data.activeId);
-      if (snapshot.created) this.onLocalChange?.();
+      if (snapshot.created) this.onLocalChange?.('action');
       return Boolean(snapshot.created);
     }
     if (this.disk) {
@@ -592,7 +593,7 @@ export class Notebook {
     if (this.disk) {
       const before = new Set(this.data.folders.map(folder => folder.id));
       this.adopt(await invoke('library_folder_action', { action: 'create', folderId: parentId, value: name, revision: this.disk.revision }));
-      this.onLocalChange?.();
+      this.onLocalChange?.('action');
       return this.data.folders.find(folder => !before.has(folder.id))!.id;
     }
     const path = [parent.path ?? (parent.id === 'default' ? '' : parent.name), name].filter(Boolean).join('/');
@@ -619,7 +620,7 @@ export class Notebook {
         if (!folderId || !value || !['rename', 'move'].includes(action)) throw new Error('网页客户端不支持此文件夹操作');
         await this.changeServer(() => { validate(); return remote.folder(action as 'rename' | 'move', folderId, value); });
       }
-      this.onLocalChange?.();
+      this.onLocalChange?.('action');
       return;
     }
     if (this.external) throw new Error('临时文件模式不管理文件夹，请返回笔记库操作');
@@ -629,7 +630,7 @@ export class Notebook {
       const excludedMoveDestinations = action === 'move' ? this.data.folders.filter(folder =>
         isInsideMemoFolder(folder) || folder.id === 'default' && Boolean(target && isMemoFolderName(target.name))).map(folder => folder.id) : undefined;
       this.adopt(await invoke('library_folder_action', { action, folderId, value, revision, ...(excludedMoveDestinations?.length ? { excludedMoveDestinations } : {}) }));
-      if (this.disk.revision !== revision) this.onLocalChange?.();
+      if (this.disk.revision !== revision) this.onLocalChange?.('action');
       return;
     }
     if (action !== 'rename') throw new Error('请在桌面应用中操作本地文件夹');
@@ -656,7 +657,7 @@ export class Notebook {
     if (this.remote) {
       const remote = this.remote;
       await this.changeServer(() => remote.renameNote(id, title));
-      this.onLocalChange?.();
+      this.onLocalChange?.('action');
       return;
     }
     if (this.disk) {
@@ -714,14 +715,14 @@ export class Notebook {
   }
   setShare(id: string, share: NoteShare) { return this.run(async () => {
     if (!validShare(share)) throw new Error('分享链接无效');
-    if (this.remote) { const remote = this.remote; await this.changeServer(() => remote.setShare(id, share)); this.onLocalChange?.(); return; }
+    if (this.remote) { const remote = this.remote; await this.changeServer(() => remote.setShare(id, share)); this.onLocalChange?.('action'); return; }
     if (this.disk && !this.external) { await this.sendDiskCommand({ kind: 'setShare', id, share }, this.data.activeId); return; }
     await this.updateNote(id, { share });
   }); }
   togglePin(id: string) { return this.run(async () => {
     const note = this.data.notes.find(note => note.id === id);
     if (!note) throw new Error('笔记不存在');
-    if (this.remote) { const remote = this.remote; await this.changeServer(() => remote.togglePin(id)); this.onLocalChange?.(); return; }
+    if (this.remote) { const remote = this.remote; await this.changeServer(() => remote.togglePin(id)); this.onLocalChange?.('action'); return; }
     if (this.disk && !this.external) { await this.sendDiskCommand({ kind: 'togglePin', id }, this.data.activeId); return; }
     await this.updateNote(id, { pinned: !note.pinned });
   }); }
@@ -735,27 +736,27 @@ export class Notebook {
     const source = note?.path && !note.trashed && note.folderId !== folderId && isMemo(this.data, note)
       ? rebaseMarkdownLocalLinks(note.source, note.path, [folder.path ?? (folder.id === 'default' ? '' : folder.name), 'note.md'].filter(Boolean).join('/'))
       : undefined;
-    if (this.remote) { const remote = this.remote; await this.changeServer(() => remote.moveNote(id, folderId, source)); this.onLocalChange?.(); return; }
+    if (this.remote) { const remote = this.remote; await this.changeServer(() => remote.moveNote(id, folderId, source)); this.onLocalChange?.('action'); return; }
     if (this.disk && !this.external) { await this.sendDiskCommand({ kind: 'moveNote', id, folderId, ...(source !== undefined ? { source } : {}) }, this.data.activeId); return; }
     await this.updateNote(id, { folderId, trashed: false, ...(source !== undefined ? { source } : {}) });
   }); }
   trashNote(id: string, trashed = true) { return this.run(async () => {
     if (this.external) throw new Error('临时文件模式不移动或删除文件，请在文件管理器中操作');
-    if (this.remote) { const remote = this.remote; await this.changeServer(() => remote.trashNote(id, trashed)); this.onLocalChange?.(); return; }
+    if (this.remote) { const remote = this.remote; await this.changeServer(() => remote.trashNote(id, trashed)); this.onLocalChange?.('action'); return; }
     if (this.disk) { await this.sendDiskCommand({ kind: 'trashNote', id, trashed }, this.data.activeId); return; }
     await this.updateNote(id, { trashed });
   }); }
   purgeNotes(ids: readonly string[]) { return this.run(async () => {
-    if (this.remote) { const remote = this.remote; await this.changeServer(() => remote.purgeNotes(ids)); this.onLocalChange?.(); return; }
+    if (this.remote) { const remote = this.remote; await this.changeServer(() => remote.purgeNotes(ids)); this.onLocalChange?.('action'); return; }
     if (!this.disk || this.external || this.noteWindow || this.loadError) throw new Error('请在本地笔记库的废纸篓里永久删除');
     this.adopt(await invoke('library_purge_notes', { noteIds: ids, root: this.disk.root, revision: this.disk.revision }));
-    this.onLocalChange?.();
+    this.onLocalChange?.('action');
   }); }
   duplicateNote(id: string) { return this.run(async () => {
     if (this.remote) {
       const snapshot = await this.remote.duplicateNote(id);
       this.adoptServer(snapshot, snapshot.noteId ?? this.data.activeId);
-      this.onLocalChange?.();
+      this.onLocalChange?.('action');
       return;
     }
     if (this.disk && !this.external) {
@@ -790,7 +791,7 @@ export class Notebook {
   importFiles(directory = false) { return this.run(async () => {
     const revision = this.disk?.revision;
     this.adopt(await invoke('library_import', { directory }));
-    if (this.disk?.revision !== revision) this.onLocalChange?.();
+    if (this.disk?.revision !== revision) this.onLocalChange?.('action');
   }); }
   /** 网页客户端导入用户在浏览器里选择的文件，由部署端用和 App 相同的导入逻辑写入笔记库。 */
   importUploads(files: readonly File[]) { return this.run(async () => {
@@ -808,7 +809,7 @@ export class Notebook {
     // 和 App 一样，导入后打开最后导入的那篇
     const imported = snapshot.notes.filter(note => !previous.has(note.id)).at(-1);
     this.adoptServer(snapshot, imported?.id);
-    this.onLocalChange?.();
+    this.onLocalChange?.('action');
   }); }
   chooseRoot() { return this.run(async () => { this.adopt(await invoke('library_choose')); }); }
   reload() {
