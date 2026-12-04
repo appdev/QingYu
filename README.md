@@ -106,4 +106,4 @@ Android、iOS、Linux 打包和发布流程见[开发与发布说明](docs/devel
 
 ## 许可证
 
-轻羽以 [GPL-3.0](LICENSE) 发布。第三方组件保留各自的许可证：[MiaoYan](public/preview/LICENSE) · [Markra](src/vendor/markra/LICENSE) · [MDSync](src/vendor/mdsync/LICENSE)。
+轻羽以 [GPL-3.0](LICENSE) 发布。
