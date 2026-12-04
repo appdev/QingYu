@@ -77,8 +77,8 @@ tauri-plugin-editor-menu = { path = "plugins/editor-menu", optional = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", optional = true }
 block2 = { version = "0.6", optional = true }
-objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSArray", "NSNotification", "NSOperation", "NSString", "NSGeometry", "NSProcessInfo", "NSFileManager", "NSPathUtilities", "NSURL"] }
-objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSMenu", "NSMenuItem", "NSImage", "NSPopover", "NSViewController", "NSView", "NSControl", "NSTextField", "NSFont", "NSFontDescriptor", "NSColor", "NSWindow", "NSResponder", "NSScrollView", "NSTextView", "NSText", "NSWorkspace", "NSRunningApplication", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSPasteboard", "NSSharingService", "block2", "objc2-quartz-core", "objc2-core-graphics"] }
+objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSArray", "NSAttributedString", "NSData", "NSDictionary", "NSNotification", "NSOperation", "NSRange", "NSString", "NSGeometry", "NSProcessInfo", "NSFileManager", "NSPathUtilities", "NSURL", "NSValue"] }
+objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSAttributedString", "NSMenu", "NSMenuItem", "NSImage", "NSPopover", "NSViewController", "NSView", "NSControl", "NSTextField", "NSFont", "NSFontDescriptor", "NSColor", "NSWindow", "NSResponder", "NSScrollView", "NSTextView", "NSText", "NSWorkspace", "NSRunningApplication", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSPasteboard", "NSSharingService", "block2", "objc2-quartz-core", "objc2-core-graphics"] }
 objc2-quartz-core = { version = "0.3", optional = true, default-features = false, features = ["std", "CALayer", "objc2-core-graphics"] }
 
 [target.'cfg(windows)'.dependencies]

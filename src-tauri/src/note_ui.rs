@@ -62,6 +62,86 @@ pub fn table_clipboard(
         .map(|value| value.to_string()))
 }
 
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub async fn write_rich_clipboard(
+    window: tauri::WebviewWindow,
+    text: String,
+    html: String,
+) -> Result<(), String> {
+    use objc2::runtime::AnyObject;
+    use objc2::AnyThread;
+    use objc2_app_kit::{
+        NSAttributedStringAppKitDocumentFormats, NSCharacterEncodingDocumentOption, NSPasteboard,
+        NSPasteboardTypeHTML, NSPasteboardTypeRTF, NSPasteboardTypeString,
+    };
+    use objc2_foundation::{
+        NSArray, NSAttributedString, NSData, NSDictionary, NSNumber, NSRange, NSString,
+        NSUTF8StringEncoding,
+    };
+    check_editor_window(&window)?;
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    window
+        .run_on_main_thread(move || {
+            let result = (|| -> Result<(), String> {
+                let html_with_meta = format!("<!DOCTYPE html><meta charset=\"UTF-8\">{html}");
+                let rtf_html = format!(
+                    "<meta charset=\"utf-8\"><style>body{{font-family:-apple-system,BlinkMacSystemFont,\"PingFang SC\",sans-serif;font-size:14px;}}</style>{html}"
+                );
+                let data = NSData::with_bytes(rtf_html.as_bytes());
+                let encoding = NSNumber::new_usize(NSUTF8StringEncoding);
+                let encoding_obj: &AnyObject = encoding.as_ref();
+                let options = NSDictionary::from_slices(
+                    &[unsafe { NSCharacterEncodingDocumentOption }],
+                    &[encoding_obj],
+                );
+                let rtf = unsafe {
+                    NSAttributedString::initWithHTML_options_documentAttributes(
+                        NSAttributedString::alloc(),
+                        &data,
+                        &options,
+                        None,
+                    )
+                }
+                .and_then(|attributed| unsafe {
+                    attributed.RTFFromRange_documentAttributes(
+                        NSRange::new(0, attributed.length()),
+                        &NSDictionary::new(),
+                    )
+                });
+                let board = NSPasteboard::generalPasteboard();
+                let (rtf_type, html_type, text_type) = unsafe {
+                    (
+                        NSPasteboardTypeRTF,
+                        NSPasteboardTypeHTML,
+                        NSPasteboardTypeString,
+                    )
+                };
+                // 先按 RTF -> HTML -> 纯文本 顺序声明类型，避免 setData(RTF) 自动合成的纯文本排在 HTML 之前。
+                if let Some(rtf) = rtf {
+                    let types = NSArray::from_slice(&[rtf_type, html_type, text_type]);
+                    unsafe { board.declareTypes_owner(&types, None) };
+                    board.setData_forType(Some(&rtf), rtf_type);
+                } else {
+                    let types = NSArray::from_slice(&[html_type, text_type]);
+                    unsafe { board.declareTypes_owner(&types, None) };
+                }
+                board.setString_forType(&NSString::from_str(&html_with_meta), html_type);
+                board.setString_forType(&NSString::from_str(&text), text_type);
+                Ok(())
+            })();
+            let _ = send.send(result);
+        })
+        .map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        receive
+            .recv()
+            .map_err(|_| "无法写入剪贴板".to_string())?
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[cfg(any(target_os = "macos", test))]
 fn palette_color(dark: bool, role: &str) -> Result<[f64; 4], String> {
     let palette: serde_json::Value =

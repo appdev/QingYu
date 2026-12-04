@@ -133,6 +133,8 @@ pub fn run() {
             note_ui::table_clipboard_has_text,
             #[cfg(target_os = "macos")]
             note_ui::table_clipboard,
+            #[cfg(target_os = "macos")]
+            note_ui::write_rich_clipboard,
             #[cfg(target_os = "ios")]
             note_ui::show_table_handle_menu,
             #[cfg(target_os = "ios")]
@@ -141,9 +143,9 @@ pub fn run() {
             file_library::library_read_note,
             file_library::library_read_notes,
             file_library::library_search,
+            file_library::library_card_previews,
             file_library::library_text_search,
             file_library::library_link_candidates,
-            file_library::library_card_previews,
             #[cfg(desktop)]
             file_library::api::desktop::local_mcp,
             file_library::workspace::workspace_open,

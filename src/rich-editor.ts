@@ -33,6 +33,7 @@ import { wikiLinkAvailability, wikiLinksChanged, wikiLinkTarget } from './vendor
 import { noteHeadingOffset } from './note-links';
 import type { PictureRange } from './note-picture';
 import { checklistSorting } from './editor-checklist';
+import { richClipboard } from './editor-clipboard';
 import type { createNoteRelationsFooter } from './editor-note-relations';
 import { localizeStatus, uiText } from './ui-language';
 import './rich-editor.css';
@@ -368,6 +369,7 @@ export function createRichEditor(parent: HTMLElement, onChange: (changes: Change
     editorHistoryMenuUpdates,
     headingFolds(() => documentId),
     changeTint,
+    richClipboard,
     readOnly ? [] : slashMenu({
       host: suggestionsHost,
       canAttach: () => Boolean(options.attachFile),
