@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>定价 · 轻羽 QingYu</title>
+  <meta name="description" content="轻羽应用开源免费。轻羽云注册后 90 天内免费 500 MB，之后可按年购买存储套餐，一次性付款、不自动续费。">
+  <meta name="theme-color" content="#fbf8f3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141210" media="(prefers-color-scheme: dark)">
+  <link rel="icon" type="image/png" href="/site/favicon.png">
+  <link rel="apple-touch-icon" href="/site/apple-touch-icon.png">
+  <link rel="canonical" href="https://qynotes.com/pricing/">
+  <link rel="alternate" hreflang="zh-CN" href="https://qynotes.com/pricing/">
+  <link rel="alternate" hreflang="en" href="https://qynotes.com/en/pricing/">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="轻羽 QingYu">
+  <meta property="og:url" content="https://qynotes.com/pricing/">
+  <meta property="og:title" content="定价 · 轻羽 QingYu">
+  <meta property="og:description" content="轻羽应用开源免费。轻羽云注册后 90 天内免费 500 MB，之后可按年购买存储套餐，一次性付款、不自动续费。">
+  <meta property="og:image" content="https://qynotes.com/site/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://qynotes.com/site/og.png">
+  <link rel="stylesheet" href="/site/site.css">
+  <link rel="stylesheet" href="/site/legal.css">
+</head>
+<body>
+
+<header class="nav scrolled">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/site/icon.webp" alt="">轻羽</a>
+    <div class="nav-right">
+      <a class="lang" href="/en/pricing/" hreflang="en" lang="en">English</a>
+      <a class="lang" href="/login">登录</a>
+      <a class="button primary-button" href="/#download">下载</a>
+    </div>
+  </div>
+</header>
+
+<main class="legal-page">
+  <h1>定价</h1>
+  <p class="updated">轻羽应用开源免费，下面是可选的轻羽云同步服务的价格。</p>
+
+  <div class="summary">
+    <p><strong>简要说明：</strong>下载和使用轻羽应用不收任何费用。只有需要轻羽云在多台设备间同步时才可能付费：注册后先免费用一段时间，之后按年购买存储套餐。套餐一次性付款，<strong>不会自动续费</strong>。不想付费的话，也可以用自己的 S3 存储或网盘同步。</p>
+  </div>
+
+  <section id="free" class="pricing-free">
+    <h2>免费额度</h2>
+    <p>注册轻羽账号后 <span data-free-days>90</span> 天内，免费使用 <span data-free-quota>500 MB</span> 云端存储空间，无需绑定任何支付方式。</p>
+  </section>
+
+  <section id="plans">
+    <h2>轻羽云存储套餐</h2>
+    <p>以下价格由轻羽云后台实时读取，以人民币计价。</p>
+    <div class="plan-grid" data-plans></div>
+    <p class="plans-status" data-plans-status>正在读取套餐价格…</p>
+    <noscript><p class="plans-status">需要开启 JavaScript 才能显示各档套餐价格。</p></noscript>
+  </section>
+
+  <section id="billing">
+    <h2>计费说明</h2>
+    <ul>
+      <li><strong>计费周期：</strong>套餐按年计，有效期从付款成功时开始计算，每档的容量和时长见上方套餐卡片。</li>
+      <li><strong>一次性购买，不自动续费：</strong>每次购买只扣一次款，到期前后都不会自动扣费。需要继续使用时，在账号中心再次购买即可；提前续购的，新套餐从当前套餐到期后接着计算，不会浪费剩余时间。</li>
+      <li><strong>到期后：</strong>免费期或套餐到期后不续购的，轻羽云停止接收新的同步数据，各设备上的本地笔记不受影响。</li>
+      <li><strong>支付方式：</strong>微信支付、支付宝或 Waffo。我们不接触也不保存你的银行卡信息。</li>
+      <li><strong>退款：</strong>购买后 7 天内可按剩余时长折算退款，超过 7 天不再办理，详见<a href="/terms/#billing">服务条款第 5 节</a>。</li>
+      <li><strong>价格调整：</strong>价格如有调整会更新在本页，下单时以购买页面显示的金额为准；已购买的套餐不受影响。</li>
+    </ul>
+  </section>
+
+  <section id="free-sync">
+    <h2>不想付费？</h2>
+    <p>轻羽应用的全部写作功能都不需要账号。需要同步时，也可以填入自己的 S3 兼容存储（AWS、Cloudflare R2、MinIO 等），或把笔记文件夹放进 iCloud Drive、坚果云、Dropbox，这些方式我们都不收费。</p>
+    <p>有疑问请在 <a href="https://qynotes.com/tickets">qynotes.com/tickets</a> 提交工单。</p>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="about">
+      <a class="brand" href="/"><img src="/site/icon.webp" alt="">轻羽 QingYu</a>
+      <p>本地优先的 Markdown 笔记应用。笔记存成普通的 .md 文件，放在你自己的硬盘上。</p>
+    </div>
+    <div>
+      <h4>产品</h4>
+      <ul>
+        <li><a href="/#features">功能</a></li>
+        <li><a href="/#download">下载</a></li>
+        <li><a href="/pricing/" aria-current="page">定价</a></li>
+        <li><a href="https://github.com/appdev/QingYu/releases" target="_blank" rel="noopener">更新日志</a></li>
+        <li><a href="https://github.com/appdev/QingYu" target="_blank" rel="noopener">GitHub 源码</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>账号</h4>
+      <ul>
+        <li><a href="https://qynotes.com/login">登录</a></li>
+        <li><a href="https://qynotes.com/account">账号中心</a></li>
+        <li><a href="https://qynotes.com/tickets">联系支持</a></li>
+        <li><a href="https://github.com/appdev/QingYu/issues" target="_blank" rel="noopener">反馈问题</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>法律</h4>
+      <ul>
+        <li><a href="/terms/">服务条款</a></li>
+        <li><a href="/privacy/">隐私政策</a></li>
+        <li><a href="https://github.com/appdev/QingYu/blob/main/LICENSE" target="_blank" rel="noopener">GPL-3.0 许可证</a></li>
+      </ul>
+    </div>
+  </div>
+</footer>
+
+<script src="/site/pricing.js" defer></script>
+</body>
+</html>

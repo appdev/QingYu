@@ -16,3 +16,24 @@
   .legal-page { padding: 40px 20px 56px; }
   .legal-page .summary, .legal-page .contents { padding: 16px 18px; }
 }
+
+/* 定价页 */
+.legal-page .pricing-free { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin: 28px 0 0; padding: 24px; border-radius: 16px; background: var(--brand-soft); }
+.pricing-free h2 { margin: 0; font-size: 20px; }
+.pricing-free p { margin: 0; color: var(--ink-2); }
+.plan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; margin: 20px 0 0; }
+.plan-card { display: flex; flex-direction: column; padding: 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
+.plan-card h3 { margin: 0; font-size: 17px; }
+.plan-price { margin: 14px 0 4px; }
+.plan-price strong { font: 700 34px/1.2 var(--sans); color: var(--ink); }
+.plan-note { margin: 0 !important; color: var(--muted); font-size: 13px; }
+.plan-facts { margin: 18px 0 20px; padding: 14px 0 0; border-top: 1px solid var(--line); font-size: 14px; }
+.plan-facts div { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
+.plan-facts dt { color: var(--muted); }
+.plan-facts dd { margin: 0; font-weight: 600; }
+.plan-card .button { margin-top: auto; }
+.legal-page .plan-card .button { color: var(--ink); text-decoration: none; }
+.button-wide { width: 100%; }
+.plans-status { margin: 20px 0 0; padding: 20px 24px; border: 1px dashed var(--line); border-radius: 16px; color: var(--ink-2); }
+.quiet-button { background: transparent; color: var(--brand); padding: 0 6px; }
+.quiet-button:hover { background: var(--brand-soft); }
