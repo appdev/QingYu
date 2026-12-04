@@ -1,0 +1,145 @@
+/* 笔记画廊。卡片和分组标题由 note-gallery.ts 绝对定位，这里只管外观；尺寸来自脚本算好的变量。 */
+/* 侧栏滑动期间先按原来的宽度排着，变窄时超出的部分裁掉，不出横向滚动条。 */
+.note-gallery { position: relative; width: 100%; contain: layout style; overflow-x: clip; }
+.gallery-header {
+  position: absolute; top: 0; left: 0; right: 0; height: var(--gallery-header-height); margin: 0;
+  /* 和第一列卡片的左边对齐。 */
+  display: flex; align-items: flex-end; padding: 0 var(--gallery-inset, 10px) 12px;
+  color: var(--ink); font: 700 15px/20px var(--font);
+}
+.note-gallery[data-tier='phone'] .gallery-header { font-size: 20px; line-height: 24px; }
+
+.gallery-card {
+  position: absolute; top: 0; left: 0; width: var(--gallery-card-width); height: var(--gallery-card-height); transform-origin: 0 0;
+  display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 0; border: 0;
+  background: transparent; color: var(--ink); text-align: center; cursor: default;
+  contain: layout style; -webkit-tap-highlight-color: transparent;
+}
+.gallery-card:focus-visible { outline: none; }
+
+.gallery-thumb {
+  position: relative; flex: none; width: 100%; height: var(--gallery-thumb-height); margin-bottom: 8px;
+  overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--card);
+  box-shadow: 0 0 0 0 transparent;
+  transition: border-color var(--motion-hover-out) var(--motion-ease), box-shadow var(--motion-hover-out) var(--motion-ease);
+}
+.note-gallery[data-tier='phone'] .gallery-thumb { border-radius: 12px; }
+.gallery-thumb[data-loading] { background: var(--media-pulse); }
+@media (hover: hover) and (pointer: fine) {
+  .gallery-card:hover .gallery-thumb { border-color: var(--border); transition-duration: var(--motion-hover-in); }
+}
+/* 选中：和系统备忘录一样，缩略图的描边直接换成约 3px 的强调色，点下去立刻变，不另画焦点框；
+   窗口不在前台时换成灰色。文字不变色，按下也不缩放。 */
+.gallery-card[aria-selected='true'] .gallery-thumb { border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand); transition: none; }
+.note-gallery[data-inactive] .gallery-card[aria-selected='true'] .gallery-thumb { border-color: var(--border); box-shadow: 0 0 0 2px var(--border); }
+/* 键盘停在没选中的卡片上时才画焦点框。 */
+.gallery-card:focus-visible:not([aria-selected='true']) .gallery-thumb { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+.gallery-cover { display: block; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity var(--motion-fade) var(--motion-ease); }
+.gallery-cover[data-ready] { opacity: 1; }
+
+/* 迷你页按两倍尺寸排版，再整体缩到一半：直接写 6px 字号会被 Android WebView 等的最小字号抬高。 */
+.gallery-page {
+  position: absolute; top: 0; left: 0; width: 200%; height: 200%; padding: 24px 24px;
+  transform: scale(.5); transform-origin: 0 0; overflow: hidden;
+  /* 对照系统备忘录的画廊：正文比标题小一截、颜色偏淡，段落之间空出一行左右，不要从上到下塞满。 */
+  color: color-mix(in srgb, var(--ink) 82%, transparent); text-align: left; font: 400 11px/1.5 var(--font); overflow-wrap: anywhere;
+}
+.gp-block { display: flex; gap: 6px; margin-left: calc(var(--gp-depth, 0) * 18px); min-height: 1.5em; }
+.gp-block + .gp-block { margin-top: 12px; }
+/* 第一行和各级标题用正文颜色的全色、半粗体，正文才显得轻。 */
+.gp-block:first-child { font-size: 16px; font-weight: 600; color: var(--ink); }
+.gp-block[data-kind='heading'] { font-weight: 600; color: var(--ink); margin-top: 16px; }
+.gp-block[data-kind='heading']:first-child { margin-top: 0; }
+.gp-block[data-kind='heading'][data-level='1'] { font-size: 16px; }
+.gp-block[data-kind='heading'][data-level='2'] { font-size: 13px; }
+.gp-block[data-kind='heading'][data-level='3'], .gp-block[data-kind='heading'][data-level='4'] { font-size: 12px; }
+.gp-block[data-kind='bullet'] + .gp-block[data-kind='bullet'],
+.gp-block[data-kind='ordered'] + .gp-block[data-kind='ordered'],
+.gp-block[data-kind='task'] + .gp-block[data-kind='task'] { margin-top: 4px; }
+.gp-text { min-width: 0; flex: 1; }
+.gp-marker { flex: none; min-width: 10px; color: var(--ink); }
+.gp-block[data-kind='bullet'] > .gp-marker::before { content: '•'; }
+.gp-block[data-kind='bullet'][style*='--gp-depth'] > .gp-marker::before { content: '◦'; }
+.gp-block[data-kind='ordered'] > .gp-marker { min-width: 14px; font-variant-numeric: tabular-nums; }
+.gp-block[data-kind='task'] > .gp-marker {
+  width: 12px; height: 12px; min-width: 0; margin-top: 2.5px; border: 1.25px solid var(--muted); border-radius: 50%;
+}
+.gp-block[data-kind='task'] > .gp-marker[data-checked] { border-color: var(--brand); background: var(--brand); }
+.gp-block[data-kind='task']:has(> .gp-marker[data-checked]) > .gp-text { color: var(--muted); }
+.gp-block[data-kind='quote'] { padding-left: 10px; border-left: 3px solid var(--quote-bar); color: var(--quote-text); }
+.gp-block[data-kind='code'] {
+  display: block; padding: 6px 8px; border-radius: 6px; background: var(--code);
+  font: 12px/1.45 var(--code-font); white-space: pre-wrap;
+}
+.gp-block[data-kind='rule'] { min-height: 0; height: 1px; margin-block: 10px; background: var(--line); }
+.gp-strong { font-weight: 600; color: var(--ink); }
+.gp-em { font-style: italic; }
+.gp-strike { text-decoration: line-through; }
+.gp-link { color: var(--link); text-decoration: underline; text-underline-offset: 2px; }
+.gallery-page code { padding: 0 3px; border-radius: 4px; color: var(--editor-code); background: var(--code); font: .92em var(--code-font); }
+.gp-block[data-kind='code'] code { padding: 0; background: none; color: inherit; font: inherit; }
+
+.gallery-title, .gallery-date, .gallery-folder {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.gallery-title { font: 400 13px/18px var(--font); }
+.gallery-date, .gallery-folder { color: var(--muted); font: 400 12px/16px var(--font); font-variant-numeric: tabular-nums; }
+.gallery-folder { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+.gallery-folder > svg { flex: none; width: 14px; height: 14px; }
+.gallery-folder > span { overflow: hidden; text-overflow: ellipsis; }
+.note-gallery[data-tier='phone'] .gallery-title { font-size: 15px; line-height: 20px; }
+.note-gallery[data-tier='phone'] :is(.gallery-date, .gallery-folder) { font-size: 13px; line-height: 18px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .gallery-thumb { transition-property: border-color, box-shadow; }
+  .gallery-cover { transition-duration: 90ms; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .gallery-thumb { background: var(--card); }
+}
+
+/* 同步库里还没下载的封面：铺满缩略图框，只显示云朵图标和大小。 */
+#app-shell .gallery-thumb > .asset-image-placeholder.note-row-thumbnail {
+  position: absolute; inset: 0; top: 0; right: 0; width: auto; height: auto; translate: none;
+  border-radius: 0; outline: 0; background: var(--media-pulse); color: var(--muted);
+}
+#app-shell .gallery-thumb > .asset-image-placeholder.note-row-thumbnail span { display: inline; }
+
+/* 拖动画廊卡片时的浮层：只带缩略图和标题。 */
+.note-drag-card.note-drag-gallery-card { align-items: center; gap: 6px; padding: 8px; text-align: center; }
+.note-drag-gallery-card .gallery-thumb { height: calc(var(--gallery-thumb-height, 120px) * .6); margin: 0; }
+.note-drag-gallery-card :is(.gallery-date, .gallery-folder) { display: none; }
+.note-drag-gallery-card img.gallery-cover { display: block; opacity: 1; }
+
+/* 桌面画廊：浏览时编辑区让出来，笔记列表铺满文件夹栏右侧。
+   打开笔记（data-gallery-note）时文件夹栏不动，画廊的位置换成编辑区；
+   打开、返回的缩放动画期间（data-gallery-zoom）画廊照常排版，编辑区由脚本钉在上面。 */
+#app-shell[data-gallery]:not([data-mobile-page], [data-view='memos'], [data-sidebar='note'], [data-gallery-note], [data-gallery-zoom]) #document-column { display: none; }
+#app-shell[data-gallery]:not([data-mobile-page], [data-view='memos'], [data-sidebar='note']):is(:not([data-gallery-note]), [data-gallery-zoom]) #library-sidebar { flex: 1; width: auto; }
+#app-shell[data-gallery]:not([data-mobile-page], [data-view='memos'], [data-sidebar='note']):is(:not([data-gallery-note]), [data-gallery-zoom]) #notes-pane { flex: 1; width: auto; border-right: 0; }
+#app-shell[data-gallery]:not([data-mobile-page]) #notes-resizer { display: none; }
+#app-shell[data-gallery-note]:not([data-gallery-zoom]) #notes-pane { display: none; }
+#app-shell[data-gallery-note][data-sidebar='all']:not([data-gallery-zoom]) #library-sidebar { width: var(--folder-width, 268px); }
+#app-shell[data-gallery-note]:not([data-sidebar='all'], [data-gallery-zoom]) #library-sidebar { display: none; }
+/* 文件夹栏收着时侧栏按钮从画廊工具栏挪到标题栏：左边距和按钮尺寸都照画廊工具栏，图标留在原地不跳。 */
+@media (min-width: 901px) {
+  #app-shell[data-gallery-note]:not([data-sidebar='all'], [data-mobile-page]) #document-column .titlebar { padding-left: 20px; }
+  html[data-platform='macos'] #app-shell[data-gallery-note]:not([data-sidebar='all'], [data-mobile-page], [data-external-window]) #document-column .titlebar { padding-left: 100px; }
+  #app-shell[data-gallery-note]:not([data-mobile-page]) .titlebar > #sidebar-button { flex: none; width: 44px; height: 36px; }
+}
+/* 缩放中：编辑区整体透明，只有正文铺纸色、带阴影，像从卡片里浮起来；打开时标题栏铺纸色盖住画廊的工具栏，
+   返回时标题栏立刻藏起来，露出画廊自己的工具栏。正文上方的渐进模糊不跟着缩放，先藏起来。 */
+#app-shell[data-gallery-zoom] #document-column { background: transparent; }
+#app-shell[data-gallery-zoom] #workspace { background: var(--paper); box-shadow: 0 12px 40px var(--shadow-raised); }
+#app-shell[data-gallery-zoom][data-gallery-note] #document-column .titlebar { background: var(--paper); }
+#app-shell[data-gallery-zoom]:not([data-gallery-note]) #document-column .titlebar,
+#app-shell[data-gallery-zoom] #document-column :is(.editor-scroll-edge, .editor-scroll-wash) { visibility: hidden; }
+/* 画廊打开的笔记只有一个「返回」，不显示笔记之间的前进后退。 */
+#app-shell[data-gallery-note] .note-navigation { display: flex; align-items: center; }
+#app-shell[data-gallery-note] :is(#note-back, #note-forward) { display: none; }
+@media (max-width: 900px) {
+  #app-shell[data-gallery]:not([data-mobile-page], [data-view='memos'], [data-sidebar='note']):is(:not([data-gallery-note]), [data-gallery-zoom]) #library-sidebar { position: relative; inset: auto; box-shadow: none; }
+  #app-shell[data-gallery]:not([data-mobile-page], [data-view='memos']) #sidebar-backdrop { display: none; }
+  #app-shell[data-gallery-note]:not([data-gallery-zoom]) #library-sidebar { display: none; }
+}

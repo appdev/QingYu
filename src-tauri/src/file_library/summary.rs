@@ -1,3 +1,4 @@
+use super::card_preview::{bounded, PREVIEW_SCAN_BYTES};
 use super::search::{markdown_body, plain_markdown_line};
 use super::{DiskLibrary, Folder, Library, Note, NoteShare};
 use regex::Regex;
@@ -192,7 +193,8 @@ fn first_local_image(body: &str) -> Option<String> {
 /// 在 Rust 侧提取笔记列表展示所需的轻量元数据（标题、摘要、首图、字节长度），
 /// 与前端 `src/document-text.ts` 的 `noteText` / `firstLocalImage` 行为保持一致。
 pub(crate) fn extract_preview(source: &str) -> NotePreviewMeta {
-    let body = markdown_body(source);
+    // 只看开头 32 KiB，超大笔记也不会整篇扫描；字节长度仍按全文算。
+    let body = bounded(markdown_body(source), PREVIEW_SCAN_BYTES);
     let mut title = String::new();
     let mut summary = String::new();
 

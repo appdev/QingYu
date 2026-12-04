@@ -143,6 +143,7 @@ pub fn run() {
             file_library::library_search,
             file_library::library_text_search,
             file_library::library_link_candidates,
+            file_library::library_card_previews,
             #[cfg(desktop)]
             file_library::api::desktop::local_mcp,
             file_library::workspace::workspace_open,

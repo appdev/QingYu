@@ -1,7 +1,6 @@
 package com.apkdv.qingyu.editor
 
 import android.content.Context
-import android.os.Build
 import android.os.SystemClock
 import android.view.View
 import android.view.autofill.AutofillManager
@@ -32,7 +31,6 @@ class AutofillFocusFrame(context: Context) : FrameLayout(context) {
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val manager = context.getSystemService(AutofillManager::class.java) ?: return
     val callback = object : AutofillManager.AutofillCallback() {
       override fun onAutofillEvent(view: View, event: Int) = onSuggestions(event)
@@ -45,9 +43,7 @@ class AutofillFocusFrame(context: Context) : FrameLayout(context) {
   }
 
   override fun onDetachedFromWindow() {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      autofillCallback?.let { autofillManager?.unregisterCallback(it) }
-    }
+    autofillCallback?.let { autofillManager?.unregisterCallback(it) }
     removeCallbacks(replayLoss)
     autofillManager = null
     autofillCallback = null
@@ -73,7 +69,6 @@ class AutofillFocusFrame(context: Context) : FrameLayout(context) {
   }
 
   private fun onSuggestions(event: Int) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     when (event) {
       AutofillManager.AutofillCallback.EVENT_INPUT_SHOWN -> {
         suggestionsShown = true

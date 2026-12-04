@@ -681,6 +681,8 @@ export function mountSettings(root: HTMLElement, syncSource: SyncClient | undefi
     checkVersion,
     helpRow('问题反馈', '↗', () => openGithub('issues/new')),
     helpRow('常见问题', '↗', () => openGithub('issues')),
+    // 附件缩略图用到的 heic / zenavif 是 AGPL 授权，远程使用 Web 版的人要能拿到对应源码。
+    helpRow('源代码', '↗', () => openGithub('')),
   ));
   if (!mobile) {
     heading('shortcuts', ['笔记']);

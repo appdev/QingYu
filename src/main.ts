@@ -1397,11 +1397,12 @@ sidebar = createSidebar(() => notebook, {
     const image = noteFirstImage(note);
     return image ? attachmentUrl(notebook, note.id, image, 160) : undefined;
   },
-  mountThumbnail(note, image, row, url) {
+  mountThumbnail(note, image, row, url, picked) {
     if (!native || notebook.data.sync?.version !== 2) return;
-    const source = noteFirstImage(note);
+    const source = picked ?? noteFirstImage(note);
     if (source) return mountNoteAssetImage(note.id, image, row, url, source, true);
   },
+  galleryImage: (note, source, width) => attachmentUrl(notebook, note.id, source, width),
   noteWindow,
   openNoteWindow: desktop && !documentWindow && !notebook.loadError
     ? native ? id => invoke('workspace_open_note', { noteId: id }) : serverLibrary ? openBrowserNote : undefined

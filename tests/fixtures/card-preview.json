@@ -1,0 +1,523 @@
+[
+  {
+    "expected": {
+      "blocks": [
+        {
+          "kind": "heading",
+          "level": 1,
+          "spans": [
+            {
+              "text": "Editor comparison · 编辑器对照"
+            }
+          ]
+        },
+        {
+          "kind": "heading",
+          "level": 2,
+          "spans": [
+            {
+              "text": "Inline formatting"
+            }
+          ]
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "中文输入、emoji 📝、"
+            },
+            {
+              "strong": true,
+              "text": "bold"
+            },
+            {
+              "text": ", "
+            },
+            {
+              "em": true,
+              "text": "italic"
+            },
+            {
+              "text": ", "
+            },
+            {
+              "strike": true,
+              "text": "strike"
+            },
+            {
+              "text": ", "
+            },
+            {
+              "code": true,
+              "text": "inline_code"
+            },
+            {
+              "text": " and "
+            },
+            {
+              "link": true,
+              "text": "a link"
+            },
+            {
+              "text": "."
+            }
+          ]
+        }
+      ]
+    },
+    "name": "heading-and-paragraph",
+    "source": "# Editor comparison · 编辑器对照\n\n## Inline formatting\n\n中文输入、emoji 📝、**bold**, *italic*, ~~strike~~, `inline_code` and [a link](https://example.com).\n"
+  },
+  {
+    "expected": {
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "Lists"
+            }
+          ]
+        },
+        {
+          "kind": "bullet",
+          "spans": [
+            {
+              "text": "Outer bullet"
+            }
+          ]
+        },
+        {
+          "depth": 1,
+          "kind": "bullet",
+          "spans": [
+            {
+              "text": "Nested bullet"
+            }
+          ]
+        },
+        {
+          "depth": 2,
+          "kind": "bullet",
+          "spans": [
+            {
+              "text": "Tab nested"
+            }
+          ]
+        },
+        {
+          "kind": "ordered",
+          "level": 1,
+          "spans": [
+            {
+              "text": "First step"
+            }
+          ]
+        },
+        {
+          "kind": "ordered",
+          "level": 2,
+          "spans": [
+            {
+              "text": "Second step"
+            }
+          ]
+        },
+        {
+          "checked": false,
+          "kind": "task",
+          "spans": [
+            {
+              "text": "功能移植到 TV"
+            }
+          ]
+        },
+        {
+          "checked": true,
+          "kind": "task",
+          "spans": [
+            {
+              "text": "升级 SDK 版本,ugagent"
+            }
+          ]
+        },
+        {
+          "checked": false,
+          "kind": "task"
+        },
+        {
+          "checked": true,
+          "kind": "task",
+          "spans": [
+            {
+              "text": "done"
+            }
+          ]
+        }
+      ]
+    },
+    "name": "lists-and-checklist",
+    "source": "Lists\n\n- Outer bullet\n  - Nested bullet\n\t- Tab nested\n1. First step\n2) Second step\n- [ ] 功能移植到 TV\n- [x] 升级 SDK 版本,ugagent\n- [ ]\n* [X] done\n"
+  },
+  {
+    "expected": {
+      "blocks": [
+        {
+          "kind": "quote",
+          "spans": [
+            {
+              "text": "引用的一句话"
+            }
+          ]
+        },
+        {
+          "kind": "quote",
+          "spans": [
+            {
+              "text": "嵌套引用 "
+            },
+            {
+              "strong": true,
+              "text": "加粗"
+            }
+          ]
+        },
+        {
+          "kind": "rule"
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "正文"
+            }
+          ]
+        }
+      ]
+    },
+    "name": "front-matter-and-quote",
+    "source": "---\ntitle: 测试\ntags: [a]\n---\n> 引用的一句话\n>> 嵌套引用 **加粗**\n\n---\n正文\n"
+  },
+  {
+    "expected": {
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "标题"
+            }
+          ]
+        },
+        {
+          "kind": "code",
+          "spans": [
+            {
+              "text": "const a = 1;\nconst b = 2;\nconst c = 3;\nconst d = 4;"
+            }
+          ]
+        },
+        {
+          "kind": "code",
+          "spans": [
+            {
+              "text": "unclosed"
+            }
+          ]
+        }
+      ]
+    },
+    "name": "code-and-math",
+    "source": "标题\n```js\nconst a = 1;\nconst b = 2;\nconst c = 3;\nconst d = 4;\nconst e = 5;\n```\n$$\nx^2\n$$\n~~~\nunclosed\n"
+  },
+  {
+    "expected": {
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "看看 和 "
+            },
+            {
+              "link": true,
+              "text": "别名"
+            },
+            {
+              "text": " 还有 "
+            },
+            {
+              "link": true,
+              "text": "页面"
+            }
+          ]
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "第三块"
+            }
+          ]
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "第四块"
+            }
+          ]
+        }
+      ],
+      "images": [
+        "assets/cover.png",
+        "pic/b.JPG",
+        "embed.png"
+      ]
+    },
+    "name": "images-and-links",
+    "source": "![封面](assets/cover.png)\n看看 ![远程](https://x.com/a.png) 和 [[笔记/子页|别名]] 还有 [[文件夹/页面]]\n<img src=\"pic/b.JPG\" width=\"20\">\n![[embed.png]]\n第三块\n第四块 ![](late.webp)\n"
+  },
+  {
+    "expected": {
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "snake_case_name 和 2 * 3 = 6"
+            }
+          ]
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "strong": true,
+              "text": "下划线粗体"
+            },
+            {
+              "text": " 与 "
+            },
+            {
+              "em": true,
+              "text": "斜体"
+            },
+            {
+              "text": " 以及 *转义*"
+            }
+          ]
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "em": true,
+              "strong": true,
+              "text": "粗斜体"
+            },
+            {
+              "text": " 未闭合 "
+            },
+            {
+              "strong": true,
+              "text": "开头"
+            }
+          ]
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "code": true,
+              "text": "a `b` c"
+            },
+            {
+              "text": " 单个 ` 反引号"
+            }
+          ]
+        }
+      ]
+    },
+    "name": "emphasis-edge-cases",
+    "source": "snake_case_name 和 2 * 3 = 6\n__下划线粗体__ 与 _斜体_ 以及 \\*转义\\*\n***粗斜体*** 未闭合 **开头\n``a `b` c`` 单个 ` 反引号\n"
+  },
+  {
+    "expected": {
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "表格"
+            }
+          ]
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "名称 · 数量"
+            }
+          ]
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "苹果 · 3"
+            }
+          ]
+        },
+        {
+          "kind": "rule"
+        }
+      ]
+    },
+    "name": "table-and-setext",
+    "source": "表格\n| 名称 | 数量 |\n| --- | ---: |\n| 苹果 | 3 |\n===\n***\n"
+  },
+  {
+    "expected": {
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+            }
+          ]
+        }
+      ]
+    },
+    "name": "long-line",
+    "source": "长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长\n"
+  },
+  {
+    "expected": {
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "第 0 行"
+            }
+          ]
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "第 1 行"
+            }
+          ]
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "第 2 行"
+            }
+          ]
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "第 3 行"
+            }
+          ]
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "第 4 行"
+            }
+          ]
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "第 5 行"
+            }
+          ]
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "第 6 行"
+            }
+          ]
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "第 7 行"
+            }
+          ]
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "第 8 行"
+            }
+          ]
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "第 9 行"
+            }
+          ]
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "第 10 行"
+            }
+          ]
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "第 11 行"
+            }
+          ]
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "第 12 行"
+            }
+          ]
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "第 13 行"
+            }
+          ]
+        }
+      ]
+    },
+    "name": "many-blocks",
+    "source": "第 0 行\n第 1 行\n第 2 行\n第 3 行\n第 4 行\n第 5 行\n第 6 行\n第 7 行\n第 8 行\n第 9 行\n第 10 行\n第 11 行\n第 12 行\n第 13 行\n第 14 行\n第 15 行\n第 16 行\n第 17 行\n第 18 行\n第 19 行\n"
+  },
+  {
+    "expected": {
+      "blocks": []
+    },
+    "name": "blank",
+    "source": "\n\n   \n"
+  }
+]

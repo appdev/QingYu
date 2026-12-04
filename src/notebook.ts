@@ -1,4 +1,5 @@
-import { foldText, noteMatches, noteText, noteTitle, replaceFirstTitleLine } from './document-text';
+import type { NotePreview } from './card-preview';
+import { firstLocalImage, foldText, noteMatches, noteText, noteTitle, replaceFirstTitleLine } from './document-text';
 import { dailyDateKey, dailyFolderName, dailyNoteId, dailyTitle, findDailyNote, type DailyNoteSettings } from './daily-note';
 import type { State } from './vendor/mdsync/core';
 import { invoke } from '@tauri-apps/api/core';
@@ -13,6 +14,7 @@ export type Folder = { id: string; name: string; path?: string };
 // 分享状态只记在元数据里；没有 share 等同于未分享。
 export type NoteShare = { status: 'shared' | 'unshared'; url?: string };
 // followTitle records the last confirmed filename stem before collision suffixes.
+export type CardPreview = NotePreview & { id: string; updatedAt: number };
 export type Note = { id: string; folderId: string; source: string; createdAt: number; updatedAt: number; conflictOf?: string; title?: string; pinned?: boolean; trashed?: boolean; path?: string; filename?: string; readOnly?: boolean; share?: NoteShare; followTitle?: string; sourceLoaded?: boolean; previewTitle?: string; summary?: string; firstImage?: string; byteLen?: number };
 type NoteBodyReply = { id: string; source: string; updatedAt: number; readOnly: boolean; byteLen: number };
 type TextHitReply = { id: string; lines: string[]; more: number };
@@ -270,6 +272,8 @@ export class Notebook {
         previewTitle: note.previewTitle ?? (meta.title || undefined),
         summary: note.summary ?? meta.summary,
         byteLen: note.byteLen ?? new TextEncoder().encode(note.source).length,
+        // 正文换回摘要后列表和画廊只能靠这个字段找首图，正文可能改过，按当前正文重算。
+        firstImage: firstLocalImage(note.source),
       };
     });
     if (evicted) {
@@ -310,6 +314,11 @@ export class Notebook {
     return new Set(ids);
   }
   /** ⌘P 正文搜索。精简模式下大部分正文不在前端，交给 Rust；其他情况返回 null，由前端自己扫。query 要先用 foldText 归一。 */
+  /** 画廊卡片的迷你页。只给精简模式下没加载正文的笔记用，其余情况前端自己从正文算。 */
+  async cardPreviews(ids: string[]): Promise<CardPreview[] | null> {
+    if (!this.isSlim || !this.disk || !ids.length) return null;
+    return invoke<CardPreview[]>('library_card_previews', { root: this.disk.root, noteIds: ids });
+  }
   async textSearch(query: string, excludeIds: string[], excludeFolderId: string | undefined, limit: number): Promise<TextHitReply[] | null> {
     if (!this.isSlim || !this.disk) return null;
     return invoke<TextHitReply[]>('library_text_search', { root: this.disk.root, query, excludeIds, excludeFolderId: excludeFolderId ?? null, limit });

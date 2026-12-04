@@ -46,6 +46,8 @@ const JOURNAL: &str = ".qingyu/transaction.json";
 pub mod api;
 pub(crate) mod assets;
 pub(crate) mod attachments;
+#[cfg(any(feature = "app", test))]
+pub(crate) mod card_preview;
 pub(crate) mod commands;
 pub(crate) mod external;
 pub(crate) mod folders;
@@ -58,7 +60,7 @@ pub(crate) mod search;
 pub(crate) mod storage_usage;
 #[cfg(any(feature = "app", test))]
 pub(crate) mod summary;
-#[cfg(any(feature = "app", test))]
+#[cfg(any(feature = "app", feature = "server", test))]
 pub(crate) mod thumbnails;
 #[cfg(feature = "app")]
 pub(crate) mod workspace;
@@ -3014,6 +3016,17 @@ pub async fn library_search(
         store.search_note_ids(&query, folder_id.as_deref(), trashed)
     })
     .await
+}
+
+/// 画廊卡片的迷你页：只取前端要显示的那几篇，正文从内存里读，不碰磁盘。
+#[cfg(feature = "app")]
+#[tauri::command]
+pub async fn library_card_previews(
+    window: tauri::WebviewWindow,
+    root: String,
+    note_ids: Vec<String>,
+) -> Result<Vec<card_preview::CardPreview>> {
+    read_library_blocking(window, root, move |store| store.card_previews(&note_ids)).await
 }
 
 #[cfg(feature = "app")]

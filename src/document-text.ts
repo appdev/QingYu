@@ -24,10 +24,28 @@ export function plainMarkdownLine(line: string) {
     .replace(/[*_`~]/g, '').trim();
 }
 
+/** 卡片和列表摘要只看正文开头这么多字节，和 Rust 端 `card_preview::PREVIEW_SCAN_BYTES` 一致。 */
+export const PREVIEW_SCAN_BYTES = 32 * 1024;
+
+/** 按 UTF-8 字节截断，停在完整字符上，和 Rust 端 `bounded` 结果一致。 */
+export function boundedText(text: string, limit = PREVIEW_SCAN_BYTES) {
+  // 一个 UTF-16 单元最多占 3 个字节，短文本不用逐字数。
+  if (text.length * 3 <= limit) return text;
+  let bytes = 0;
+  for (let index = 0; index < text.length; index++) {
+    const code = text.codePointAt(index)!;
+    const size = code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+    if (bytes + size > limit) return text.slice(0, index);
+    bytes += size;
+    if (code >= 0x10000) index++;
+  }
+  return text;
+}
+
 export function noteText(source: string, untitled = '未命名') {
   let title = '', summary = '';
   // Metadata only needs the first two meaningful lines, even for a large document.
-  for (const [line] of markdownBody(source).body.matchAll(/[^\r\n]+/g)) {
+  for (const [line] of boundedText(markdownBody(source).body).matchAll(/[^\r\n]+/g)) {
     if (!line.trim() || /^\s*(?:[-=]{3,}|`{3,}.*|~{3,}.*|\$\$)\s*$/.test(line)) continue;
     const text = plainMarkdownLine(line);
     if (!text) continue;
@@ -62,7 +80,7 @@ export function replaceFirstTitleLine(source: string, title: string) {
 /** 笔记里第一张本地图片的路径，列表行尾的缩略图用它。代码块里的不算，网络图片不算。 */
 export function firstLocalImage(source: string) {
   let fence = '';
-  for (const [line] of markdownBody(source).body.matchAll(/[^\r\n]+/g)) {
+  for (const [line] of boundedText(markdownBody(source).body).matchAll(/[^\r\n]+/g)) {
     const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
     if (marker) {
       if (!fence) fence = marker[0].repeat(marker.length);

@@ -12,13 +12,14 @@ import { createFolderMenu } from './folder-menu';
 import { folderRows } from './folder-tree';
 import { setupSidebarResize } from './sidebar-resize';
 import { dismissPopupMenu, showMenu, type MenuItem, type MenuOptions } from './popup-menu';
-import { ArrowUpDown, CalendarDays, Check, ChevronRight, Folder as FolderIcon, FolderPlus, Hash, Inbox, Link as LinkIcon, ListTodo, NotebookPen, Search, SquarePen, Trash2, X } from 'lucide';
+import { ArrowUpDown, CalendarDays, Check, LayoutGrid, List as ListIcon, ChevronRight, Folder as FolderIcon, FolderPlus, Hash, Inbox, Link as LinkIcon, ListTodo, NotebookPen, Search, SquarePen, Trash2, X } from 'lucide';
 import { createLucideIcon } from './vendor/markra/shared/lucide';
 import { formatLabel, translatedLabel, uiText } from './ui-language';
 import { allMemos, findMemoFolder, memoNotes, memoTagCounts, memoTagKey, regularNotes, type MemoFilter } from './memo';
 import type { createMemoView } from './memo-view';
 import { bounce, canAnimate, springEasing } from './motion';
 import { preferences } from './preferences';
+import { createNoteGallery, type GalleryKey } from './note-gallery';
 
 const pageDepth = { folders: 0, notes: 1, memos: 1, note: 2 } as const;
 type MobilePage = keyof typeof pageDepth;
@@ -53,7 +54,9 @@ export function createSidebar(getBook: () => Notebook, actions: {
   localizeRemoteImages?(id: string): Promise<void>;
   /** 列表行尾缩略图的图片地址，没有可显示的图片时返回 undefined。 */
   thumbnail?(note: Note): string | undefined;
-  mountThumbnail?(note: Note, image: HTMLImageElement, row: HTMLElement, url: string): (() => void) | undefined;
+  mountThumbnail?(note: Note, image: HTMLImageElement, row: HTMLElement, url: string, source?: string): (() => void) | undefined;
+  /** 画廊卡片封面的地址：source 是笔记里的图片路径，width 是要的像素宽度。 */
+  galleryImage?(note: Note, source: string, width: number): string | undefined;
   noteWindow?: boolean;
 }, mobile = false) {
   const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
@@ -80,7 +83,10 @@ export function createSidebar(getBook: () => Notebook, actions: {
   let memoExpanded = localStorage.getItem(memoExpandedKey) === 'true';
   const orderKey = 'qingyu.note-order.v1';
   const hideSummaryKey = 'qingyu.list.hideSummary';
-  window.addEventListener('storage', event => { if (event.key === hideSummaryKey || event.key === null) refresh(); });
+  window.addEventListener('storage', event => {
+    if (event.key === viewKey) setView(event.newValue === 'gallery');
+    else if (event.key === hideSummaryKey || event.key === null) refresh();
+  });
   let order = defaultNoteOrder;
   try {
     const saved = JSON.parse(localStorage.getItem(orderKey) ?? 'null') as Partial<NoteOrder> | null;
@@ -135,11 +141,44 @@ export function createSidebar(getBook: () => Notebook, actions: {
   let selectionBook = getBook(), selectionScope = '', selectionActive = getBook().data.activeId;
   list.setAttribute('aria-multiselectable', 'true');
   const noteRows = () => [...list.querySelectorAll<HTMLButtonElement>('[data-note-id]')];
+  // 列表或画廊：画廊只挂看得见的卡片，排序、连选都要按完整的笔记顺序算。
+  const viewKey = 'qingyu.list.view';
+  let galleryView = localStorage.getItem(viewKey) === 'gallery';
+  // galleryNote：桌面画廊里打开了一篇笔记，文件夹栏不动，画廊的位置换成编辑区；activeSeen 用来发现别处（快速打开、新建）切换了笔记。
+  let galleryNote = false, activeSeen: string | undefined, quietSelect = 0;
+  const gallery = createNoteGallery(list, {
+    mobile,
+    getBook,
+    isSelected: id => selectedNotes.has(id),
+    title: note => noteTitle(note) + (note.conflictOf ? '（冲突副本）' : ''),
+    date(note) {
+      const locale = document.documentElement.lang || 'zh-CN';
+      const timestamp = order.key === 'createdAt' ? note.createdAt : note.updatedAt;
+      return { text: noteListDate(new Date(), locale)(timestamp), full: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(timestamp), iso: new Date(timestamp).toISOString() };
+    },
+    folderName: note => currentFolderNames.get(note.folderId) ?? '',
+    imageUrl: (note, source, width) => actions.galleryImage?.(note, source, width),
+    mountImage: (note, image, card, url, source) => actions.mountThumbnail?.(note, image, card, url, source),
+    onPress: (id, event, pointerType) => { void pressCard(id, event, pointerType); },
+    onOpen: id => { void openFromGallery(id); },
+    onMenu: (id, event) => { void openNoteRowMenu(id, event.clientX, event.clientY, { preview: touchMenus.has(event) }); },
+    // 侧栏滑动时画廊宽度每帧都在变，滑完再按最终宽度排一次，中途不来回换列。
+    holdLayout: () => shell.hasAttribute('data-sidebar-sliding'),
+  });
+  // 临时文件窗口和单篇笔记窗口没有画廊。
+  const useGallery = () => galleryView && !externalWindow && !actions.noteWindow;
+  // 平板上列表和笔记并排；画廊要占满整屏宽度，不并排。
+  const wideMobile = () => Boolean(tablet?.matches) && !useGallery();
+  const orderedNoteIds = () => useGallery() ? gallery.ids() : noteRows().map(row => row.dataset.noteId!);
+  const focusNote = (id: string) => {
+    if (useGallery()) gallery.reveal(id, true);
+    else noteRows().find(row => row.dataset.noteId === id)?.focus({ preventScroll: true });
+  };
   function renderSelection() {
     for (const row of noteRows()) row.setAttribute('aria-selected', String(selectedNotes.has(row.dataset.noteId!)));
   }
   function extendSelection(id: string, event: Pick<MouseEvent, 'shiftKey' | 'metaKey' | 'ctrlKey'>) {
-    const ids = noteRows().map(row => row.dataset.noteId!);
+    const ids = orderedNoteIds();
     if (event.shiftKey) {
       const anchor = ids.indexOf(selectionAnchor ?? ''), end = ids.indexOf(id);
       if (anchor < 0) selectionAnchor = id;
@@ -151,7 +190,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
       selectionAnchor = id;
     }
     renderSelection();
-    noteRows().find(row => row.dataset.noteId === id)?.focus({ preventScroll: true });
+    focusNote(id);
   }
   const expansionKey = () => `qingyu.folder-tree.v1:${getBook().root ?? 'web'}`;
   const folderOrderKey = () => `qingyu.folder-order.v1:${getBook().root ?? 'web'}`;
@@ -232,7 +271,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
     if (documentColumn.inert) navigate('note');
   }, async change(mutate, reload) {
     if (document.body.dataset.libraryBusy === 'true') { actions.error('笔记库正在处理其他操作，请完成后重试'); return; }
-    const focusedNote = document.activeElement?.closest<HTMLElement>('.note-row')?.dataset.noteId;
+    const focusedNote = document.activeElement?.closest<HTMLElement>('[data-note-id]')?.dataset.noteId;
     document.body.dataset.libraryBusy = 'true'; shell.inert = true;
     try {
       try { await mutate(); }
@@ -240,7 +279,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
         if (reload) actions.reload();
         if (!actions.noteWindow) {
           const notes = notesIn(folderId);
-          if (!notes.some(note => note.id === getBook().data.activeId)) await actions.select(notes[0]?.id ?? null);
+          if (!notes.some(note => note.id === getBook().data.activeId)) await quietly(() => actions.select(notes[0]?.id ?? null));
         }
         refresh();
       }
@@ -248,8 +287,8 @@ export function createSidebar(getBook: () => Notebook, actions: {
     finally {
       document.body.dataset.libraryBusy = 'false'; shell.inert = false;
       if (focusedNote) {
-        const row = noteRows().find(row => row.dataset.noteId === focusedNote) ?? list.querySelector<HTMLElement>('[aria-selected=true]');
-        row?.focus({ preventScroll: true });
+        if (useGallery()) gallery.reveal(focusedNote, true);
+        else (noteRows().find(row => row.dataset.noteId === focusedNote) ?? list.querySelector<HTMLElement>('[aria-selected=true]'))?.focus({ preventScroll: true });
       }
     }
   } });
@@ -282,7 +321,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
       }
       actions.reload();
       const notes = notesIn(folderId);
-      if (!notes.some(note => note.id === getBook().data.activeId)) await actions.select(notes[0]?.id ?? null);
+      if (!notes.some(note => note.id === getBook().data.activeId)) await quietly(() => actions.select(notes[0]?.id ?? null));
       refresh();
     } finally { document.body.dataset.libraryBusy = 'false'; shell.inert = false; }
   }
@@ -300,6 +339,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
     shell.removeAttribute('data-sidebar-sliding');
     for (const property of ['width', '--folder-width', '--notes-width']) library.style.removeProperty(property);
     folderPane.style.removeProperty('width'); folderPane.style.removeProperty('display');
+    if (useGallery()) gallery.release();
   };
   // 切换布局时会换位置的元素：切换按钮和文件夹工具栏会换到另一栏，标题会因为让出红绿灯的位置而左右挪，
   // 文件夹列表会因为工具栏被拿走往上跳。不处理的话它们第一帧就瞬间跳过去，再跟着整栏一起移动，看起来就是一闪。
@@ -400,8 +440,9 @@ export function createSidebar(getBook: () => Notebook, actions: {
     const restoreToolFocus = folderToolbar.parentElement !== toolbarOwner && folderToolbar.contains(active) && (wideList || columns === 'all');
     if (folderToolbar.parentElement !== toolbarOwner) toolbarOwner.prepend(folderToolbar);
     const parent = titlebarTools ?? (externalWindow ? shell : memoFilter ? memoFolders && innerWidth > 900 ? folderToolbar : $('.titlebar')
-      : innerWidth <= 900 ? columns === 'note' ? $('.titlebar') : $('.notes-navigation')
-        : columns === 'note' ? $('.titlebar') : folderToolbar);
+      : innerWidth <= 900 ? columns === 'note' || galleryNote ? $('.titlebar') : $('.notes-navigation')
+        // 画廊打开了笔记而文件夹栏收着时，画廊和它的工具栏都不在，按钮放到标题栏。
+        : columns === 'note' || galleryNote && columns !== 'all' ? $('.titlebar') : folderToolbar);
     if (toggle.parentElement !== parent) {
       parent.prepend(toggle);
     }
@@ -432,7 +473,10 @@ export function createSidebar(getBook: () => Notebook, actions: {
     const memoPane = document.querySelector<HTMLElement>('#memo-pane');
     if (memoPane) memoPane.inert = overlay;
     for (const button of document.querySelectorAll<HTMLButtonElement>('.actions button')) if (button !== toggle) button.inert = overlay;
-    if (restoringList && !memoFilter) {
+    if (restoringList && !memoFilter && useGallery()) {
+      const id = getBook().data.activeId;
+      if (id) gallery.reveal(id);
+    } else if (restoringList && !memoFilter) {
       const selected = list.querySelector<HTMLElement>('[aria-selected="true"]');
       selected?.scrollIntoView({ block: 'nearest' });
       if (selected) {
@@ -481,7 +525,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
       if (!memoFilter) setMemoView(allMemos);
     } else if (memoFilter) { closeMemos(); refresh(); }
     if (page !== 'folders' && editingFolders()) setFolderEditing(false);
-    const wide = Boolean(tablet?.matches);
+    const wide = wideMobile();
     shell.toggleAttribute('data-mobile-motion', animate);
     shell.toggleAttribute('data-mobile-wide', wide);
     shell.dataset.mobilePage = page;
@@ -527,6 +571,8 @@ export function createSidebar(getBook: () => Notebook, actions: {
   const changeLayout = (command: SidebarCommand) => {
     if (externalWindow && command === 'folders') return;
     if (memoFilter) { memoFolders = !memoFolders; renderLayout(layout); return; }
+    // 窄窗口里画廊打开的笔记占满整个窗口，侧栏按钮就是返回画廊。
+    if (galleryNote && innerWidth <= 900 && command !== 'folders') { leaveGalleryNote(); return; }
     applyLayout(nextSidebarLayout(layout, externalWindow ? 'notes' : command));
   };
   const resizing = setupSidebarResize(shell,
@@ -546,7 +592,9 @@ export function createSidebar(getBook: () => Notebook, actions: {
     }
     const notes = notesIn(id, '', isTrash);
     const next = notes.find(note => note.id === getBook().data.activeId) ?? notes[0];
-    if (!await actions.select(next?.id ?? null)) return false;
+    if (!await quietly(() => actions.select(next?.id ?? null))) return false;
+    // 画廊里打开着笔记时点文件夹，回到那个文件夹的画廊。
+    leaveGalleryNote(false);
     closeMemos();
     folderId = id; trash = isTrash; search.value = ''; refresh(); return true;
   }
@@ -685,7 +733,157 @@ export function createSidebar(getBook: () => Notebook, actions: {
   function clearNoteList() {
     for (const cleanup of thumbnailCleanups.values()) cleanup();
     thumbnailCleanups.clear();
+    gallery.clear();
     list.replaceChildren();
+  }
+  // 文件夹切换、删除后补选这类顺带换掉当前笔记的操作，不算用户要打开笔记，画廊不跟着进入笔记。
+  async function quietly<T>(run: () => Promise<T>) {
+    quietSelect++;
+    try { return await run(); } finally { quietSelect--; activeSeen = getBook().data.activeId; }
+  }
+  // 画廊和笔记之间的缩放，照系统备忘录：工具栏原地立刻切换，不参与缩放；只有正文从卡片的位置放大到占满，
+  // 返回时缩回那张卡片，背后的画廊跟着淡出淡入。动画期间画廊照常排版，编辑区用 fixed 定位钉在最终位置盖在上面，
+  // 结束后去掉，布局和动画最后一帧完全重合。
+  const galleryBack = $<HTMLButtonElement>('#gallery-back');
+  galleryBack.onclick = () => leaveGalleryNote();
+  galleryBack.onpointerdown = event => event.preventDefault();
+  const workspace = $('#workspace');
+  const zoomMotion = springEasing(0.38, 0.92);
+  let zoom: { animations: Animation[]; done(): void } | undefined;
+  const thumbOf = (id: string | null | undefined) => id ? gallery.reveal(id)?.querySelector<HTMLElement>('.gallery-thumb') ?? undefined : undefined;
+  function stopZoom() {
+    const current = zoom;
+    zoom = undefined;
+    if (!current) return;
+    for (const animation of current.animations) animation.cancel();
+    current.done();
+  }
+  function syncGalleryNote() {
+    const shown = galleryNote && useGallery() && !mobile;
+    shell.toggleAttribute('data-gallery-note', shown);
+    galleryBack.hidden = !shown;
+  }
+  function pinDocument(full: DOMRect) {
+    Object.assign(documentColumn.style, { position: 'fixed', left: `${full.left}px`, top: `${full.top}px`, width: `${full.width}px`, height: `${full.height}px`, zIndex: '6' });
+    shell.setAttribute('data-gallery-zoom', '');
+  }
+  function unpinDocument() {
+    for (const property of ['position', 'left', 'top', 'width', 'height', 'z-index']) documentColumn.style.removeProperty(property);
+    workspace.style.removeProperty('transform-origin');
+    shell.removeAttribute('data-gallery-zoom');
+  }
+  /** 卡片框和正文之间的变换：按宽度等比缩放，超出卡片高度的部分裁掉，圆角按缩放比换算。 */
+  function zoomFrames(card: DOMRect, page: DOMRect): Keyframe[] {
+    const scale = card.width / page.width;
+    const clip = Math.max(0, page.height - card.height / scale);
+    const radius = 8 / scale;
+    return [
+      { transform: `translate(${card.left - page.left}px, ${card.top - page.top}px) scale(${scale})`, clipPath: `inset(0px 0px ${clip}px 0px round ${radius}px)` },
+      { transform: 'translate(0px, 0px) scale(1)', clipPath: 'inset(0px 0px 0px 0px round 0px)' },
+    ];
+  }
+  /** 编辑区已经钉在最终位置时调用：正文在卡片和最终位置之间缩放。 */
+  function runZoom(thumb: HTMLElement, opening: boolean, done: () => void) {
+    const card = thumb.getBoundingClientRect();
+    const page = workspace.getBoundingClientRect();
+    workspace.style.transformOrigin = '0 0';
+    // 两个方向都正向播放（缩回用反过来的关键帧），弹簧都是先快后稳；倒放会变成开头拖、结尾猛地停住。
+    const timing: KeyframeAnimationOptions = { ...zoomMotion, fill: 'both' };
+    const frames = zoomFrames(card, page);
+    const fade = [{ opacity: 1 }, { opacity: 0 }];
+    // 卡片上的迷你页和缩小的整页排版不同，直接换会跳一下：打开时开头一段由卡片淡出、正文淡入，
+    // 返回时正文落到卡片位置前的最后一段再换回卡片（连同选中框），中间不让两者叠着露出来。
+    const swap = { duration: zoomMotion.duration, easing: 'linear', fill: 'both' } as const;
+    const handoff = opening ? 0.12 : 0.55;
+    const pageFade = opening
+      ? [{ opacity: 0 }, { opacity: 1, offset: handoff }, { opacity: 1 }]
+      : [{ opacity: 1 }, { opacity: 1, offset: handoff }, { opacity: 0 }];
+    const thumbFade = opening
+      ? [{ opacity: 1 }, { opacity: 0, offset: handoff }, { opacity: 0 }]
+      : [{ opacity: 0 }, { opacity: 0, offset: handoff }, { opacity: 1 }];
+    const animations = [
+      workspace.animate(opening ? frames : [...frames].reverse(), timing),
+      workspace.animate(pageFade, swap),
+      thumb.animate(thumbFade, swap),
+      notesPane.animate(opening ? fade : [...fade].reverse(), { ...timing, duration: zoomMotion.duration * 0.6, easing: 'ease-out' }),
+    ];
+    const finish = () => { unpinDocument(); done(); };
+    const current = zoom = { animations, done: finish };
+    const settle = () => {
+      if (zoom !== current) return;
+      zoom = undefined;
+      for (const animation of animations) animation.cancel();
+      finish();
+    };
+    void animations[0].finished.then(settle, () => undefined);
+    // 窗口在后台时动画可能不往前走，到点还没结束就直接收尾，界面不会停在缩放一半的样子。
+    window.setTimeout(settle, zoomMotion.duration + 200);
+  }
+  /** 桌面画廊里打开笔记：文件夹栏不动，画廊的位置换成编辑区，标题栏左侧换成「返回」。 */
+  function showGalleryNote(id = getBook().data.activeId) {
+    if (mobile || !useGallery() || memoFilter || galleryNote) return;
+    stopZoom();
+    const thumb = thumbOf(id);
+    const card = thumb?.getBoundingClientRect();
+    galleryNote = true;
+    syncGalleryNote();
+    renderLayout(layout);
+    const full = documentColumn.getBoundingClientRect();
+    if (!thumb || !card?.width || !full.width || !canAnimate(documentColumn)) return;
+    pinDocument(full);
+    runZoom(thumb, true, () => undefined);
+  }
+  /** 返回画廊：工具栏立刻换回画廊的，正文缩回它的卡片，卡片选中并拿到焦点。 */
+  function leaveGalleryNote(animate = true) {
+    if (!galleryNote) return;
+    stopZoom();
+    const id = getBook().data.activeId;
+    const full = documentColumn.getBoundingClientRect();
+    galleryNote = false;
+    syncGalleryNote();
+    renderLayout(layout);
+    const select = () => {
+      if (!id) return;
+      selectedNotes = new Set([id]); selectionAnchor = id; renderSelection();
+      gallery.reveal(id, true);
+    };
+    if (!animate || !full.width || !canAnimate(documentColumn)) { select(); return; }
+    // 画廊先显示出来排好版，才量得到那张卡片现在的位置。
+    pinDocument(full);
+    // 卡片先标成选中，选中框随卡片在最后一段淡入，落定时不再多出一次变化。
+    if (id) { selectedNotes = new Set([id]); selectionAnchor = id; renderSelection(); }
+    const thumb = thumbOf(id);
+    if (!thumb?.getBoundingClientRect().width) { unpinDocument(); select(); return; }
+    runZoom(thumb, false, select);
+  }
+  async function pressCard(id: string, event: MouseEvent, pointerType: string) {
+    if (event.shiftKey || event.metaKey || event.ctrlKey) { extendSelection(id, event); return; }
+    // 触屏点一下、键盘回车直接打开；鼠标和触控板单击只选中，双击再打开，和系统备忘录的画廊一样。
+    if (mobile || pointerType === 'touch' || pointerType === 'keyboard') { await openFromGallery(id); return; }
+    selectedNotes = new Set([id]); selectionAnchor = id; renderSelection();
+    gallery.reveal(id, true);
+  }
+  async function openFromGallery(id: string) {
+    selectedNotes = new Set([id]); selectionAnchor = id; renderSelection();
+    if (!await actions.select(id)) return;
+    selectedNotes = new Set([id]); selectionAnchor = id;
+    activeSeen = getBook().data.activeId;
+    refresh();
+    if (mobile) { if (page !== 'folders') navigate('note'); return; }
+    showGalleryNote(id);
+  }
+  function setView(next: boolean) {
+    if (galleryView === next) return;
+    stopZoom();
+    galleryView = next;
+    galleryNote = false;
+    syncGalleryNote();
+    try { localStorage.setItem(viewKey, next ? 'gallery' : 'list'); } catch { /* 只在这个窗口里生效。 */ }
+    clearNoteList();
+    if (mobile) renderMobile(page); else renderLayout(layout);
+    refresh(); list.scrollTop = 0;
+    const id = getBook().data.activeId;
+    if (id && useGallery()) gallery.reveal(id);
   }
   function syncChildren(parent: Element, desired: Element[]) {
     const keep = new Set(desired);
@@ -838,6 +1036,36 @@ export function createSidebar(getBook: () => Notebook, actions: {
       delete row.dataset.thumbnail; delete row.dataset.picture;
     }
   }
+  function archivedFolderGroup() {
+    const book = getBook(), archived = book.trashedFolders;
+    // 移到笔记库废纸篓的文件夹：App 移动端和网页客户端都在这里恢复（桌面 App 用的是系统废纸篓）
+    if ((mobile || book.server) && trash && archived.length) {
+      const group = document.createElement('section'), heading = document.createElement('h3');
+      heading.className = 'notes-year'; heading.textContent = uiText('folders');
+      group.append(heading);
+      for (const name of archived) {
+        if (search.value && !name.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())) continue;
+        const row = document.createElement('div'), title = document.createElement('span'), restore = document.createElement('button');
+        row.className = 'trash-folder-row';
+        title.textContent = name;
+        restore.type = 'button'; restore.className = 'button quiet-button button-touch';
+        restore.textContent = translatedLabel('恢复文件夹'); restore.ariaLabel = formatLabel('恢复文件夹 {name}', { name });
+        restore.onclick = () => {
+          void changeFolder(() => getBook().folderAction('restore-folder', null, name))
+            .catch(reason => actions.error(reason instanceof Error ? reason.message : String(reason)));
+        };
+        row.append(createLucideIcon(document, FolderIcon, 'sidebar-icon'), title, restore);
+        group.append(row);
+      }
+      if (group.childElementCount > 1) return group;
+    }
+  }
+  function emptyNotice() {
+    let empty = list.querySelector<HTMLElement>(':scope > p.notes-empty');
+    if (!empty) { empty = document.createElement('p'); empty.className = 'notes-empty'; }
+    empty.textContent = uiText(search.value.trim() ? 'noMatch' : trash ? 'emptyTrash' : 'noNotes');
+    return empty;
+  }
   function refresh() {
     clearTimeout(searchTimer); searchTimer = undefined; lastSearchRefresh = performance.now();
     const now = new Date();
@@ -848,6 +1076,12 @@ export function createSidebar(getBook: () => Notebook, actions: {
       displayedLibrary = book.data;
       actions.libraryChanged?.();
     }
+    shell.toggleAttribute('data-gallery', useGallery());
+    syncGalleryNote();
+    // 画廊浏览时别处换了当前笔记（快速打开、新建、今日笔记），说明用户要看这篇，切到笔记。
+    const active = book.data.activeId;
+    if (!quietSelect && activeSeen !== undefined && active && active !== activeSeen) showGalleryNote();
+    activeSeen = active;
     const allNotes = uiText('allNotes');
     const folderNames = new Map(book.data.folders.map(folder => [folder.id, folder.id === 'default' || folder.path === '' ? allNotes : folder.name]));
     currentFolderNames = folderNames;
@@ -937,8 +1171,21 @@ export function createSidebar(getBook: () => Notebook, actions: {
     list.toggleAttribute('data-show-folders', !folderId);
     // 正在列表里改笔记名时不重建列表，否则输入框会被换掉；改完会再刷新一次。
     if (list.querySelector('.note-row[data-renaming=""]')) return;
+    if (useGallery()) {
+      for (const id of [...thumbnailCleanups.keys()]) cleanupThumbnail(id);
+      const top: Element[] = [];
+      const archivedGroup = archivedFolderGroup();
+      if (archivedGroup) top.push(archivedGroup);
+      top.push(notes.length ? gallery.canvas : emptyNotice());
+      syncChildren(list, top);
+      gallery.render(notes.length ? groupNotes(notes, { ...order, grouped: groupsByDate(groupingKey()) }, now, locale, true) : [], !folderId || trash);
+      if (focusedNote) gallery.reveal(focusedNote, true);
+      if (mobile) { list.scrollTop = listTop; folders.scrollTop = foldersTop; }
+      return;
+    }
+    if (gallery.canvas.isConnected) gallery.clear();
     const existingRows = new Map<string, HTMLButtonElement>();
-    for (const row of list.querySelectorAll<HTMLButtonElement>('[data-note-id]')) {
+    for (const row of list.querySelectorAll<HTMLButtonElement>('.note-row[data-note-id]')) {
       const id = row.dataset.noteId;
       if (id) existingRows.set(id, row);
     }
@@ -948,28 +1195,8 @@ export function createSidebar(getBook: () => Notebook, actions: {
       if (!existingSections.has(label)) existingSections.set(label, section);
     }
     const desiredTopLevel: Element[] = [];
-    const archived = book.trashedFolders;
-    // 移到笔记库废纸篓的文件夹：App 移动端和网页客户端都在这里恢复（桌面 App 用的是系统废纸篓）
-    if ((mobile || book.server) && trash && archived.length) {
-      const group = document.createElement('section'), heading = document.createElement('h3');
-      heading.className = 'notes-year'; heading.textContent = uiText('folders');
-      group.append(heading);
-      for (const name of archived) {
-        if (search.value && !name.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())) continue;
-        const row = document.createElement('div'), title = document.createElement('span'), restore = document.createElement('button');
-        row.className = 'trash-folder-row';
-        title.textContent = name;
-        restore.type = 'button'; restore.className = 'button quiet-button button-touch';
-        restore.textContent = translatedLabel('恢复文件夹'); restore.ariaLabel = formatLabel('恢复文件夹 {name}', { name });
-        restore.onclick = () => {
-          void changeFolder(() => getBook().folderAction('restore-folder', null, name))
-            .catch(reason => actions.error(reason instanceof Error ? reason.message : String(reason)));
-        };
-        row.append(createLucideIcon(document, FolderIcon, 'sidebar-icon'), title, restore);
-        group.append(row);
-      }
-      if (group.childElementCount > 1) desiredTopLevel.push(group);
-    }
+    const archivedGroup = archivedFolderGroup();
+    if (archivedGroup) desiredTopLevel.push(archivedGroup);
     const date = noteListDate(now, locale);
     const fullDate = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
     const hideSummary = localStorage.getItem(hideSummaryKey) === 'true';
@@ -1001,12 +1228,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
       desiredTopLevel.push(group);
     }
     for (const id of existingRows.keys()) cleanupThumbnail(id);
-    if (!notes.length) {
-      let empty = list.querySelector<HTMLElement>(':scope > p.notes-empty');
-      if (!empty) { empty = document.createElement('p'); empty.className = 'notes-empty'; }
-      empty.textContent = uiText(search.value.trim() ? 'noMatch' : trash ? 'emptyTrash' : 'noNotes');
-      desiredTopLevel.push(empty);
-    }
+    if (!notes.length) desiredTopLevel.push(emptyNotice());
     syncChildren(list, desiredTopLevel);
     if (focusedNote) {
       const target = list.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(focusedNote)}"]`);
@@ -1082,7 +1304,13 @@ export function createSidebar(getBook: () => Notebook, actions: {
       localStorage.setItem(orderKey, JSON.stringify(next)); order = next;
       refresh(); list.scrollTop = 0;
     };
+    const views: MenuItem[] = externalWindow || actions.noteWindow ? [] : [
+      { text: '以列表显示', icon: createLucideIcon(document, ListIcon, ''), checked: !galleryView, run: () => setView(false) },
+      { text: '以画廊显示', icon: createLucideIcon(document, LayoutGrid, ''), checked: galleryView, run: () => setView(true) },
+      { text: '' },
+    ];
     void showMenu([
+      ...views,
       { text: '排序方式', icon: createLucideIcon(document, ArrowUpDown, ''), items: [
         ...([['updatedAt', '修改日期'], ['createdAt', '创建日期'], ['title', '标题']] as const)
           .map(([key, text]) => ({ text, checked: order.key === key, run: () => update({ key }) })),
@@ -1094,7 +1322,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
           localStorage.setItem(keyForGrouping, String(grouped));
           refresh();
         } })) },
-      { text: uiText('hideNoteSummaries'), checked: localStorage.getItem(hideSummaryKey) === 'true', run: () => {
+      { text: uiText('hideNoteSummaries'), enabled: !useGallery(), checked: localStorage.getItem(hideSummaryKey) === 'true', run: () => {
         localStorage.setItem(hideSummaryKey, String(localStorage.getItem(hideSummaryKey) !== 'true')); refresh();
       } },
       ...(!mobile && !getBook().external ? [{ text: '' }, { text: '新建文件夹', icon: createLucideIcon(document, FolderPlus, ''), run: () => newFolder() }] : []),
@@ -1199,7 +1427,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
     const calmMotion = () => !canAnimate(document.documentElement);
     // 拿起卡片用一个略带回弹的弹簧，落定后轻轻顶一下，比固定曲线更像被捏起来。
     const liftMotion = springEasing(0.32, 0.8);
-    const noteRowOf = (id: string) => list.querySelector<HTMLElement>(`.note-row[data-note-id="${CSS.escape(id)}"]`);
+    const noteRowOf = (id: string) => list.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(id)}"]`);
     const clearSources = () => { for (const row of list.querySelectorAll('[data-drag-source]')) row.removeAttribute('data-drag-source'); };
     // 卡片做成原来那一行的样子：多选时后面叠两层，右上角标篇数。
     const createGhost = (ids: string[], x: number, y: number) => {
@@ -1208,6 +1436,12 @@ export function createSidebar(getBook: () => Notebook, actions: {
       ghost.className = 'note-drag-ghost'; ghost.ariaHidden = 'true';
       lift.className = 'note-drag-lift'; stack.className = 'note-drag-stack'; card.className = 'note-drag-card';
       card.style.width = `${Math.round(Math.min(box?.width ?? 260, 300))}px`;
+      if (row?.classList.contains('gallery-card')) {
+        // 画廊卡片的尺寸写在画廊容器的变量上，拿出来单独显示要带上。
+        const style = getComputedStyle(row);
+        card.classList.add('note-drag-gallery-card');
+        for (const name of ['--gallery-thumb-height', '--gallery-card-width']) card.style.setProperty(name, style.getPropertyValue(name));
+      }
       if (row) card.append(...[...row.children].map(child => child.cloneNode(true)));
       else {
         const note = getBook().data.notes.find(note => note.id === drag!.id);
@@ -1322,7 +1556,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
     };
     list.addEventListener('pointerdown', event => {
       if (event.button !== 0 || event.pointerType === 'touch' || event.shiftKey || event.metaKey || event.ctrlKey || getBook().external) return;
-      const id = (event.target as HTMLElement).closest<HTMLElement>('.note-row')?.dataset.noteId;
+      const id = (event.target as HTMLElement).closest<HTMLElement>('[data-note-id]')?.dataset.noteId;
       if (id) drag = { id, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
     });
     document.addEventListener('pointermove', event => {
@@ -1354,13 +1588,13 @@ export function createSidebar(getBook: () => Notebook, actions: {
     let held = false;
     function cancelPress() { if (press) window.clearTimeout(press.timer); press = undefined; }
     function sameRow(row: Element, hit: Element | null) {
-      const next = hit?.closest<HTMLElement>('.note-row, .folder-row'), { noteId, folderId, trash } = (row as HTMLElement).dataset;
+      const next = hit?.closest<HTMLElement>('.note-row, .gallery-card, .folder-row'), { noteId, folderId, trash } = (row as HTMLElement).dataset;
       return next && next.dataset.noteId === noteId && next.dataset.folderId === folderId && next.dataset.trash === trash ? next : undefined;
     }
     document.addEventListener('pointerdown', event => {
       cancelPress(); held = false;
       if (!event.isPrimary || event.pointerType !== 'touch') return;
-      const row = (event.target as HTMLElement).closest('.note-row, .folder-row');
+      const row = (event.target as HTMLElement).closest('.note-row, .gallery-card, .folder-row');
       if (!row || row.matches('[data-memo-filter]') || !$('#library-sidebar').contains(row)) return;
       const { pointerId, clientX: x, clientY: y } = event;
       const timer = window.setTimeout(() => {
@@ -1452,6 +1686,14 @@ export function createSidebar(getBook: () => Notebook, actions: {
       }
     }
   });
+  // 画廊里点卡片之间或下面的空白处，取消所有选中，和系统备忘录一样。
+  list.addEventListener('click', event => {
+    if (!useGallery() || mobile || event.defaultPrevented) return;
+    const target = event.target as HTMLElement;
+    if (target.closest('.gallery-card, button, a, input')) return;
+    if (!selectedNotes.size) return;
+    selectedNotes = new Set(); selectionAnchor = null; renderSelection();
+  });
   list.onkeydown = event => {
     if (event.isComposing) return;
     if ((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu') {
@@ -1460,6 +1702,16 @@ export function createSidebar(getBook: () => Notebook, actions: {
         event.preventDefault(); const box = row.getBoundingClientRect();
         void openNoteRowMenu(row.dataset.noteId!, box.left + 20, box.top + 20, { keyboard: true });
       }
+      return;
+    }
+    if (useGallery()) {
+      const current = document.activeElement?.closest<HTMLElement>('.gallery-card')?.dataset.noteId;
+      if (!current || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const next = gallery.neighbor(current, event.key as GalleryKey);
+      if (!next) return;
+      if (event.shiftKey) extendSelection(next, event);
+      else { selectedNotes = new Set([next]); selectionAnchor = next; renderSelection(); gallery.reveal(next, true); }
       return;
     }
     const rows = [...list.querySelectorAll<HTMLButtonElement>('[data-note-id]')];
@@ -1476,7 +1728,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
     if (actions.noteWindow || event.isComposing || document.querySelector('dialog[open]')) return;
     if (event.key === 'Escape') {
       if (event.defaultPrevented) return;
-      if (mobile && page !== 'folders') navigate(page === 'note' && !tablet?.matches ? 'notes' : 'folders');
+      if (mobile && page !== 'folders') navigate(page === 'note' && !wideMobile() ? 'notes' : 'folders');
       else if (!mobile && innerWidth <= 900 && (memoFilter ? memoFolders : layout.columns !== 'note')) changeLayout('notes');
     }
     if (!event.metaKey && !event.ctrlKey) return;
@@ -1502,7 +1754,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
       const route = event.state?.qingyuNavigation as MobileRoute | undefined;
       const next = route?.page ?? 'folders';
       if (next === page) return;
-      if (page === 'note' && !tablet?.matches) void actions.save();
+      if (page === 'note' && !wideMobile()) void actions.save();
       if (route && next !== 'folders' && (route.folderId !== folderId || route.trash !== trash)) {
         folderId = route.folderId; trash = route.trash; search.value = ''; list.scrollTop = 0; refresh();
       }
@@ -1521,7 +1773,8 @@ export function createSidebar(getBook: () => Notebook, actions: {
   function noteSaved(id: string) {
     const book = getBook(), note = book.data.notes.find(entry => entry.id === id);
     const row = list.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(id)}"]`);
-    if (!note || !row || actions.noteWindow || search.value.trim()) { refresh(); return; }
+    // 画廊只挂着看得见的卡片，整体刷新也只重画这几张。
+    if (!note || !row || actions.noteWindow || search.value.trim() || useGallery()) { refresh(); return; }
     const now = new Date(), locale = document.documentElement.lang || 'zh-CN';
     if (now.toDateString() !== listDay) { refresh(); return; }
     const groups = groupNotes(notesIn(folderId), { ...order, grouped: groupsByDate(groupingKey()) }, now, locale, true);
@@ -1555,7 +1808,7 @@ export function createSidebar(getBook: () => Notebook, actions: {
   return {
     noteSaved,
     updateDraftTitle(note: Note, resolvedTitle?: string) {
-      const title = list.querySelector(`[data-note-id="${CSS.escape(note.id)}"] .note-row-title`);
+      const title = list.querySelector(`[data-note-id="${CSS.escape(note.id)}"] :is(.note-row-title, .gallery-title)`);
       if (title) title.textContent = (resolvedTitle ?? noteTitle(note)) + (note.conflictOf ? '（冲突副本）' : '');
     },
     refresh,
@@ -1592,8 +1845,10 @@ export function createSidebar(getBook: () => Notebook, actions: {
       }
       trash = false; search.value = ''; refresh();
       if (mobile) navigate('note');
+      else if (useGallery()) showGalleryNote();
       else if (innerWidth <= 900 && layout.columns !== 'note') changeLayout('notes');
-      list.querySelector<HTMLElement>('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
+      if (useGallery()) gallery.reveal(note.id);
+      else list.querySelector<HTMLElement>('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
     },
     showCurrentMenu(anchor: HTMLButtonElement, keyboard: boolean) { const note = getBook().current; if (note) return contextMenu(note.id, 0, 0, { anchor, keyboard }); },
     showEditorMenu(id: string, event: MouseEvent, editorItems: MenuItem[]) {

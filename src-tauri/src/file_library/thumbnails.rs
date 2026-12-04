@@ -1,6 +1,22 @@
 //! On-demand image thumbnail scaling and disk cache for `qingyu-asset://...?w=<px>`.
 //! Only large static raster images (> 128 KiB) with an explicit `w` query parameter are scaled;
 //! small images, GIFs, SVGs, and non-image attachments pass through untouched.
+//! HEIC is the exception outside Apple platforms: their web views cannot show it at all,
+//! so it is always converted to JPEG, whatever its size.
+
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod imageio;
+#[cfg(all(target_os = "linux", feature = "app"))]
+mod pixbuf;
+#[cfg(all(
+    not(any(target_os = "macos", target_os = "ios", target_os = "android")),
+    any(feature = "app", feature = "server")
+))]
+mod software;
+#[cfg(windows)]
+mod wic;
 
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -32,6 +48,18 @@ pub(crate) fn is_scalable_static_image(path: &Path) -> bool {
         ext.to_ascii_lowercase().as_str(),
         "png" | "jpg" | "jpeg" | "webp" | "heic" | "heif" | "avif" | "bmp" | "tif" | "tiff"
     )
+}
+
+fn extension(path: &Path) -> String {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default()
+}
+
+/// 除了 Apple 平台，WebView 都显示不了 HEIC，不管多大都要转码。
+fn must_transcode(ext: &str) -> bool {
+    !cfg!(any(target_os = "macos", target_os = "ios")) && matches!(ext, "heic" | "heif")
 }
 
 fn prefers_png(path: &Path) -> bool {
@@ -68,7 +96,9 @@ pub(crate) fn get_or_create_thumbnail(
         return None;
     }
     let meta = fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() < MIN_SCALE_BYTES {
+    let ext = extension(path);
+    let transcode = must_transcode(&ext);
+    if !meta.is_file() || (meta.len() < MIN_SCALE_BYTES && !transcode) {
         return None;
     }
     let modified_ns = meta
@@ -95,9 +125,9 @@ pub(crate) fn get_or_create_thumbnail(
     }
 
     let source_bytes = fs::read(path).ok()?;
-    let scaled = scale_image_native(&source_bytes, width, out_png)?;
-    // 如果缩放后反而比原图大（罕见压缩情况），放弃缩略图，直接透传原图
-    if scaled.len() as u64 >= meta.len() {
+    let scaled = scale_image(&source_bytes, &ext, width, out_png)?;
+    // 如果缩放后反而比原图大（罕见压缩情况），放弃缩略图，直接透传原图；必须转码的格式除外。
+    if scaled.len() as u64 >= meta.len() && !transcode {
         return None;
     }
 
@@ -155,222 +185,90 @@ fn trim_cache(dir: &Path, limit: u64, trim_to: u64) {
     }
 }
 
-/// macOS 原生 ImageIO 硬件加速缩略图生成：
-/// 自动处理 EXIF 旋转，原生支持 JPEG / PNG / WebP / HEIC / HEIF / AVIF / TIFF，零第三方 crate 依赖。
-#[cfg(target_os = "macos")]
-fn scale_image_native(source_bytes: &[u8], max_pixel_size: u32, out_png: bool) -> Option<Vec<u8>> {
-    use std::ffi::c_void;
-    use std::ptr;
-
-    type CFAllocatorRef = *const c_void;
-    type CFTypeRef = *const c_void;
-    type CFDataRef = *const c_void;
-    type CFMutableDataRef = *mut c_void;
-    type CFDictionaryRef = *const c_void;
-    type CFStringRef = *const c_void;
-    type CFNumberRef = *const c_void;
-    type CFBooleanRef = *const c_void;
-    type CGImageSourceRef = *const c_void;
-    type CGImageDestinationRef = *const c_void;
-    type CGImageRef = *const c_void;
-    type CFIndex = isize;
-
-    const K_CF_NUMBER_SINT32_TYPE: CFIndex = 3;
-    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
-
-    #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
-        static kCFAllocatorDefault: CFAllocatorRef;
-        static kCFBooleanTrue: CFBooleanRef;
-        static kCFTypeDictionaryKeyCallBacks: c_void;
-        static kCFTypeDictionaryValueCallBacks: c_void;
-
-        fn CFDataCreate(allocator: CFAllocatorRef, bytes: *const u8, length: CFIndex) -> CFDataRef;
-        fn CFDataCreateMutable(allocator: CFAllocatorRef, capacity: CFIndex) -> CFMutableDataRef;
-        fn CFDataGetLength(the_data: CFDataRef) -> CFIndex;
-        fn CFDataGetBytePtr(the_data: CFDataRef) -> *const u8;
-        fn CFNumberCreate(
-            allocator: CFAllocatorRef,
-            the_type: CFIndex,
-            value_ptr: *const c_void,
-        ) -> CFNumberRef;
-        fn CFStringCreateWithBytes(
-            alloc: CFAllocatorRef,
-            bytes: *const u8,
-            num_bytes: CFIndex,
-            encoding: u32,
-            is_external_representation: u8,
-        ) -> CFStringRef;
-        fn CFDictionaryCreate(
-            allocator: CFAllocatorRef,
-            keys: *const CFTypeRef,
-            values: *const CFTypeRef,
-            num_values: CFIndex,
-            key_callbacks: *const c_void,
-            value_callbacks: *const c_void,
-        ) -> CFDictionaryRef;
-        fn CFRelease(cf: CFTypeRef);
+/// 先交给系统解码器（ImageIO、WIC、gdk-pixbuf、Android BitmapFactory），系统不支持这种格式
+/// 或者解码失败时，Windows、Linux 和 Web 服务端再用纯 Rust 的解码库兜底；Apple 和 Android 不带兜底。
+fn scale_image(source_bytes: &[u8], ext: &str, max_pixel_size: u32, out_png: bool) -> Option<Vec<u8>> {
+    if let Some(scaled) = system_scale(source_bytes, ext, max_pixel_size, out_png) {
+        return Some(scaled);
     }
-
-    #[link(name = "ImageIO", kind = "framework")]
-    extern "C" {
-        static kCGImageSourceCreateThumbnailFromImageAlways: CFStringRef;
-        static kCGImageSourceThumbnailMaxPixelSize: CFStringRef;
-        static kCGImageSourceCreateThumbnailWithTransform: CFStringRef;
-        static kCGImageSourceShouldCacheImmediately: CFStringRef;
-
-        fn CGImageSourceCreateWithData(
-            data: CFDataRef,
-            options: CFDictionaryRef,
-        ) -> CGImageSourceRef;
-        fn CGImageSourceCreateThumbnailAtIndex(
-            isrc: CGImageSourceRef,
-            index: usize,
-            options: CFDictionaryRef,
-        ) -> CGImageRef;
-        fn CGImageDestinationCreateWithData(
-            data: CFMutableDataRef,
-            type_uti: CFStringRef,
-            count: usize,
-            options: CFDictionaryRef,
-        ) -> CGImageDestinationRef;
-        fn CGImageDestinationAddImage(
-            idst: CGImageDestinationRef,
-            image: CGImageRef,
-            properties: CFDictionaryRef,
-        );
-        fn CGImageDestinationFinalize(idst: CGImageDestinationRef) -> u8;
+    #[cfg(all(
+        not(any(target_os = "macos", target_os = "ios", target_os = "android")),
+        any(feature = "app", feature = "server")
+    ))]
+    {
+        software::scale(source_bytes, ext, max_pixel_size, out_png)
     }
-
-    #[link(name = "CoreGraphics", kind = "framework")]
-    extern "C" {
-        fn CGImageRelease(image: CGImageRef);
-    }
-
-    struct CfGuard(CFTypeRef);
-    impl Drop for CfGuard {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                unsafe { CFRelease(self.0) };
-            }
-        }
-    }
-
-    unsafe {
-        let cf_data = CFDataCreate(
-            kCFAllocatorDefault,
-            source_bytes.as_ptr(),
-            source_bytes.len() as CFIndex,
-        );
-        if cf_data.is_null() {
-            return None;
-        }
-        let _data_guard = CfGuard(cf_data);
-
-        let image_source = CGImageSourceCreateWithData(cf_data, ptr::null());
-        if image_source.is_null() {
-            return None;
-        }
-        let _src_guard = CfGuard(image_source);
-
-        let max_px_i32 = max_pixel_size as i32;
-        let max_px_num = CFNumberCreate(
-            kCFAllocatorDefault,
-            K_CF_NUMBER_SINT32_TYPE,
-            (&max_px_i32 as *const i32).cast::<c_void>(),
-        );
-        if max_px_num.is_null() {
-            return None;
-        }
-        let _num_guard = CfGuard(max_px_num);
-
-        let keys: [CFTypeRef; 4] = [
-            kCGImageSourceCreateThumbnailFromImageAlways,
-            kCGImageSourceThumbnailMaxPixelSize,
-            kCGImageSourceCreateThumbnailWithTransform,
-            kCGImageSourceShouldCacheImmediately,
-        ];
-        let values: [CFTypeRef; 4] = [kCFBooleanTrue, max_px_num, kCFBooleanTrue, kCFBooleanTrue];
-        let options = CFDictionaryCreate(
-            kCFAllocatorDefault,
-            keys.as_ptr(),
-            values.as_ptr(),
-            keys.len() as CFIndex,
-            &kCFTypeDictionaryKeyCallBacks,
-            &kCFTypeDictionaryValueCallBacks,
-        );
-        if options.is_null() {
-            return None;
-        }
-        let _opt_guard = CfGuard(options);
-
-        let thumb = CGImageSourceCreateThumbnailAtIndex(image_source, 0, options);
-        if thumb.is_null() {
-            return None;
-        }
-        struct ImgGuard(CGImageRef);
-        impl Drop for ImgGuard {
-            fn drop(&mut self) {
-                if !self.0.is_null() {
-                    unsafe { CGImageRelease(self.0) };
-                }
-            }
-        }
-        let _thumb_guard = ImgGuard(thumb);
-
-        let out_data = CFDataCreateMutable(kCFAllocatorDefault, 0);
-        if out_data.is_null() {
-            return None;
-        }
-        let _out_guard = CfGuard(out_data.cast::<c_void>());
-
-        let uti_bytes: &[u8] = if out_png {
-            b"public.png"
-        } else {
-            b"public.jpeg"
-        };
-        let uti = CFStringCreateWithBytes(
-            kCFAllocatorDefault,
-            uti_bytes.as_ptr(),
-            uti_bytes.len() as CFIndex,
-            K_CF_STRING_ENCODING_UTF8,
-            0,
-        );
-        if uti.is_null() {
-            return None;
-        }
-        let _uti_guard = CfGuard(uti);
-
-        let dest = CGImageDestinationCreateWithData(out_data, uti, 1, ptr::null());
-        if dest.is_null() {
-            return None;
-        }
-        let _dest_guard = CfGuard(dest);
-
-        CGImageDestinationAddImage(dest, thumb, ptr::null());
-        if CGImageDestinationFinalize(dest) == 0 {
-            return None;
-        }
-
-        let len = CFDataGetLength(out_data.cast::<c_void>());
-        if len <= 0 {
-            return None;
-        }
-        let ptr_bytes = CFDataGetBytePtr(out_data.cast::<c_void>());
-        if ptr_bytes.is_null() {
-            return None;
-        }
-        Some(std::slice::from_raw_parts(ptr_bytes, len as usize).to_vec())
+    #[cfg(not(all(
+        not(any(target_os = "macos", target_os = "ios", target_os = "android")),
+        any(feature = "app", feature = "server")
+    )))]
+    {
+        let _ = ext;
+        None
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-fn scale_image_native(
-    _source_bytes: &[u8],
-    _max_pixel_size: u32,
-    _out_png: bool,
-) -> Option<Vec<u8>> {
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn system_scale(source_bytes: &[u8], _ext: &str, max_pixel_size: u32, out_png: bool) -> Option<Vec<u8>> {
+    imageio::scale(source_bytes, max_pixel_size, out_png)
+}
+
+#[cfg(windows)]
+fn system_scale(source_bytes: &[u8], ext: &str, max_pixel_size: u32, out_png: bool) -> Option<Vec<u8>> {
+    // 这台机器没装对应的 WIC 扩展（HEIF、AV1）时记下来，以后同格式直接走兜底。
+    if system_unsupported(ext) {
+        return None;
+    }
+    match wic::scale(source_bytes, max_pixel_size, out_png) {
+        wic::Scaled::Done(bytes) => Some(bytes),
+        wic::Scaled::Unsupported => {
+            mark_system_unsupported(ext);
+            None
+        }
+        wic::Scaled::Failed => None,
+    }
+}
+
+#[cfg(all(target_os = "linux", feature = "app"))]
+fn system_scale(source_bytes: &[u8], ext: &str, max_pixel_size: u32, out_png: bool) -> Option<Vec<u8>> {
+    if !pixbuf::supports(ext) {
+        return None;
+    }
+    pixbuf::scale(source_bytes, max_pixel_size, out_png)
+}
+
+#[cfg(target_os = "android")]
+fn system_scale(source_bytes: &[u8], _ext: &str, max_pixel_size: u32, out_png: bool) -> Option<Vec<u8>> {
+    android::scale(source_bytes, max_pixel_size, out_png)
+}
+
+/// Web 服务端（无界面的 Linux 等）没有可用的系统解码器。
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "ios",
+    windows,
+    target_os = "android",
+    all(target_os = "linux", feature = "app")
+)))]
+fn system_scale(_source_bytes: &[u8], _ext: &str, _max_pixel_size: u32, _out_png: bool) -> Option<Vec<u8>> {
     None
+}
+
+#[cfg(windows)]
+static SYSTEM_UNSUPPORTED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(windows)]
+fn system_unsupported(ext: &str) -> bool {
+    SYSTEM_UNSUPPORTED.lock().is_ok_and(|list| list.iter().any(|known| known == ext))
+}
+
+#[cfg(windows)]
+fn mark_system_unsupported(ext: &str) {
+    if let Ok(mut list) = SYSTEM_UNSUPPORTED.lock() {
+        if !list.iter().any(|known| known == ext) {
+            list.push(ext.to_string());
+        }
+    }
 }
 
 #[cfg(test)]

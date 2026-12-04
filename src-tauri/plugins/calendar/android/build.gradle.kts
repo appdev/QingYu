@@ -5,7 +5,7 @@ plugins {
 android {
     namespace = "app.qingyu.calendar"
     compileSdk = 37
-    defaultConfig { minSdk = 24 }
+    defaultConfig { minSdk = 31 }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_1_8
         targetCompatibility = JavaVersion.VERSION_1_8

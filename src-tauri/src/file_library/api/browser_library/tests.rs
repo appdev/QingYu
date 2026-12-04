@@ -516,6 +516,54 @@ async fn attachment_paths_are_relative_to_notes_and_cannot_expose_metadata_or_sy
     }
 }
 
+/// 600×400 的 24 位无压缩 BMP，约 720 KiB，超过缩放门槛。
+fn large_bmp() -> Vec<u8> {
+    let (width, height) = (600u32, 400u32);
+    let pixels = width * height * 3;
+    let mut bmp = Vec::with_capacity(54 + pixels as usize);
+    bmp.extend_from_slice(b"BM");
+    bmp.extend_from_slice(&(54 + pixels).to_le_bytes());
+    bmp.extend_from_slice(&[0; 4]);
+    bmp.extend_from_slice(&54u32.to_le_bytes());
+    bmp.extend_from_slice(&40u32.to_le_bytes());
+    bmp.extend_from_slice(&(width as i32).to_le_bytes());
+    bmp.extend_from_slice(&(height as i32).to_le_bytes());
+    bmp.extend_from_slice(&1u16.to_le_bytes());
+    bmp.extend_from_slice(&24u16.to_le_bytes());
+    bmp.extend_from_slice(&[0; 4]);
+    bmp.extend_from_slice(&pixels.to_le_bytes());
+    bmp.extend_from_slice(&[0; 16]);
+    for y in 0..height {
+        for x in 0..width {
+            bmp.extend_from_slice(&[(x % 256) as u8, (y % 256) as u8, 128]);
+        }
+    }
+    bmp
+}
+
+#[tokio::test]
+async fn attachment_width_query_returns_a_scaled_thumbnail() {
+    let (dir, _state, app) = fixture();
+    let cookie = login(&app).await;
+    fs::write(dir.path().join("notes/封面.md"), "![](big.bmp)").unwrap();
+    let original = large_bmp();
+    fs::write(dir.path().join("notes/big.bmp"), &original).unwrap();
+    let snapshot = load(&app, &cookie).await;
+    let id = snapshot["notes"][0]["id"].as_str().unwrap();
+    let (status, headers, bytes) =
+        call(&app, "GET", &format!("/api/web/assets/{id}?path=big.bmp&w=256"), &cookie, json!(null)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/jpeg");
+    assert!(bytes.starts_with(&[0xFF, 0xD8]));
+    assert!(bytes.len() < original.len() / 4);
+    // 宽度写错就按原图返回，不报错。
+    let (status, headers, bytes) =
+        call(&app, "GET", &format!("/api/web/assets/{id}?path=big.bmp&w=abc"), &cookie, json!(null)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/bmp");
+    assert_eq!(bytes.len(), original.len());
+}
+
 #[tokio::test]
 async fn attachment_upload_uses_note_version_and_preserves_named_binary_resources() {
     let (dir, _state, app) = fixture();

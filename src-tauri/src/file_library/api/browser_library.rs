@@ -744,6 +744,17 @@ async fn change(
 #[serde(deny_unknown_fields)]
 struct AssetQuery {
     path: String,
+    /// 只要缩略图时带上想要的像素宽度，画廊卡片的封面用。
+    #[serde(default)]
+    w: Option<String>,
+}
+
+/// 缩略图缓存放在笔记库外面（放进去会被同步），可用 QINGYU_CACHE_DIR 指定。
+fn thumbnail_cache_dir() -> PathBuf {
+    environment("CACHE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("qingyu-thumbnails")
 }
 
 async fn asset(
@@ -751,11 +762,22 @@ async fn asset(
     RoutePath(id): RoutePath<String>,
     Query(query): Query<AssetQuery>,
 ) -> ApiResult<Response> {
-    with_store(state, move |store| {
-        let path =
-            attachments::resolve(store, &id, &query.path).map_err(|_| ApiError::not_found())?;
-        let content = attachments::read(&path).map_err(|_| ApiError::not_found())?;
-        let mime = attachments::mime(&path);
+    let width = thumbnails::parse_width(query.w.as_deref());
+    let path = with_store(state, move |store| {
+        attachments::resolve(store, &id, &query.path).map_err(|_| ApiError::not_found())
+    })
+    .await?;
+    // 解码缩放可能要几百毫秒，放在笔记库锁外面做，不挡住别的请求。
+    tokio::task::spawn_blocking(move || {
+        let (mime, content) = match width
+            .and_then(|width| thumbnails::get_or_create_thumbnail(&path, width, Some(&thumbnail_cache_dir())))
+        {
+            Some(scaled) => scaled,
+            None => (
+                attachments::mime(&path),
+                attachments::read(&path).map_err(|_| ApiError::not_found())?,
+            ),
+        };
         let filename: String = path
             .file_name()
             .unwrap_or_default()
@@ -796,6 +818,7 @@ async fn asset(
             .into_response())
     })
     .await
+    .map_err(|_| ApiError::internal())?
 }
 
 #[derive(Deserialize)]
