@@ -2,7 +2,7 @@ import { foldText, noteMatches, noteText, noteTitle, replaceFirstTitleLine } fro
 import { dailyDateKey, dailyFolderName, dailyNoteId, dailyTitle, findDailyNote, type DailyNoteSettings } from './daily-note';
 import type { State } from './vendor/mdsync/core';
 import { invoke } from '@tauri-apps/api/core';
-import type { AssetPlaceholders, AssetStat, AssetSync, StagedAsset } from './sync-files';
+import type { AssetPlaceholders } from './sync-files';
 import { ServerLibrary, ServerVersionConflict, type ServerSnapshot } from './server-library';
 import { uiText } from './ui-language';
 import { noteLinkKeys, retargetNoteLinks } from './note-links';
@@ -56,7 +56,6 @@ type NoteCommand =
   | { kind: 'confirmTitle'; id: string; source: string; expectedSource?: string };
 /** 保存正文时，窗口里的笔记库还是最新的就只回传这一篇，别处改过才回整份快照。 */
 type SavedNote = FileSnapshot | { root: string; revision: number; note: Note };
-export const assetConflictError = '同步期间本地附件发生变化，已保留新文件，请再次同步';
 export class SyncSnapshotChanged extends Error {
   constructor() { super('同步期间本机笔记发生变化，已保留新内容，请再次同步'); }
 }
@@ -76,7 +75,7 @@ export function initialLibrary(source: string): Library {
   return { version: 1, folders: [{ id: 'default', name: '备忘录' }], notes: [{ id, folderId: 'default', source, createdAt: now, updatedAt: now }], activeId: id };
 }
 
-export function libraryValidationError(value: unknown): string | null {
+function libraryValidationError(value: unknown): string | null {
   if (!value || typeof value !== 'object') return 'library is not an object';
   const data = value as Library;
   if (data.version !== 1) return `unsupported library version: ${String(data.version)}`;
@@ -120,169 +119,6 @@ export function validLibrary(value: unknown): value is Library {
   return libraryValidationError(value) === null;
 }
 
-function logicalFolder(folder: Folder, names?: Record<string, LocalFolderName>): Folder {
-  const alias = names && Object.hasOwn(names, folder.id) ? names[folder.id] : undefined;
-  if (!alias || alias.localName !== folder.name || alias.localPath !== (folder.path ?? '')) return folder;
-  const { path: _path, ...rest } = folder;
-  return { ...rest, name: alias.name, ...(alias.path !== null ? { path: alias.path } : {}) };
-}
-
-function logicalNote(note: Note, names?: Record<string, LocalNoteName>): Note {
-  const alias = names && Object.hasOwn(names, note.id) ? names[note.id] : undefined;
-  return alias && alias.localTitle === note.title && alias.localFilename === note.filename
-    ? { ...note, title: alias.title ?? undefined, filename: alias.filename ?? undefined } : note;
-}
-
-function canonicalFolder(folder: Folder, names?: Record<string, LocalFolderName>) {
-  const resolved = logicalFolder(folder, names);
-  return { id: resolved.id, name: resolved.name, ...(resolved.path !== undefined ? { path: resolved.path } : {}) };
-}
-
-function canonicalNote(note: Note, names?: Record<string, LocalNoteName>, includeLocal = false) {
-  const meta = logicalNote(note, names);
-  return {
-    id: meta.id, folderId: meta.folderId, createdAt: meta.createdAt, updatedAt: meta.updatedAt, source: meta.source,
-    ...(meta.conflictOf ? { conflictOf: meta.conflictOf } : {}),
-    ...(meta.title !== undefined ? { title: meta.title } : {}),
-    ...(meta.pinned !== undefined ? { pinned: meta.pinned } : {}),
-    ...(meta.trashed !== undefined ? { trashed: meta.trashed } : {}),
-    ...(meta.filename ? { filename: meta.filename } : {}),
-    ...(meta.share ? { share: meta.share } : {}),
-    ...(meta.followTitle !== undefined ? { followTitle: meta.followTitle } : {}),
-    ...(includeLocal && meta.path !== undefined ? { path: meta.path } : {}),
-    ...(includeLocal && meta.readOnly !== undefined ? { readOnly: meta.readOnly } : {}),
-  };
-}
-
-function diffItemIds<T extends { id: string }>(
-  before: readonly T[], after: readonly T[],
-  normalizeBefore: (item: T) => unknown, normalizeAfter: (item: T) => unknown = normalizeBefore,
-) {
-  const previous = new Map(before.map(item => [item.id, JSON.stringify(normalizeBefore(item))]));
-  const next = new Map(after.map(item => [item.id, JSON.stringify(normalizeAfter(item))]));
-  const changed = new Set<string>();
-  for (const [id, value] of previous) if (next.get(id) !== value) changed.add(id);
-  for (const id of next.keys()) if (!previous.has(id)) changed.add(id);
-  return changed;
-}
-
-function hasIntersection(a: ReadonlySet<string>, b: ReadonlySet<string>) {
-  for (const id of a) if (b.has(id)) return true;
-  return false;
-}
-
-function folderPathKey(folder: Folder) {
-  return (folder.path ?? folder.name).toLowerCase();
-}
-
-function isNestedPath(child: string, parent: string) {
-  if (!parent) return false;
-  const prefix = parent.toLowerCase() + '/';
-  return child.toLowerCase().startsWith(prefix);
-}
-
-/** 同步期间本地发生了不重叠的改动时，以 merged 为底叠加本地改动 L，保留未改动条目的逻辑名与别名映射。 */
-export function mergeConcurrentSync(expected: Library, current: Library, merged: Library, assets?: AssetSync): Library | null {
-  if (JSON.stringify(current.sync) !== JSON.stringify(expected.sync)) return null;
-  const localFolderIds = diffItemIds(expected.folders, current.folders, folder => canonicalFolder(folder));
-  const localNoteIds = diffItemIds(expected.notes, current.notes, note => canonicalNote(note, undefined, true));
-  const remoteFolderIds = diffItemIds(
-    expected.folders, merged.folders,
-    folder => canonicalFolder(folder, expected.sync?.localFolderNames),
-    folder => canonicalFolder(folder),
-  );
-  const remoteNoteIds = diffItemIds(
-    expected.notes, merged.notes,
-    note => canonicalNote(note, expected.sync?.localNoteNames),
-    note => canonicalNote(note),
-  );
-  if (hasIntersection(localFolderIds, remoteFolderIds) || hasIntersection(localNoteIds, remoteNoteIds)) return null;
-
-  // 本地路径发生变化的文件夹（改名、移动、删除）不能是本次同步附件路径的前缀，也不能成为远端新增/修改子文件夹的祖先。
-  const expectedFolders = new Map(expected.folders.map(folder => [folder.id, folder]));
-  const currentFolders = new Map(current.folders.map(folder => [folder.id, folder]));
-  const mergedFolders = new Map(merged.folders.map(folder => [folder.id, folder]));
-  const changedLocalPaths = new Set<string>();
-  const deletedLocalPaths: string[] = [];
-  for (const id of localFolderIds) {
-    const before = expectedFolders.get(id), after = currentFolders.get(id);
-    if (before && !after) {
-      if (before.path) { changedLocalPaths.add(before.path); deletedLocalPaths.push(before.path); }
-    } else if (before && after && (before.path ?? '') !== (after.path ?? '')) {
-      if (before.path) changedLocalPaths.add(before.path);
-      if (after.path) changedLocalPaths.add(after.path);
-    }
-  }
-  if (changedLocalPaths.size && assets) {
-    const assetPaths = [
-      ...assets.writes.map(item => item.path),
-      ...assets.deletes.map(item => item.path),
-      ...Object.keys(assets.placeholders),
-    ];
-    for (const folderPath of changedLocalPaths) {
-      if (assetPaths.some(path => isNestedPath(path, folderPath))) return null;
-    }
-  }
-  const deletedRemotePaths: string[] = [];
-  for (const id of remoteFolderIds) {
-    const before = expectedFolders.get(id), after = mergedFolders.get(id);
-    if (before && !after && before.path) deletedRemotePaths.push(before.path);
-    if (after?.path && deletedLocalPaths.some(deleted => isNestedPath(after.path!, deleted))) return null;
-  }
-  for (const id of localFolderIds) {
-    const after = currentFolders.get(id);
-    if (after?.path && deletedRemotePaths.some(deleted => isNestedPath(after.path!, deleted))) return null;
-  }
-
-  // 以 merged 为底，将 L 中的条目从 current 覆写、新增或删除；插入前将仍匹配本机别名的条目还原为逻辑名，避免 Rust 重建别名表时丢失别名。
-  const folderAliases = current.sync?.localFolderNames;
-  const noteAliases = current.sync?.localNoteNames;
-  const folders: Folder[] = [];
-  const placedFolders = new Set<string>();
-  for (const folder of merged.folders) {
-    if (localFolderIds.has(folder.id)) {
-      const replacement = currentFolders.get(folder.id);
-      if (replacement) { folders.push(logicalFolder(replacement, folderAliases)); placedFolders.add(replacement.id); }
-    } else {
-      folders.push(folder);
-      placedFolders.add(folder.id);
-    }
-  }
-  for (const folder of current.folders) {
-    if (localFolderIds.has(folder.id) && !placedFolders.has(folder.id)) folders.push(logicalFolder(folder, folderAliases));
-  }
-
-  const currentNotes = new Map(current.notes.map(note => [note.id, note]));
-  const notes: Note[] = [];
-  const placedNotes = new Set<string>();
-  for (const note of merged.notes) {
-    if (localNoteIds.has(note.id)) {
-      const replacement = currentNotes.get(note.id);
-      if (replacement) { notes.push(logicalNote(replacement, noteAliases)); placedNotes.add(replacement.id); }
-    } else {
-      notes.push(note);
-      placedNotes.add(note.id);
-    }
-  }
-  const addedLocalNotes = current.notes
-    .filter(note => localNoteIds.has(note.id) && !placedNotes.has(note.id))
-    .map(note => logicalNote(note, noteAliases));
-  if (addedLocalNotes.length) notes.unshift(...addedLocalNotes);
-
-  // 校验同父目录下无同名文件夹（按磁盘大小写不敏感规则比较路径）。
-  const folderKeys = new Set<string>();
-  for (const folder of folders) {
-    const key = folderPathKey(folder);
-    if (folderKeys.has(key)) return null;
-    folderKeys.add(key);
-  }
-
-  const activeId = current.activeId && notes.some(note => note.id === current.activeId && !note.trashed)
-    ? current.activeId
-    : notes.some(note => note.id === merged.activeId) ? merged.activeId : notes[0]?.id ?? '';
-  const next: Library = { version: 1, folders, notes, activeId };
-  return validLibrary(next) ? next : null;
-}
 
 export class Notebook {
   data: Library;
@@ -303,7 +139,6 @@ export class Notebook {
   private loadedOrder: string[] = [];
   onLocalChange?: () => void;
   trashedFolders: readonly string[] = [];
-  onSyncApply?: () => (applied: boolean) => void;
   get server() { return Boolean(this.remote); }
   get isSlim() { return this.slimMode && Boolean(this.disk) && !this.external && !this.remote; }
   /**
@@ -462,23 +297,6 @@ export class Notebook {
     this.touchLoaded(id);
     return loaded;
   }
-  async ensureNotesLoaded(ids?: string[]): Promise<void> {
-    if (!this.disk || this.external || this.remote || !this.slimMode) return;
-    const wanted = ids
-      ? ids.filter(id => this.data.notes.some(note => note.id === id && note.sourceLoaded === false))
-      : this.data.notes.filter(note => note.sourceLoaded === false).map(note => note.id);
-    if (!wanted.length) return;
-    const bodies = await invoke<NoteBodyReply[]>('library_read_notes', { root: this.disk.root, noteIds: ids ? wanted : null });
-    const byId = new Map(bodies.map(item => [item.id, item]));
-    this.data = {
-      ...this.data,
-      notes: this.data.notes.map(note => {
-        const body = byId.get(note.id);
-        return body ? { ...note, source: body.source, updatedAt: body.updatedAt, readOnly: body.readOnly, byteLen: body.byteLen, sourceLoaded: true } : note;
-      }),
-    };
-    if (ids) for (const id of wanted) this.touchLoaded(id);
-  }
   async searchNoteIds(query: string, folderId?: string | null, trashed?: boolean): Promise<Set<string> | null> {
     if (!this.isSlim || !this.disk) return null;
     const trimmed = query.trim();
@@ -540,15 +358,15 @@ export class Notebook {
   private run<T>(action: () => Promise<T>): Promise<T> {
     const operation = this.pending.then(action); this.pending = operation.catch(() => undefined); return operation;
   }
-  private async commit(next: Library, intent = 'edit', assets?: AssetSync) {
+  private async commit(next: Library, intent = 'edit') {
     if (this.loadError) throw new Error('笔记库读取失败，未覆盖原有数据');
-    const changed = intent !== 'sync' && (next.notes !== this.data.notes || next.folders !== this.data.folders);
+    const changed = next.notes !== this.data.notes || next.folders !== this.data.folders;
     if (this.remote) {
       const snapshot = await this.remote.commit(this.data, next, intent);
       if (snapshot) this.adoptServer(snapshot, next.activeId); else this.data = next;
     }
     else if (this.disk) {
-      const args: Record<string, unknown> = { next, intent, revision: this.disk.revision, ...(assets ? { assets } : {}) };
+      const args: Record<string, unknown> = { next, intent, revision: this.disk.revision };
       if (!this.external && this.slimMode) { args.slim = true; args.loadedIds = this.loadedOrder; }
       this.adopt(await invoke(this.external ? 'workspace_commit' : 'library_commit', args), this.noteWindow ? next.activeId : undefined);
       if (this.unsavedActive === next.activeId) this.unsavedActive = undefined;
@@ -614,22 +432,6 @@ export class Notebook {
       if (error.code === 'failure') throw new Error(error.message);
     }
     throw error;
-  }); }
-  saveDraftAfterSync(note: Note, source: string, applied?: Note) { return this.run(async () => {
-    const current = this.data.notes.find(entry => entry.id === note.id);
-    if (current?.readOnly) throw new Error('文件内容损坏或不可读，已阻止覆盖');
-    if (current?.source === source && !current.trashed) return;
-    const now = Date.now();
-    const folderId = current?.folderId ?? this.data.folders.find(folder => folder.id === note.folderId)?.id ?? this.data.folders[0]!.id;
-    const recovered = { ...(current ?? note), folderId, source, updatedAt: now, trashed: false };
-    const notes = current
-      ? this.data.notes.map(entry => entry.id === note.id ? recovered : entry)
-      : [...this.data.notes, recovered];
-    if (current && current.source === applied?.source && current.source !== source && current.source !== note.source) {
-      notes.push({ id: crypto.randomUUID(), folderId, source: current.source, createdAt: now, updatedAt: now,
-        title: `${noteTitle(current).slice(0, 145)}（冲突副本）`, conflictOf: current.id });
-    }
-    await this.commit({ ...this.data, notes, activeId: note.id });
   }); }
   select(id: string) {
     if (this.disk && !this.external && !this.noteWindow && !this.loadError) {
@@ -962,29 +764,9 @@ export class Notebook {
     const now = Date.now(), copy: Note = { id: crypto.randomUUID(), folderId: note.folderId, title, source: note.source, createdAt: now, updatedAt: now };
     await this.commit({ ...this.data, notes: [copy, ...this.data.notes], activeId: copy.id }, this.disk || this.remote ? `duplicate:${id}` : 'duplicate');
   }); }
-  async readSyncAssets(): Promise<AssetStat[]> {
-    if (this.external) throw new Error('外部文件不在 S3 同步范围内');
-    if (this.remote) throw new Error('Web 使用服务器笔记库，S3 同步请在桌面端操作');
-    if (!this.disk) return [];
-    return invoke('library_sync_assets', { root: this.disk.root, revision: this.disk.revision });
-  }
   async readAssetPlaceholders(): Promise<AssetPlaceholders> {
     if (!this.disk) return {};
     return invoke('library_asset_placeholders', { root: this.disk.root, revision: this.disk.revision });
-  }
-  async readAsset(asset: AssetStat, location: { root: string | undefined }): Promise<Uint8Array> {
-    const bytes = await invoke<ArrayBuffer | number[]>('library_read_asset', { root: location.root, asset });
-    return new Uint8Array(bytes);
-  }
-  stageAsset(batch: string, bytes: Uint8Array, location: { root: string | undefined }): Promise<StagedAsset> {
-    return invoke('library_stage_asset', { root: location.root, batch, encoded: encodeAsset(bytes) });
-  }
-  async readStagedAsset(batch: string, asset: StagedAsset): Promise<Uint8Array> {
-    const bytes = await invoke<ArrayBuffer | number[]>('library_read_staged_asset', { batch, asset });
-    return new Uint8Array(bytes);
-  }
-  releaseAssetStage(batch: string): Promise<void> {
-    return invoke('library_release_asset_stage', { batch });
   }
   materializeAsset(root: string, path: string, hash: string, bytes: Uint8Array) { return this.run(async () => {
     if (!this.disk || this.external || this.disk.root !== root) throw new Error('笔记库已切换，请重新下载附件');
@@ -995,52 +777,6 @@ export class Notebook {
   removeAssetPlaceholder(root: string, path: string, hash: string) { return this.run(async () => {
     if (!this.disk || this.external || this.disk.root !== root) throw new Error('笔记库已切换');
     this.adopt(await invoke<FileSnapshot>('library_delete_asset_placeholder', { root, revision: this.disk.revision, path, hash }));
-  }); }
-  commitSync(library: Library, checkpoint: Checkpoint, expected: Library, assets?: AssetSync,
-    location = { root: this.root, revision: this.revision }, published?: State, ready = true) { return this.run(async () => {
-    if (this.external) throw new Error('外部文件不在 S3 同步范围内');
-    if (this.remote) throw new Error('Web 使用服务器笔记库，S3 同步请在桌面端操作');
-    if (this.root !== location.root) throw new SyncSnapshotChanged();
-    const current = this.data;
-    const recordPublished = async () => {
-      // Record what this device published without acknowledging remote changes it has yet to apply.
-      if (published && JSON.stringify(current.sync) === JSON.stringify(expected.sync)) {
-        const previous = current.sync?.target === checkpoint.target ? current.sync : undefined;
-        await this.commit({ ...current, sync: { ...(previous ?? { version: 1, target: checkpoint.target, cloudBinding: checkpoint.cloudBinding }), state: published } });
-      }
-    };
-    if (!ready) {
-      await recordPublished();
-      throw new Error('当前输入尚未保存，已保留本机内容，请完成输入后再次同步');
-    }
-    const unchanged = JSON.stringify({ ...current, activeId: expected.activeId }) === JSON.stringify(expected);
-    let base: Library;
-    if (unchanged) {
-      const activeId = current.activeId !== expected.activeId && library.notes.some(note => note.id === current.activeId && !note.trashed)
-        ? current.activeId : library.activeId;
-      base = { ...library, activeId };
-    } else {
-      const rebased = mergeConcurrentSync(expected, current, library, assets);
-      if (!rebased) {
-        await recordPublished();
-        throw new SyncSnapshotChanged();
-      }
-      base = rebased;
-    }
-    const next = { ...base, sync: checkpoint };
-    if (!validLibrary(next)) throw new Error('同步结果格式无效，未覆盖本机笔记');
-    const finish = this.onSyncApply?.();
-    let applied = false;
-    try {
-      await this.commit(next, 'sync', assets);
-      applied = true;
-    } catch (error) {
-      if (error === assetConflictError || (error instanceof Error && error.message === assetConflictError)) {
-        await recordPublished();
-        throw new SyncSnapshotChanged();
-      }
-      throw error;
-    } finally { finish?.(applied); }
   }); }
   importFiles(directory = false) { return this.run(async () => {
     const revision = this.disk?.revision;

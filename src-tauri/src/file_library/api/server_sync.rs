@@ -105,9 +105,19 @@ impl sync_engine::adapter::LibraryStore for ServiceStore {
     ) -> std::result::Result<(), String> {
         let mut guard = self.0.store.lock().map_err(|e| e.to_string())?;
         if guard.root != root || guard.revision != expected_revision {
-            return Err("同步期间本机笔记发生变化，已保留新内容，请再次同步".into());
+            return Err(sync_engine::adapter::SNAPSHOT_CHANGED.into());
         }
         guard.commit_bytes(merged, "sync", &HashMap::new(), Some(asset_sync))
+    }
+
+    fn record_sync_state(
+        &self,
+        root: &Path,
+        expected: Option<&serde_json::Value>,
+        next: serde_json::Value,
+    ) -> std::result::Result<(), String> {
+        let mut guard = self.0.store.lock().map_err(|e| e.to_string())?;
+        guard.record_sync_state(root, expected, next)
     }
 
     fn materialize_placeholder(

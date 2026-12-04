@@ -49,7 +49,6 @@ pub fn run() {
         .manage(sync_http::SyncHttp::default())
         .manage(client_account::ClientAccount::default())
         .manage(file_library::FileLibrary::default())
-        .manage(file_library::assets::AssetStage::default())
         .manage(file_library::workspace::Workspace::default())
         .manage(ExitPermit(std::sync::atomic::AtomicBool::new(false)));
     #[cfg(target_os = "ios")]
@@ -174,14 +173,9 @@ pub fn run() {
             file_library::history::library_note_versions,
             file_library::history::library_note_version,
             file_library::history::library_restore_note_version,
-            file_library::assets::library_sync_assets,
             file_library::assets::library_asset_placeholders,
             file_library::assets::library_materialize_asset,
             file_library::assets::library_delete_asset_placeholder,
-            file_library::assets::library_read_asset,
-            file_library::assets::library_stage_asset,
-            file_library::assets::library_read_staged_asset,
-            file_library::assets::library_release_asset_stage,
             file_library::storage_usage::library_storage_usage,
             file_library::attachments::attachment_import,
             file_library::attachments::attachment_import_remote,

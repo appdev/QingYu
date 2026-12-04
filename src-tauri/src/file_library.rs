@@ -1568,6 +1568,21 @@ impl DiskLibrary {
     pub fn commit(&mut self, next: Library, intent: &str) -> Result<()> {
         self.commit_bytes(next, intent, &HashMap::new(), None)
     }
+    /// 远端已经发布、本地结果却没能落盘时，只更新同步记录，笔记和附件保持原样。
+    /// 同步记录在这期间被改过（换了库、另一次同步已经提交）就不写。
+    pub(crate) fn record_sync_state(
+        &mut self,
+        root: &Path,
+        expected: Option<&serde_json::Value>,
+        next: serde_json::Value,
+    ) -> Result<()> {
+        if self.root != root || self.data.sync.as_ref() != expected {
+            return Ok(());
+        }
+        let mut library = self.data.clone();
+        library.sync = Some(next);
+        self.commit(library, "sync-state")
+    }
 
     fn check_note_bytes(&self, note: &Note) -> std::result::Result<(), NoteSaveError> {
         let bytes = self.bytes.get(&note.id).ok_or("文件不可读，未覆盖原文件")?;
@@ -2573,7 +2588,6 @@ pub async fn library_commit(
     next: summary::CommitLibrary,
     revision: u64,
     intent: String,
-    assets: Option<assets::AssetSync>,
     slim: Option<bool>,
     loaded_ids: Option<Vec<String>>,
 ) -> Result<SnapshotReply> {
@@ -2591,7 +2605,6 @@ pub async fn library_commit(
     if note_window {
         if hydrated.folders != store.data.folders
             || hydrated.sync != store.data.sync
-            || assets.is_some()
             || !(matches!(intent.as_str(), "edit" | "create" | "title-edit")
                 || intent.starts_with("duplicate:"))
         {
@@ -2599,7 +2612,7 @@ pub async fn library_commit(
         }
         hydrated.active_id.clone_from(&store.data.active_id);
     }
-    store.commit_bytes(hydrated, &intent, &HashMap::new(), assets.as_ref())?;
+    store.commit_bytes(hydrated, &intent, &HashMap::new(), None)?;
     let root = store.root.to_string_lossy().into_owned();
     let reply = if slim.unwrap_or(false) {
         let keep: HashSet<String> = loaded_ids.unwrap_or_default().into_iter().collect();

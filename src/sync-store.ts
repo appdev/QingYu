@@ -51,32 +51,6 @@ export function normalizeSettings(settings: S3Connection): S3Config {
 export function syncTargetIdentity(settings: S3Connection) {
   return core.createS3Adapter(normalizeTarget(settings)).identity();
 }
-export async function testS3Connection(settings: S3Connection) {
-  const config = normalizeSettings(settings), sign = core.createS3Signer(config);
-  const key = `${config.prefix}/.connection-test/${crypto.randomUUID()}`;
-  const bytes = core.randomBytes(32), body = bytes.slice().buffer as ArrayBuffer;
-  async function request(method: string, headers: Record<string, string> = {}, content?: ArrayBuffer) {
-    const signed = await sign({ method, key, headers, body: content ? new Uint8Array(content) : undefined });
-    return core.requestUrl({ ...signed, method, body: content });
-  }
-  function check(reply: core.Response, operation: string) {
-    if (reply.status < 200 || reply.status >= 300) throw new Error(`${operation}失败（HTTP ${reply.status}）\n${reply.text.slice(0, 4096)}`.trim());
-  }
-  const failures: unknown[] = [];
-  try {
-    check(await request('PUT', { 'If-None-Match': '*' }, body), '写入测试');
-    const read = await request('GET'); check(read, '读取测试');
-    if (await core.sha256Hex(new Uint8Array(read.arrayBuffer)) !== await core.sha256Hex(bytes)) throw new Error('读取测试失败：返回内容与写入内容不一致');
-    const etag = Object.entries(read.headers).find(([name]) => name.toLowerCase() === 'etag')?.[1];
-    if (!etag) throw new Error('连接测试失败：服务未返回 ETag，无法安全同步');
-    const rejected = await request('PUT', { 'If-Match': '"qingyu-stale-test"' }, body);
-    if (rejected.status !== 412) throw new Error(`条件写入测试失败：预期 HTTP 412，实际 HTTP ${rejected.status}\n${rejected.text.slice(0, 4096)}`.trim());
-    check(await request('PUT', { 'If-Match': etag }, body), '条件写入测试');
-  } catch (error) { failures.push(error); }
-  try { check(await request('DELETE'), '清理测试文件'); }
-  catch (error) { failures.push(error); }
-  if (failures.length) throw new Error(failures.map(error => error instanceof Error ? error.message : String(error)).join('\n'));
-}
 export function withCloudCredentials(grant: S3Grant, refresh: (rejectedKey?: string) => Promise<S3Grant>, writes?: CloudWrites): S3Connection {
   const cloud = grant.protocolVersion === 2 && writes ? {
     ...writes, configVersion: grant.configVersion, repository: grant.repository, prefix: grant.prefix, storageGeneration: grant.storageGeneration,
@@ -190,13 +164,9 @@ export async function putSyncObject(config: S3Config, path: string, body: Uint8A
   return true;
 }
 
-const chunkKeys = new WeakMap<CryptoKey, CryptoKey>();
-export async function importSyncKey(raw: Uint8Array) {
-  const key = await core.importAesKey(raw);
-  chunkKeys.set(key, await core.deriveChunkIds(raw));
-  return key;
+export function importSyncKey(raw: Uint8Array) {
+  return core.importAesKey(raw);
 }
-export function syncChunkIds(key: CryptoKey) { return chunkKeys.get(key); }
 export async function openKey(store: core.Storage) {
   const path = 'qingyu-key.json';
   let bytes = await store.get(path);

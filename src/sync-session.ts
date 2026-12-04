@@ -278,7 +278,8 @@ export function createSyncSession(book: Notebook, refresh: () => void, prepare: 
         await load();
         if (syncMode(config) !== (accountId ? 'cloud' : 's3')) throw new Error(accountId ? '请先切换至轻羽云存储' : '请先切换至 S3 同步');
         if (!('__TAURI_INTERNALS__' in window)) throw new Error('请在应用中使用 S3 同步');
-        if (!await prepare()) throw new Error('当前输入尚未保存，请完成输入后再次同步');
+        // 输入法还没上屏或保存没写完，和同步途中又改了笔记一样，等一会儿再来，不算失败。
+        if (!await prepare()) throw new SyncSnapshotChanged();
         const previous = config;
         if (!accountId) {
           connection = profile(settings);
@@ -328,7 +329,7 @@ export function createSyncSession(book: Notebook, refresh: () => void, prepare: 
           message: result.notice ?? `同步完成：${result.notes} 篇笔记、${result.folders} 个文件夹、${result.assets ?? 0} 个附件${result.conflicts ? '，冲突已保留双方' : ''}` });
       } catch (error) {
         if (error instanceof SyncSnapshotChanged) {
-          publish({ message: autoSyncEnabled?.(accountId) ? '本地内容已更新，稍后自动重新同步' : '本地内容已更新，请再次同步' });
+          publish({ message: autoSyncEnabled?.(accountId) ? '正在编辑，稍后自动同步' : '笔记刚有改动，请再同步一次' });
           throw error;
         }
         const rawError = redact(error, connection);

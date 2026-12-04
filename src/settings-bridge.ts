@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { interfaceLanguage, mobile, native, preferences, type Preferences } from './preferences';
 import { workflowText, type WorkflowMessage } from './ui-language';
 import type { SyncClient, SyncStatus } from './sync-session';
+import { SyncSnapshotChanged } from './notebook';
 import type { S3Settings } from './sync-store';
 import type { PasswordAction, PasswordInfo } from './sync-password';
 
@@ -78,9 +79,12 @@ export async function hostSync(client: SyncClient) {
         } else if (action === 'save') await client.save(config); else if (action === 'test') await client.test(config); else await client.run(config, accountId);
       }
     } catch (error) {
-      reply.error = error instanceof Error ? error.message : '同步未完成';
-      const rawError = error instanceof Error ? (error as Error & { rawError?: unknown }).rawError : undefined;
-      if (typeof rawError === 'string') reply.rawError = rawError;
+      // 同步途中笔记又有改动不算失败，同步状态里已经有提示，设置页不再报错。
+      if (!(error instanceof SyncSnapshotChanged)) {
+        reply.error = error instanceof Error ? error.message : '同步未完成';
+        const rawError = error instanceof Error ? (error as Error & { rawError?: unknown }).rawError : undefined;
+        if (typeof rawError === 'string') reply.rawError = rawError;
+      }
     }
     await emitTo('settings', 'settings-sync-reply', reply);
   }, { target: 'main' });

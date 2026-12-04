@@ -1336,7 +1336,7 @@ fn sync_commit_keeps_local_note_and_folder_aliases_after_concurrent_edits() {
         .save_note_body(&at, "n2", "第二篇旧正文", "第二篇新正文".into(), "edit")
         .unwrap();
 
-    // 合并后的 sync 提交：n2 与 f2 均保留逻辑名（由 mergeConcurrentSync 还原），next.sync 为不含别名表的 checkpoint。
+    // 合并后的 sync 提交：n2 与 f2 均保留逻辑名（同步引擎按别名还原），next.sync 为不含别名表的 checkpoint。
     let mut next = store.data.clone();
     let f2 = next.folders.iter_mut().find(|f| f.id == "f2").unwrap();
     f2.name = "项目".into();

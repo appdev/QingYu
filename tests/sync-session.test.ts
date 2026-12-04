@@ -103,7 +103,7 @@ it('serializes simultaneous requests before asynchronous editor flushing and rec
   await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
   await expect(session.save({ ...config, mode: 'cloud' })).rejects.toThrow('结束后可以切换');
   await expect(session.run(config)).rejects.toThrow('正在进行'); finish(false);
-  await expect(first).rejects.toThrow('当前输入尚未保存'); expect(states.at(-1)?.busy).toBe(false); expect(invoke).not.toHaveBeenCalledWith('sync_engine_run', expect.anything());
+  await expect(first).rejects.toBeInstanceOf(SyncSnapshotChanged); expect(states.at(-1)?.busy).toBe(false); expect(states.at(-1)?.error).toBe(false); expect(invoke).not.toHaveBeenCalledWith('sync_engine_run', expect.anything());
 });
 it('flushes the editor before Rust sync and removes credentials from error messages', async () => {
   persisted = config;
@@ -174,13 +174,13 @@ it('reports distinct SyncSnapshotChanged notices depending on whether auto-sync 
   const autoSession = createSyncSession({} as Notebook, vi.fn(), () => true, false, undefined, () => true);
   autoSession.subscribe(state => autoStates.push(state));
   await expect(autoSession.run(config)).rejects.toBeInstanceOf(SyncSnapshotChanged);
-  expect(autoStates.at(-1)?.message).toBe('本地内容已更新，稍后自动重新同步');
+  expect(autoStates.at(-1)?.message).toBe('正在编辑，稍后自动同步');
   expect(autoStates.at(-1)?.error).toBe(false);
 
   const manualStates: SyncStatus[] = [];
   const manualSession = createSyncSession({} as Notebook, vi.fn(), () => true, false, undefined, () => false);
   manualSession.subscribe(state => manualStates.push(state));
   await expect(manualSession.run(config)).rejects.toBeInstanceOf(SyncSnapshotChanged);
-  expect(manualStates.at(-1)?.message).toBe('本地内容已更新，请再次同步');
+  expect(manualStates.at(-1)?.message).toBe('笔记刚有改动，请再同步一次');
   expect(manualStates.at(-1)?.error).toBe(false);
 });

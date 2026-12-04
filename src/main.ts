@@ -115,8 +115,6 @@ else if (serverLibrary) {
 let sidebar: ReturnType<typeof createSidebar> | undefined;
 let showingNote = Boolean(notebook.current) && !(noteWindow && notebook.loadError);
 let displayedNoteId = showingNote ? notebook.current.id : undefined;
-let syncApply: Promise<void> | undefined;
-let draftDuringSync: { previous: Note; applied?: Note } | undefined;
 let linkLibrary = notebook.data;
 const availableNoteLinks = new Map<string, boolean>();
 function noteLinkExists(target: string) {
@@ -135,34 +133,6 @@ $('#sync-button').onclick = async () => {
   try { await showSettings('sync'); }
   catch { setStatus('无法打开同步设置，本机笔记仍保留', true); }
 };
-notebook.onSyncApply = () => {
-  const previous = notebook.current;
-  let release!: () => void;
-  syncApply = new Promise(resolve => { release = resolve; });
-  return applied => {
-    try { if (applied) refreshAfterSync(previous); }
-    finally { syncApply = undefined; release(); }
-  };
-};
-function refreshAfterSync(previous: Note | undefined) {
-  if (previous && displayedNoteId === previous.id) {
-    const current = notebook.current;
-    if (previous.id !== current?.id || previous.source !== current.source || previous.readOnly !== current.readOnly || previous.trashed !== current.trashed) {
-      if (richEditor.composing || sourceForSave() !== editorSource(previous.source)) {
-        draftDuringSync = { previous, applied: notebook.data.notes.find(note => note.id === previous.id) };
-      } else {
-        showCurrentNote(Boolean(current));
-      }
-    } else {
-      refreshTitle();
-      updateShareMarker();
-      richEditor.refreshNoteLinks();
-    }
-  } else if (!previous && !displayedNoteId && notebook.current) {
-    showCurrentNote(true);
-  }
-  sidebar?.refresh();
-}
 const syncSession = createSyncSession(notebook, () => { setStatus('笔记库同步完成'); trackEvent('feature.sync.completed'); }, () => {
   if (notebook.loadError) throw new Error('笔记目录尚未读取成功，请先恢复目录访问或更改笔记位置');
   if (document.body.dataset.libraryBusy === 'true') throw new Error('笔记位置正在更改，请稍后同步');
@@ -437,7 +407,7 @@ const editorSource = (source: string) => source.replace(/\r\n?/g, '\n');
 
 function refreshTitle(force = false, resolvedDraftTitle?: string) {
   if ($('#app-shell').dataset.view === 'memos') return;
-  const note = displayedNoteId === notebook.current?.id ? notebook.current : draftDuringSync?.previous;
+  const note = displayedNoteId === notebook.current?.id ? notebook.current : undefined;
   if (force || !$('#rename-note')) {
     const title = resolvedDraftTitle !== undefined ? resolvedDraftTitle : draftTitle();
     noteTitleEl.textContent = showingNote && note ? (title || (note.title ?? '未命名')) : uiText('noSelection');
@@ -450,6 +420,11 @@ function stageServerDraft() {
   if (!showingNote || displayedNoteId !== notebook.current?.id) return true;
   try { notebook.stageDraft(sourceForSave()); return true; }
   catch { setStatus('本地草稿备份失败，请保持页面打开并等待服务器保存', true); return false; }
+}
+/** 自动同步先让一让：页面被遮住、笔记库没读好、正在改库位置，或者输入法还没上屏。 */
+function autoSyncBlocked() {
+  return document.body.inert || notebook.loadError || document.body.dataset.libraryBusy === 'true'
+    || richEditor.composing || document.querySelector<HTMLInputElement>('#rename-note')?.dataset.composing === 'true';
 }
 function saveDraft(includeTitle = false, forceFilename = false) {
   // 切换笔记、离开页面前先把还没写的本地备份补上，别让它落到下一篇笔记头上。
@@ -487,7 +462,6 @@ async function persistDraft(includeTitle: boolean, forceFilename = false): Promi
     // A note click can reach the save queue before the editor's blur handler finishes.
     await new Promise<void>(resolve => setTimeout(resolve, 0));
   }
-  if (syncApply) await syncApply;
   if (documentWindow && notebook.loadError) return true;
   if (!showingNote) return true;
   if (!includeTitle && document.body.dataset.libraryBusy === 'true') {
@@ -497,8 +471,7 @@ async function persistDraft(includeTitle: boolean, forceFilename = false): Promi
   clearTimeout(saveTimer);
   saveTimer = undefined;
   const source = sourceForSave();
-  const recovered = draftDuringSync?.previous.id === displayedNoteId ? draftDuringSync : undefined;
-  const note = notebook.data.notes.find(entry => entry.id === displayedNoteId) ?? recovered?.previous;
+  const note = notebook.data.notes.find(entry => entry.id === displayedNoteId);
   if (!note) return true;
   const titleInput = includeTitle ? document.querySelector<HTMLInputElement>('#rename-note') : null;
   if (titleInput?.dataset.composing === 'true') return false;
@@ -509,15 +482,7 @@ async function persistDraft(includeTitle: boolean, forceFilename = false): Promi
   // CodeMirror normalizes line endings internally; viewing a CRLF draft is not an edit.
   const changed = editorSource(stored) !== source;
   try {
-    if (recovered) {
-      if (source !== editorSource(recovered.previous.source)) await notebook.saveDraftAfterSync(recovered.previous, source, recovered.applied);
-      else if (displayedNoteId === recovered.previous.id) showCurrentNote(Boolean(notebook.current));
-      if (draftDuringSync === recovered) draftDuringSync = undefined;
-      const restored = notebook.current;
-      if (confirmFilename && restored?.id === note.id) {
-        await notebook.save(restored.source, restored.id, restored.source, true);
-      }
-    } else await notebook.save(changed ? source : stored, note.id, syncBusy && changed && !note.trashed ? stored : undefined, confirmFilename);
+    await notebook.save(changed ? source : stored, note.id, syncBusy && changed && !note.trashed ? stored : undefined, confirmFilename);
     if (titleInput?.isConnected && titleInput.dataset.noteId) {
       if (titleValue?.trim()) await notebook.renameNote(titleInput.dataset.noteId, titleValue);
       if (titleInput.value !== titleValue) return persistDraft(includeTitle, forceFilename);
@@ -540,7 +505,6 @@ async function persistDraft(includeTitle: boolean, forceFilename = false): Promi
     if (confirmFilename) sidebar?.refresh(); else if (changed) sidebar?.noteSaved(note.id);
     return true;
   } catch (error) {
-    if (!recovered && draftDuringSync?.previous.id === displayedNoteId && displayedNoteId === note.id) return persistDraft(includeTitle, forceFilename);
     setStatus(error instanceof Error ? error.message : typeof error === 'string' ? error : '笔记保存失败，暂不能切换；请复制原文备份', true);
     return false;
   }
@@ -1530,7 +1494,7 @@ if (serverLibrary && !notebook.loadError) {
   });
   // 和 App 一样，删除、移动、编辑等本地改动后同步一次；定时同步在部署端
   const webSyncClient = createServerSyncClient();
-  const webSync = startAutoSync(webSyncClient, () => document.body.inert || notebook.loadError || document.body.dataset.libraryBusy === 'true',
+  const webSync = startAutoSync(webSyncClient, autoSyncBlocked,
     message => setStatus(message, true), mobile, preferences, false);
   notebook.onLocalChange = webSync.changed;
   // 和 App 一样，登录轻羽账号后为这个账号开启云存储自动同步
@@ -1598,7 +1562,7 @@ if ('__TAURI_INTERNALS__' in window) {
   }
   if (!documentWindow) {
     await connectCloudAutoSync(syncSession, preferences, async () => { await autoSync?.sync(); }, message => setStatus(message, true)).catch(() => setStatus('无法监听账号同步状态', true));
-    autoSync = startAutoSync(syncSession, () => document.body.inert || notebook.loadError || document.body.dataset.libraryBusy === 'true', message => setStatus(message, true), mobile, preferences);
+    autoSync = startAutoSync(syncSession, autoSyncBlocked, message => setStatus(message, true), mobile, preferences);
     notebook.onLocalChange = autoSync.changed;
     if (mobile) {
       const shareInbox = connectShareInbox({

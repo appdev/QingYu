@@ -345,93 +345,6 @@ pub async fn library_delete_asset_placeholder(
 }
 
 #[cfg(feature = "app")]
-#[tauri::command]
-pub async fn library_sync_assets(
-    window: tauri::WebviewWindow,
-    state: State<'_, FileLibrary>,
-    root: String,
-    revision: u64,
-) -> Result<Vec<AssetStat>> {
-    if window.label() != "main" {
-        return Err("不允许的附件同步窗口".into());
-    }
-    let lock = state.0.lock().map_err(error)?;
-    let store = lock.as_ref().ok_or("请先打开笔记库")?;
-    if store.root.to_string_lossy() != root || store.revision != revision {
-        return Err("笔记位置或版本已变化，请重新同步".into());
-    }
-    scan_assets(&store.root)
-}
-
-#[cfg(feature = "app")]
-#[tauri::command]
-pub async fn library_read_asset(
-    window: tauri::WebviewWindow,
-    state: State<'_, FileLibrary>,
-    root: String,
-    asset: AssetStat,
-) -> Result<tauri::ipc::Response> {
-    if window.label() != "main" {
-        return Err("不允许的附件同步窗口".into());
-    }
-    let lock = state.0.lock().map_err(error)?;
-    let store = lock.as_ref().ok_or("请先打开笔记库")?;
-    if store.root.to_string_lossy() != root {
-        return Err("笔记位置或版本已变化，请重新同步".into());
-    }
-    Ok(tauri::ipc::Response::new(read_asset(&store.root, &asset)?))
-}
-
-#[cfg(feature = "app")]
-#[derive(Default)]
-pub struct AssetStage(Mutex<Option<StageSession>>);
-
-#[cfg(feature = "app")]
-struct StageSession {
-    batch: String,
-    root: PathBuf,
-    files: StageFiles,
-    _lock: FileLock,
-}
-
-#[cfg(feature = "app")]
-#[tauri::command]
-pub async fn library_stage_asset(
-    window: tauri::WebviewWindow,
-    state: State<'_, FileLibrary>,
-    staging: State<'_, AssetStage>,
-    root: String,
-    batch: String,
-    encoded: String,
-) -> Result<StagedAsset> {
-    if window.label() != "main" || Uuid::parse_str(&batch).is_err() {
-        return Err("附件暂存请求无效".into());
-    }
-    let bytes = decode_asset(encoded)?;
-    let lock = state.0.lock().map_err(error)?;
-    let store = lock.as_ref().ok_or("请先打开笔记库")?;
-    if store.root.to_string_lossy() != root {
-        return Err("笔记位置或版本已变化，请重新同步".into());
-    }
-    let mut active = staging.0.lock().map_err(error)?;
-    if active.is_none() {
-        let lock = transaction::stage_lock(&store.root)?;
-        let lock = try_lock(lock).map_err(|_| "笔记库正在暂存其他同步附件，请稍后重试")?;
-        *active = Some(StageSession {
-            batch: batch.clone(),
-            root: store.root.clone(),
-            files: StageFiles::new(&store.root),
-            _lock: lock,
-        });
-    }
-    let session = active.as_mut().ok_or("附件暂存会话不存在")?;
-    if session.batch != batch || session.root != store.root {
-        return Err("笔记库正在暂存其他同步附件，请稍后重试".into());
-    }
-    session.files.write(&bytes)
-}
-
-#[cfg(feature = "app")]
 fn decode_asset(encoded: String) -> Result<Vec<u8>> {
     use base64::Engine;
     if encoded.len() > MAX_FILE.div_ceil(3) * 4 {
@@ -444,45 +357,6 @@ fn decode_asset(encoded: String) -> Result<Vec<u8>> {
         return Err("附件超过 64 MiB".into());
     }
     Ok(bytes)
-}
-
-#[cfg(feature = "app")]
-#[tauri::command]
-pub async fn library_read_staged_asset(
-    window: tauri::WebviewWindow,
-    staging: State<'_, AssetStage>,
-    batch: String,
-    asset: StagedAsset,
-) -> Result<tauri::ipc::Response> {
-    if window.label() != "main" {
-        return Err("不允许的附件同步窗口".into());
-    }
-    let active = staging.0.lock().map_err(error)?;
-    let session = active
-        .as_ref()
-        .filter(|session| session.batch == batch)
-        .ok_or("附件暂存会话已结束")?;
-    Ok(tauri::ipc::Response::new(asset.read(&session.root)?))
-}
-
-#[cfg(feature = "app")]
-#[tauri::command]
-pub async fn library_release_asset_stage(
-    window: tauri::WebviewWindow,
-    staging: State<'_, AssetStage>,
-    batch: String,
-) -> Result<()> {
-    if window.label() != "main" {
-        return Err("不允许的附件同步窗口".into());
-    }
-    let mut active = staging.0.lock().map_err(error)?;
-    if active
-        .as_ref()
-        .is_some_and(|session| session.batch == batch)
-    {
-        active.take();
-    }
-    Ok(())
 }
 
 #[cfg(test)]

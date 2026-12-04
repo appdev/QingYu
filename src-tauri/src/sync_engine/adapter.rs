@@ -30,6 +30,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+/// 前端靠这句话识别"同步途中本机又改了笔记"，改动时两边一起改。
+pub const SNAPSHOT_CHANGED: &str = "同步期间本机笔记发生变化，已保留新内容，请再次同步";
+
 /// 抽象笔记库锁容器：同时适配服务端 `Arc<Mutex<DiskLibrary>>` 和桌面端 `Arc<Mutex<Option<DiskLibrary>>>`。
 pub trait LibraryStore: Send + Sync {
     fn snapshot_for_sync(
@@ -41,6 +44,13 @@ pub trait LibraryStore: Send + Sync {
         expected_revision: u64,
         merged: Library,
         asset_sync: &AssetSync,
+    ) -> Result<(), String>;
+    /// 只写同步记录，笔记不动。同步记录已被别处改过时什么也不做。
+    fn record_sync_state(
+        &self,
+        root: &Path,
+        expected: Option<&serde_json::Value>,
+        next: serde_json::Value,
     ) -> Result<(), String>;
     fn materialize_placeholder(
         &self,
@@ -80,9 +90,20 @@ impl LibraryStore for Arc<Mutex<Option<DiskLibrary>>> {
         let mut guard = self.lock().map_err(|e| e.to_string())?;
         let disk = guard.as_mut().ok_or("笔记库已关闭")?;
         if disk.root != root || disk.revision != expected_revision {
-            return Err("同步期间本机笔记发生变化，已保留新内容，请再次同步".into());
+            return Err(SNAPSHOT_CHANGED.into());
         }
         disk.commit_bytes(merged, "sync", &HashMap::new(), Some(asset_sync))
+    }
+
+    fn record_sync_state(
+        &self,
+        root: &Path,
+        expected: Option<&serde_json::Value>,
+        next: serde_json::Value,
+    ) -> Result<(), String> {
+        let mut guard = self.lock().map_err(|e| e.to_string())?;
+        let disk = guard.as_mut().ok_or("笔记库已关闭")?;
+        disk.record_sync_state(root, expected, next)
     }
 
     fn materialize_placeholder(
@@ -125,9 +146,19 @@ impl LibraryStore for Arc<Mutex<DiskLibrary>> {
     ) -> Result<(), String> {
         let mut guard = self.lock().map_err(|e| e.to_string())?;
         if guard.root != root || guard.revision != expected_revision {
-            return Err("同步期间本机笔记发生变化，已保留新内容，请再次同步".into());
+            return Err(SNAPSHOT_CHANGED.into());
         }
         guard.commit_bytes(merged, "sync", &HashMap::new(), Some(asset_sync))
+    }
+
+    fn record_sync_state(
+        &self,
+        root: &Path,
+        expected: Option<&serde_json::Value>,
+        next: serde_json::Value,
+    ) -> Result<(), String> {
+        let mut guard = self.lock().map_err(|e| e.to_string())?;
+        guard.record_sync_state(root, expected, next)
     }
 
     fn materialize_placeholder(
@@ -704,61 +735,7 @@ async fn sync_library_once<
     let mut state = saved_state.clone().unwrap_or_else(SyncState::fresh);
 
     // 2. 构建虚拟文件表
-    let mut files: BTreeMap<String, VirtualFile> = BTreeMap::new();
-    let mut local_folders: HashMap<String, Vec<u8>> = HashMap::new();
-    let folder_aliases = previous.as_ref().and_then(|p| p.local_folder_names.as_ref());
-    let note_aliases = previous.as_ref().and_then(|p| p.local_note_names.as_ref());
-
-    for folder in &library.folders {
-        let mut logical = folder.clone();
-        if let Some(alias) = folder_aliases.and_then(|m| m.get(&folder.id)) {
-            if alias.local_name == folder.name && alias.local_path == folder.path {
-                logical.name = alias.name.clone();
-                logical.path = alias.path.clone().unwrap_or_default();
-            }
-        }
-        let bytes = serde_json::to_vec(&logical).map_err(|e| e.to_string())?;
-        let fp = folder_path(&folder.id);
-        local_folders.insert(fp.clone(), bytes.clone());
-        files.insert(
-            fp,
-            VirtualFile {
-                size: bytes.len() as u64,
-                mtime: 1.0,
-                content: VirtualContent::Bytes(bytes),
-            },
-        );
-    }
-
-    for note in &library.notes {
-        let mut meta = NoteMeta::from_note(note);
-        if let Some(alias) = note_aliases.and_then(|m| m.get(&note.id)) {
-            if note.title.as_deref() == Some(alias.local_title.as_str())
-                && note.filename.as_deref() == Some(alias.local_filename.as_str())
-            {
-                meta.title = alias.title.clone();
-                meta.filename = alias.filename.clone();
-            }
-        }
-        let meta_bytes = serde_json::to_vec(&meta).map_err(|e| e.to_string())?;
-        files.insert(
-            meta_path(&note.id),
-            VirtualFile {
-                size: meta_bytes.len() as u64,
-                mtime: note.created_at,
-                content: VirtualContent::Bytes(meta_bytes),
-            },
-        );
-        let body_bytes = note.source.as_bytes().to_vec();
-        files.insert(
-            note_path(&note.id),
-            VirtualFile {
-                size: body_bytes.len() as u64,
-                mtime: note.updated_at,
-                content: VirtualContent::Bytes(body_bytes),
-            },
-        );
-    }
+    let (mut files, local_folders) = library_files(&library, previous.as_ref())?;
 
     // 扫描本机附件。大小和修改时间都没变的沿用上次记下的哈希，不再整份读盘；
     // 格式和 mdsync 的 hashCache 相同，旧版 TS 同步留下的记录也能直接用。
@@ -1330,6 +1307,8 @@ async fn sync_library_once<
                 continue;
             }
 
+            // 远端已经收下的本机版本。本地落盘失败时靠它记住"这是我发的"，免得下次把自己的旧版本当成冲突。
+            let mut published: Option<SyncState> = None;
             if can_upload && !final_diff.local_changes.is_empty() {
                 progress("正在上传笔记…");
                 let mut uploaded_hashes = HashSet::new();
@@ -1411,6 +1390,26 @@ async fn sync_library_once<
                     // 并发写入冲突，重试下一轮合并
                     continue;
                 }
+                // 只认快照里原样发上去的路径；合并出来的新内容本机磁盘上还没有，不能算已同步。
+                let acknowledged: HashSet<String> = final_diff
+                    .local_changes
+                    .iter()
+                    .filter(|path| {
+                        original_hashes.get(*path).map(String::as_str)
+                            == new_head.files.get(*path).map(|e| e.hash.as_str())
+                    })
+                    .cloned()
+                    .collect();
+                if !acknowledged.is_empty() {
+                    let mut recorded = state.clone();
+                    recorded.vault_id = Some(vault_id.clone());
+                    recorded.baseline = Some(advance_baseline_for_paths(
+                        saved_state.as_ref().and_then(|s| s.baseline.as_ref()),
+                        &new_head,
+                        &acknowledged,
+                    ));
+                    published = Some(recorded);
+                }
                 state.vault_id = Some(vault_id);
                 state.baseline = Some(new_head);
             }
@@ -1432,7 +1431,53 @@ async fn sync_library_once<
             };
             merged.sync = Some(serde_json::to_value(&checkpoint).map_err(|e| e.to_string())?);
 
-            store_lock.commit_sync(&root, start_revision, merged.clone(), &asset_sync)?;
+            // 同步期间用户还在写，磁盘版本已经变了：本机没动过的笔记用同步结果，
+            // 同步没碰过的笔记留下新写的内容，两边都改了的才放弃这次落盘。
+            let mut revision = start_revision;
+            let mut rebased_times = 0;
+            loop {
+                let error = match store_lock.commit_sync(&root, revision, merged.clone(), &asset_sync) {
+                    Ok(()) => break,
+                    Err(error) => error,
+                };
+                if error != SNAPSHOT_CHANGED {
+                    return Err(error);
+                }
+                // 变基途中读库或重建出错也按放弃处理，下面照样记下已发布的版本。
+                let rebase = || -> Result<Option<(Library, u64)>, String> {
+                    let (current, current_root, current_revision, current_assets, current_placeholders) =
+                        store_lock.snapshot_for_sync()?;
+                    if current_root != root
+                        || current_assets != disk_assets
+                        || current_placeholders != placeholders
+                        || current.sync != library.sync
+                    {
+                        return Ok(None);
+                    }
+                    let (current_files, _) = library_files(&current, previous.as_ref())?;
+                    let Some(next_files) =
+                        rebase_on_local_edits(&original_hashes, &files, &current_files)
+                    else {
+                        return Ok(None);
+                    };
+                    let mut next = rebuild_library(&next_files, &current.active_id)?;
+                    next.sync = merged.sync.clone();
+                    Ok(Some((next, current_revision)))
+                };
+                let mut rebased = None;
+                if rebased_times < 3 {
+                    rebased_times += 1;
+                    rebased = rebase().ok().flatten();
+                }
+                let Some((next, current_revision)) = rebased else {
+                    if let Some(recorded) = published.take() {
+                        record_published(store_lock, &root, &library, &target, options, recorded);
+                    }
+                    return Err(error);
+                };
+                merged = next;
+                revision = current_revision;
+            }
 
             let notice = if changed_directory {
                 Some("云存储目录已变更，已确认新基线，下次同步可上传".into())
@@ -1455,6 +1500,133 @@ async fn sync_library_once<
 
     drop(stage);
     run_result
+}
+
+/// 同步途中本机又改了笔记，把同步结果重新套到最新的本地内容上。
+/// 本机没改过的路径用同步结果；同步没动过的路径保留本机新内容；两边都改了返回 None。附件不在这里处理。
+fn rebase_on_local_edits(
+    original: &HashMap<String, String>,
+    synced: &BTreeMap<String, VirtualFile>,
+    current: &BTreeMap<String, VirtualFile>,
+) -> Option<BTreeMap<String, VirtualFile>> {
+    let mut next = synced.clone();
+    let paths: std::collections::BTreeSet<&String> = original
+        .keys()
+        .chain(synced.keys())
+        .chain(current.keys())
+        .filter(|path| !path.starts_with("assets/"))
+        .collect();
+    for path in paths {
+        let before = original.get(path).map(String::as_str);
+        let synced_hash = synced.get(path).map(VirtualFile::hash);
+        let current_hash = current.get(path).map(VirtualFile::hash);
+        if current_hash.as_deref() == before || current_hash == synced_hash {
+            continue;
+        }
+        if synced_hash.as_deref() != before {
+            return None;
+        }
+        match current.get(path) {
+            Some(file) => {
+                next.insert(path.clone(), file.clone());
+            }
+            None => {
+                next.remove(path);
+            }
+        }
+    }
+    Some(next)
+}
+
+/// 本地落盘失败时只记下已经发布到远端的版本，沿用本机原来的别名等字段。
+/// 写不进去也不影响结果：下次同步最多多出一份冲突副本，不会丢内容。
+fn record_published<L: LibraryStore>(
+    store_lock: &L,
+    root: &Path,
+    snapshot: &Library,
+    target: &str,
+    options: &SyncOptions,
+    recorded: SyncState,
+) {
+    let Ok(state) = serde_json::to_value(&recorded) else {
+        return;
+    };
+    let mut next = snapshot
+        .sync
+        .clone()
+        .filter(|sync| sync.get("target").and_then(|t| t.as_str()) == Some(target))
+        .unwrap_or_else(|| {
+            let mut fresh = serde_json::json!({ "version": 1, "target": target });
+            if let Some(binding) = &options.cloud_binding {
+                fresh["cloudBinding"] = binding.clone().into();
+            }
+            fresh
+        });
+    next["state"] = state;
+    let _ = store_lock.record_sync_state(root, snapshot.sync.as_ref(), next);
+}
+
+/// 把笔记和文件夹换成同步用的虚拟文件。本机改过名的项按同步记录里的别名还原成远端名称。
+fn library_files(
+    library: &Library,
+    previous: Option<&Checkpoint>,
+) -> Result<(BTreeMap<String, VirtualFile>, HashMap<String, Vec<u8>>), String> {
+    let mut files: BTreeMap<String, VirtualFile> = BTreeMap::new();
+    let mut local_folders: HashMap<String, Vec<u8>> = HashMap::new();
+    let folder_aliases = previous.and_then(|p| p.local_folder_names.as_ref());
+    let note_aliases = previous.and_then(|p| p.local_note_names.as_ref());
+
+    for folder in &library.folders {
+        let mut logical = folder.clone();
+        if let Some(alias) = folder_aliases.and_then(|m| m.get(&folder.id)) {
+            if alias.local_name == folder.name && alias.local_path == folder.path {
+                logical.name = alias.name.clone();
+                logical.path = alias.path.clone().unwrap_or_default();
+            }
+        }
+        let bytes = serde_json::to_vec(&logical).map_err(|e| e.to_string())?;
+        let fp = folder_path(&folder.id);
+        local_folders.insert(fp.clone(), bytes.clone());
+        files.insert(
+            fp,
+            VirtualFile {
+                size: bytes.len() as u64,
+                mtime: 1.0,
+                content: VirtualContent::Bytes(bytes),
+            },
+        );
+    }
+
+    for note in &library.notes {
+        let mut meta = NoteMeta::from_note(note);
+        if let Some(alias) = note_aliases.and_then(|m| m.get(&note.id)) {
+            if note.title.as_deref() == Some(alias.local_title.as_str())
+                && note.filename.as_deref() == Some(alias.local_filename.as_str())
+            {
+                meta.title = alias.title.clone();
+                meta.filename = alias.filename.clone();
+            }
+        }
+        let meta_bytes = serde_json::to_vec(&meta).map_err(|e| e.to_string())?;
+        files.insert(
+            meta_path(&note.id),
+            VirtualFile {
+                size: meta_bytes.len() as u64,
+                mtime: note.created_at,
+                content: VirtualContent::Bytes(meta_bytes),
+            },
+        );
+        let body_bytes = note.source.as_bytes().to_vec();
+        files.insert(
+            note_path(&note.id),
+            VirtualFile {
+                size: body_bytes.len() as u64,
+                mtime: note.updated_at,
+                content: VirtualContent::Bytes(body_bytes),
+            },
+        );
+    }
+    Ok((files, local_folders))
 }
 
 fn build_entries(files: &BTreeMap<String, VirtualFile>) -> BTreeMap<String, Entry> {

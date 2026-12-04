@@ -595,4 +595,203 @@ mod tests {
             .unwrap()
             .contains_key(&format!("objects/{}", "0".repeat(64))));
     }
+
+    /// 模拟用户在同步途中继续打字：第一次落盘前先改一遍磁盘上的笔记。
+    struct TypingDuringSync {
+        inner: Arc<Mutex<Option<DiskLibrary>>>,
+        typing: Mutex<Vec<(String, String)>>,
+    }
+
+    impl adapter::LibraryStore for TypingDuringSync {
+        fn snapshot_for_sync(
+            &self,
+        ) -> Result<
+            (
+                crate::file_library::Library,
+                std::path::PathBuf,
+                u64,
+                Vec<crate::file_library::assets::AssetStat>,
+                crate::file_library::assets::placeholders::Placeholders,
+            ),
+            String,
+        > {
+            self.inner.snapshot_for_sync()
+        }
+        fn commit_sync(
+            &self,
+            root: &std::path::Path,
+            expected_revision: u64,
+            merged: crate::file_library::Library,
+            asset_sync: &crate::file_library::assets::AssetSync,
+        ) -> Result<(), String> {
+            let edits = std::mem::take(&mut *self.typing.lock().unwrap());
+            if !edits.is_empty() {
+                edit_notes(&self.inner, &edits);
+            }
+            self.inner.commit_sync(root, expected_revision, merged, asset_sync)
+        }
+        fn record_sync_state(
+            &self,
+            root: &std::path::Path,
+            expected: Option<&serde_json::Value>,
+            next: serde_json::Value,
+        ) -> Result<(), String> {
+            self.inner.record_sync_state(root, expected, next)
+        }
+        fn materialize_placeholder(
+            &self,
+            rel_path: &str,
+            expected_hash: &str,
+            bytes: &[u8],
+        ) -> Result<(), String> {
+            self.inner.materialize_placeholder(rel_path, expected_hash, bytes)
+        }
+    }
+
+    fn typing(lock: &Arc<Mutex<Option<DiskLibrary>>>, edits: &[(&str, &str)]) -> TypingDuringSync {
+        TypingDuringSync {
+            inner: lock.clone(),
+            typing: Mutex::new(edits.iter().map(|(id, s)| (id.to_string(), s.to_string())).collect()),
+        }
+    }
+
+    fn edit_notes(lock: &Arc<Mutex<Option<DiskLibrary>>>, edits: &[(String, String)]) {
+        let mut guard = lock.lock().unwrap();
+        let disk = guard.as_mut().unwrap();
+        let mut next = disk.data.clone();
+        for (id, source) in edits {
+            next.notes.iter_mut().find(|n| n.id == *id).unwrap().source = source.clone();
+        }
+        disk.commit_bytes(next, "edit", &HashMap::new(), None).unwrap();
+    }
+
+    fn source_of(lock: &Arc<Mutex<Option<DiskLibrary>>>, id: &str) -> String {
+        let guard = lock.lock().unwrap();
+        guard.as_ref().unwrap().data.notes.iter().find(|n| n.id == id).unwrap().source.clone()
+    }
+
+    fn conflict_copies(lock: &Arc<Mutex<Option<DiskLibrary>>>) -> usize {
+        let guard = lock.lock().unwrap();
+        guard.as_ref().unwrap().data.notes.iter().filter(|n| n.conflict_of.is_some()).count()
+    }
+
+    fn create_note(lock: &Arc<Mutex<Option<DiskLibrary>>>, title: &str, source: &str, at: f64) -> String {
+        let mut guard = lock.lock().unwrap();
+        guard
+            .as_mut()
+            .unwrap()
+            .apply_note_command(NoteCommand::CreateNote {
+                id: None,
+                folder_id: "default".into(),
+                title: title.into(),
+                source: source.into(),
+                created_at: Some(at),
+                activate: true,
+            })
+            .unwrap()
+            .note_id
+            .unwrap()
+    }
+
+    fn plain_opts() -> SyncOptions {
+        SyncOptions {
+            on_demand: false,
+            can_upload: true,
+            is_cloud: false,
+            cloud_binding: None,
+            require_password_v2: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn typing_during_sync_keeps_new_text_without_conflict_copies() {
+        let remote = Arc::new(MemS3::default());
+        let cache = MemCache::default();
+        let dir = tempfile::tempdir().unwrap();
+        let lock = Arc::new(Mutex::new(Some(DiskLibrary::open(dir.path().to_path_buf(), None).unwrap())));
+        let id = create_note(&lock, "本周完成", "# 本周完成\n\n登录修复", 1000.0);
+        adapter::sync_library(lock.clone(), &remote, &cache, plain_opts(), |_| {}).await.unwrap();
+
+        // 每次同步时都在同一行接着打字，以前会把自己刚发上去的版本存成冲突副本。
+        let mut text = String::from("# 本周完成\n\n登录修复");
+        for round in 0..4 {
+            text.push_str("，分享流程");
+            edit_notes(&lock, &[(id.clone(), text.clone())]);
+            let typed = format!("{text}，第{round}轮还在写");
+            let outcome = adapter::sync_library(
+                typing(&lock, &[(&id, &typed)]),
+                &remote,
+                &cache,
+                plain_opts(),
+                |_| {},
+            )
+            .await
+            .unwrap();
+            assert_eq!(outcome.conflicts, 0);
+            assert_eq!(source_of(&lock, &id), typed);
+            text = typed;
+        }
+        let outcome = adapter::sync_library(lock.clone(), &remote, &cache, plain_opts(), |_| {})
+            .await
+            .unwrap();
+        assert_eq!(outcome.conflicts, 0);
+        assert_eq!(conflict_copies(&lock), 0);
+        assert_eq!(source_of(&lock, &id), text);
+
+        // 另一台设备拿到的是最后打完的那一版。
+        let dir_b = tempfile::tempdir().unwrap();
+        let lock_b = Arc::new(Mutex::new(Some(DiskLibrary::open(dir_b.path().to_path_buf(), None).unwrap())));
+        adapter::sync_library(lock_b.clone(), &remote, &MemCache::default(), plain_opts(), |_| {})
+            .await
+            .unwrap();
+        assert_eq!(source_of(&lock_b, &id), text);
+    }
+
+    #[tokio::test]
+    async fn unrebaseable_commit_still_remembers_published_versions() {
+        let remote = Arc::new(MemS3::default());
+        let (cache_a, cache_b) = (MemCache::default(), MemCache::default());
+        let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let open = |dir: &tempfile::TempDir| {
+            Arc::new(Mutex::new(Some(DiskLibrary::open(dir.path().to_path_buf(), None).unwrap())))
+        };
+        let (lock_a, lock_b) = (open(&dir_a), open(&dir_b));
+        let shared = create_note(&lock_a, "共享", "# 共享\n\n第一段\n\n第二段\n\n第三段\n", 1000.0);
+        let mine = create_note(&lock_a, "周报", "# 周报\n\n进展", 2000.0);
+        adapter::sync_library(lock_a.clone(), &remote, &cache_a, plain_opts(), |_| {}).await.unwrap();
+        adapter::sync_library(lock_b.clone(), &remote, &cache_b, plain_opts(), |_| {}).await.unwrap();
+
+        // B 改了共享笔记的第三段。
+        edit_notes(&lock_b, &[(shared.clone(), "# 共享\n\n第一段\n\n第二段\n\nB改第三段\n".into())]);
+        adapter::sync_library(lock_b.clone(), &remote, &cache_b, plain_opts(), |_| {}).await.unwrap();
+
+        // A 改了周报并开始同步；同步途中 A 又改了共享笔记第一段和周报同一行。
+        // 共享笔记两边都动了，这次只能放弃落盘，但周报已经发上去的版本要记住。
+        edit_notes(&lock_a, &[(mine.clone(), "# 周报\n\n进展A".into())]);
+        let error = adapter::sync_library(
+            typing(
+                &lock_a,
+                &[
+                    (&shared, "# 共享\n\nA改第一段\n\n第二段\n\n第三段\n"),
+                    (&mine, "# 周报\n\n进展AB"),
+                ],
+            ),
+            &remote,
+            &cache_a,
+            plain_opts(),
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error, adapter::SNAPSHOT_CHANGED);
+
+        let outcome = adapter::sync_library(lock_a.clone(), &remote, &cache_a, plain_opts(), |_| {})
+            .await
+            .unwrap();
+        assert_eq!(outcome.conflicts, 0);
+        assert_eq!(conflict_copies(&lock_a), 0);
+        assert_eq!(source_of(&lock_a, &mine), "# 周报\n\n进展AB");
+        let merged = source_of(&lock_a, &shared);
+        assert!(merged.contains("A改第一段") && merged.contains("B改第三段"));
+    }
 }

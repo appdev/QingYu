@@ -393,7 +393,7 @@ impl ReqwestS3Store {
         Ok((status, etag, bytes))
     }
 
-    /// 5 步连接与条件写入测试，与 `sync-store.ts` 的 `testS3Connection` 完全一致。
+    /// 5 步连接与条件写入测试：写入、读回、拿 ETag、过期条件写被拒、正确条件写成功，最后清理。
     pub async fn test_connection(&self) -> Result<(), String> {
         let key = format!(
             "{}/.connection-test/{}",
