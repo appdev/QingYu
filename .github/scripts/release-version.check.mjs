@@ -40,7 +40,11 @@ for (const input of ['0.2.3', 'v0.2.3']) test(`synchronizes all version files fo
       }
       assert.deepEqual(data, original, 'Other configuration and dependencies must stay unchanged');
     } else {
-      assert.equal(text.replace('version = "0.2.3"', `version = "${previous}"`), before[file]);
+      const appVersion = file.endsWith('.lock')
+        ? /^(name = "qingyu"\nversion = ")0\.2\.3"$/m
+        : /^(version = ")0\.2\.3"$/m;
+      assert.match(text, appVersion);
+      assert.equal(text.replace(appVersion, (_, prefix) => `${prefix}${previous}"`), before[file]);
     }
   }
 });
