@@ -59,6 +59,11 @@ jobs:
           fi
           existing=$(gh release list --limit 1000 --json tagName --jq '.[].tagName')
           if grep -Fxq "$tag" <<< "$existing"; then
+            # Publishing a reviewed draft can create the tag and trigger this workflow again.
+            if [[ "$GITHUB_REF_TYPE" == tag && "$(gh release view "$tag" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease')" == false ]]; then
+              echo "::notice::$tag is already published. Skipping packaging."
+              exit 0
+            fi
             echo "::error::A release or draft already exists for $tag. Inspect it before continuing."
             exit 1
           fi
@@ -70,7 +75,7 @@ jobs:
 
   packages:
     needs: prepare
-    if: github.event_name == 'push' || inputs.mode != 'check'
+    if: needs.prepare.outputs.version != '' && (github.event_name == 'push' || inputs.mode != 'check')
     permissions:
       contents: read
       actions: read
