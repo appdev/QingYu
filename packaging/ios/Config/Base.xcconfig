@@ -1,0 +1,8 @@
+// Shared by the Xcode project (project.yml) and device.sh (docs/mobile/RELEASE-DECISIONS.md).
+PRODUCT_BUNDLE_IDENTIFIER = com.s1dashu.quietmd
+// The App Store's version: the workspace's (three Cargo.toml move together).
+MARKETING_VERSION = 0.2.1
+// The build number: set by archive.sh from the commit count; 1 when built by hand.
+CURRENT_PROJECT_VERSION = 1
+// The team: Apple Developer › Membership. Automatic signing picks the certificates.
+DEVELOPMENT_TEAM = 9UXM7M6CX5

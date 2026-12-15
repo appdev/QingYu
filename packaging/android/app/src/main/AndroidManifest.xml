@@ -1,0 +1,40 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+  <uses-permission android:name="android.permission.CAMERA"/>
+  <uses-feature android:name="android.hardware.camera" android:required="false"/>
+  <uses-feature android:glEsVersion="0x00030000" android:required="false"/>
+  <!-- Strip unused hardware features merged from zxing-android-embedded. -->
+  <uses-feature android:name="android.hardware.wifi" tools:node="remove"/>
+  <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
+      android:theme="@style/Theme.Quiet" android:supportsRtl="true" android:allowBackup="false"
+      android:dataExtractionRules="@xml/data_extraction_rules" android:fullBackupContent="false">
+    <activity android:name=".QingYuScanActivity" android:exported="false" android:screenOrientation="portrait"
+        android:theme="@style/Theme.Quiet.Scan" android:windowSoftInputMode="stateAlwaysHidden"/>
+    <!-- Unused default ZXing capture activity; QingYuScanActivity is used instead. -->
+    <activity android:name="com.journeyapps.barcodescanner.CaptureActivity" tools:node="remove"/>
+    <activity android:name=".QuietActivity" android:exported="true" android:launchMode="singleTask"
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density|fontScale|layoutDirection|locale"
+        android:windowSoftInputMode="adjustNothing">
+      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+      <!-- qingyumd:// links (crates/core/src/app_url.rs): `quiet open`'s links. -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW"/>
+        <category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/>
+        <data android:scheme="qingyumd"/>
+        <data android:scheme="quietmd"/>
+      </intent-filter>
+    </activity>
+    <!-- 「轻羽」 / 「QingYu」 in the Files app and every app's document picker: the folders as they are (QuietDocumentsProvider.kt). -->
+    <provider android:name=".QuietDocumentsProvider" android:authorities="${applicationId}.documents"
+        android:exported="true" android:grantUriPermissions="true" android:permission="android.permission.MANAGE_DOCUMENTS">
+      <intent-filter><action android:name="android.content.action.DOCUMENTS_PROVIDER"/></intent-filter>
+    </provider>
+    <!-- A document or an export handed to another app through the share sheet (QuietActivity.openWithSystem). -->
+    <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files"
+        android:exported="false" android:grantUriPermissions="true">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/shared_files"/>
+    </provider>
+  </application>
+</manifest>

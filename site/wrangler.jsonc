@@ -1,0 +1,8 @@
+// 静态预览。正式官网由 appdev/QingYu 的 website/ 发布到 qynotes.com。
+{
+  "name": "qingyu-gpui-site-preview",
+  "main": "src/index.js",
+  "compatibility_date": "2026-10-01",
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "workers_dev": false
+}

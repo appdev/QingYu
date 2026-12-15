@@ -1,0 +1,17 @@
+# The toolbar and slash menu in the sample note written by shots.sh.
+resize 900 600
+wait 1900
+row @TITLE@
+wait 1400
+showing @TITLE@
+click 390 247
+key cmd-left
+key shift-right shift-right shift-right shift-right shift-right shift-right shift-right
+wait 650
+shot toolbar
+key down
+key cmd-right
+key enter
+type /
+wait 750
+shot slash

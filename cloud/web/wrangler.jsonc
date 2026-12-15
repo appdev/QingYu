@@ -1,0 +1,19 @@
+// Static account UI. This Worker has no database or API bindings.
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "quiet-web",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-01",
+  "observability": { "enabled": true },
+  "env": {
+    "dev": { "name": "quiet-web-dev" },
+    "staging": {
+      "name": "quiet-web-staging",
+      "routes": [{ "pattern": "staging.app.quiet.md", "custom_domain": true }]
+    },
+    "prod": {
+      "name": "quiet-web",
+      "routes": [{ "pattern": "app.quiet.md", "custom_domain": true }]
+    }
+  }
+}
