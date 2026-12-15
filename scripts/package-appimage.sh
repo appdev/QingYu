@@ -29,10 +29,10 @@ cat packaging/linux/com.s1dashu.quietmd.desktop - <<DESKTOP > "$desktop"
 X-AppImage-Name=QingYu
 X-AppImage-Version=$version
 X-AppImage-Arch=x86_64
-X-AppImage-Homepage=https://github.com/s1dashu/quiet-md
-X-AppImage-UpdateURL=https://github.com/s1dashu/quiet-md
+X-AppImage-Homepage=https://github.com/appdev/QingYu
+X-AppImage-UpdateURL=https://github.com/appdev/QingYu
 DESKTOP
-update_info="gh-releases-zsync|s1dashu|quiet-md|latest|quiet-md-*-x86_64.AppImage.zsync"
+update_info="gh-releases-zsync|appdev|QingYu|latest|quiet-md-*-x86_64.AppImage.zsync"
 export APPIMAGE_EXTRACT_AND_RUN=1
 export OUTPUT="$out/quiet-md-$version-x86_64.AppImage"
 export VERSION="$version"
@@ -54,7 +54,7 @@ readelf -p .upd_info "$OUTPUT" | grep -qF "$update_info"
 (cd "$stage" && "$OUTPUT" --appimage-extract >/dev/null)
 test -x "$stage/squashfs-root/AppRun"
 for line in "X-AppImage-Name=QingYu" "X-AppImage-Version=$version" "X-AppImage-Arch=x86_64" \
-  "X-AppImage-Homepage=https://github.com/s1dashu/quiet-md" "X-AppImage-UpdateURL=https://github.com/s1dashu/quiet-md"; do
+  "X-AppImage-Homepage=https://github.com/appdev/QingYu" "X-AppImage-UpdateURL=https://github.com/appdev/QingYu"; do
   grep -qxF "$line" "$stage/squashfs-root/com.s1dashu.quietmd.desktop" \
     || { echo "Missing desktop metadata: $line" >&2; exit 1; }
 done
@@ -70,5 +70,5 @@ objdump -T "$payload" | sed -n 's/.*(GLIBC_\([0-9.]*\)).*/\1/p' | sort -Vu > "$O
 max_glibc=$(tail -1 "$OUTPUT.glibc.txt")
 [[ $(printf '%s\n' 2.35 "$max_glibc" | sort -V | tail -1) == 2.35 ]] \
   || { echo "Requires glibc $max_glibc, above the 2.35 baseline" >&2; exit 1; }
-(cd "$out" && sha256sum "$(basename "$OUTPUT")" > "$(basename "$OUTPUT").sha256")
+(cd "$out" && for file in "$(basename "$OUTPUT")" "$(basename "$OUTPUT").zsync"; do sha256sum "$file" > "$file.sha256"; done)
 printf 'AppImage: %s (glibc %s)\n' "$OUTPUT" "$max_glibc"

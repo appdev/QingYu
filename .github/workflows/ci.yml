@@ -17,6 +17,25 @@ on:
     # 07:00 UTC, 03:00 in UTC-4. The agent loop on the maintainer's machine reads it at 10:00.
     - cron: '0 7 * * *'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+      macos:
+        type: boolean
+        default: false
+    secrets:
+      MACOS_CERTIFICATE_BASE64:
+        required: false
+      MACOS_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+      APPLE_APP_PASSWORD:
+        required: false
 
 permissions:
   contents: read
@@ -31,7 +50,7 @@ jobs:
   quick:
     # GitHub appends the matrix values: "quick (Linux clippy, …)"; a skipped run shows just "quick".
     name: quick
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && !inputs.release
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     strategy:
@@ -85,23 +104,26 @@ jobs:
   # skips when main has not moved since the last nightly that finished.
   gate:
     name: full run gate
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' || inputs.release
     runs-on: ubuntu-latest
     permissions:
       actions: read
     outputs:
       full: ${{ steps.gate.outputs.full }}
     steps:
-      # The query runs on every full run, so manual runs exercise it too; only the nightly acts on it.
       - id: gate
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ "$GITHUB_EVENT_NAME" != schedule ]; then
+            echo "full=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           full=true
           last=$(gh run list --repo "${{ github.repository }}" --workflow ci.yml --event schedule --branch main --status completed -L 20 \
             --json headSha,conclusion --jq '[.[] | select(.conclusion != "cancelled")][0].headSha // ""')
           echo "Last finished nightly: ${last:-none}"
-          if [ "${{ github.event_name }}" = schedule ] && [ "$last" = "${{ github.sha }}" ]; then
+          if [ "$last" = "$GITHUB_SHA" ]; then
             full=false; echo "No new commits since the last nightly; skipping."
           fi
           echo "full=$full" >> "$GITHUB_OUTPUT"
@@ -109,14 +131,16 @@ jobs:
   check:
     name: test + clippy
     needs: gate
-    if: needs.gate.outputs.full == 'true'
+    if: needs.gate.outputs.full == 'true' && (!inputs.release || inputs.macos)
     # Exercise AppKit and Metal on macOS; Windows checks run separately.
     runs-on: macos-15
     # Packaging is two fat-LTO `dist` builds (Apple Silicon, then Intel), close to an hour each since
     # 2026-12-06 (the codebase grew); with the tests that is about 2.5 hours, and 90 / 120 cut it off.
-    timeout-minutes: 180
+    timeout-minutes: 240
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
+      SIGNING_IDENTITY: '-'
+      DMG_PLAIN: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -164,20 +188,46 @@ jobs:
           FDL_FUZZ_SEEDS: "200"
         run: cargo test --release --locked -p fdl_core devices_converge_through_a_bad_network
 
-      # Both packages share this ARM runner; do not allocate a second Mac job.
-      # Ad-hoc CI packages are for validation, not public distribution.
+      - name: Configure Developer ID and notarization
+        if: inputs.release && inputs.macos
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 18000 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+          p12=$(mktemp)
+          trap 'rm -f "$p12"' EXIT
+          printf '%s' "$CERTIFICATE" | base64 -D > "$p12"
+          security import "$p12" -f pkcs12 -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain"
+          identity=$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application:/ {print $2}')
+          [[ "$identity" =~ ^[A-Fa-f0-9]{40}$ ]] || { echo "::error::Expected one Developer ID Application identity"; exit 1; }
+          xcrun notarytool store-credentials QingYu --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+          echo "SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "NOTARY_PROFILE=QingYu" >> "$GITHUB_ENV"
+
       - name: Package Apple Silicon
         if: steps.filter.outputs.skip != 'true'
-        env:
-          SIGNING_IDENTITY: '-'
         run: scripts/release.sh
 
       - name: Cross-compile and package Intel
         if: steps.filter.outputs.skip != 'true'
         env:
-          SIGNING_IDENTITY: '-'
           MACOS_TARGET: x86_64-apple-darwin
         run: scripts/release.sh
+
+      - name: Remove signing keychain
+        if: always() && inputs.release && inputs.macos
+        run: security delete-keychain "$RUNNER_TEMP/release.keychain-db"
 
       - name: Test Intel update validation under Rosetta
         if: steps.filter.outputs.skip != 'true'
@@ -193,7 +243,7 @@ jobs:
         run: |
           status=0
           for arch in arm64 x86_64; do
-            scripts/self-test-macos.sh dist-release.*/quiet-md-*-macos-$arch-unsigned.zip "self-test/macos-$arch" || status=1
+            scripts/self-test-macos.sh dist-release.*/quiet-md-*-macos-"$arch"*.zip "self-test/macos-$arch" || status=1
           done
           exit $status
 
@@ -208,8 +258,21 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Upload notarized macOS packages
+        if: inputs.release && inputs.macos
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-release
+          path: |
+            dist-release.*/quiet-md-*-macos-*.dmg
+            dist-release.*/quiet-md-*-macos-*.dmg.sha256
+            dist-release.*/quiet-md-*-macos-*.zip
+            dist-release.*/quiet-md-*-macos-*.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Upload macOS validation packages
-        if: steps.filter.outputs.skip != 'true'
+        if: steps.filter.outputs.skip != 'true' && !inputs.release
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: macos-validation-packages
@@ -224,7 +287,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.full == 'true'
     runs-on: windows-2022
-    timeout-minutes: 75
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -307,7 +370,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.full == 'true'
     runs-on: ubuntu-22.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -386,9 +449,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # The Android app (packaging/android, docs/design/android.md): the Rust library for arm64 and the
-  # APK around it, unsigned (debug-signed); release APKs are signed on the maintainer's machine
-  # (packaging/android/apk.sh). The APK is kept as an artifact for testing on a phone or emulator.
+  # Release signs the unsigned APK in a separate job. Regular CI keeps its debug build.
   android-build:
     name: Android build
     needs: gate
@@ -437,17 +498,21 @@ jobs:
 
       - name: Rust library
         if: steps.filter.outputs.skip != 'true'
+        env:
+          PROFILE: ${{ inputs.release && 'dist' || 'release' }}
         run: CARGO_BUILD_JOBS=4 packaging/android/build-rust.sh
 
       - name: APK
         if: steps.filter.outputs.skip != 'true'
+        env:
+          TASK: ${{ inputs.release && 'assembleRelease' || 'assembleDebug' }}
         run: |
           cd packaging/android
           # Back off only when Maven Central rate-limits a dependency download.
           log="$RUNNER_TEMP/gradle.log"
           for delay in 0 30 90; do
             sleep "$delay"
-            if ./gradlew --no-daemon -q --max-workers=2 assembleDebug > "$log" 2>&1; then
+            if ./gradlew --no-daemon -q --max-workers=2 "$TASK" > "$log" 2>&1; then
               cat "$log"
               break
             fi
@@ -455,14 +520,15 @@ jobs:
             if [ "$delay" = 90 ] || ! grep -q 'Received status code 429' "$log"; then exit 1; fi
           done
           f=app/build/outputs/apk/debug/app-debug.apk
+          if [ "$TASK" = assembleRelease ]; then f=app/build/outputs/apk/release/app-release-unsigned.apk; fi
           "$ANDROID_HOME"/build-tools/36.0.0/zipalign -c -P 16 4 $f
-          ls -l $f
+          echo "APK_PATH=packaging/android/$f" >> "$GITHUB_ENV"
 
       - name: Upload APK
         if: steps.filter.outputs.skip != 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: android-arm64-debug-apk
-          path: packaging/android/app/build/outputs/apk/debug/app-debug.apk
+          name: ${{ inputs.release && 'android-arm64-unsigned-apk' || 'android-arm64-debug-apk' }}
+          path: ${{ env.APK_PATH }}
           if-no-files-found: error
           retention-days: 14
