@@ -62,7 +62,8 @@
   - `qingyu run`：沙箱，60 秒超时，512MB 内存。整个脚本是一次事务。
   - 脚本的 `lib` API 和命令一一对应。
 - **给 Agent：**
-  - 配套 skill 在仓库根的 `skills/quiet-md/`（`SKILL.md` 加 `references/guide.md`），用社区通用的 skills CLI 安装：`npx skills add s1dashu/quiet-md`（Claude Code 装到 `~/.claude/skills/`，Codex 装到 `~/.agents/skills/`）。`references/guide.md` 也编进二进制，`qingyu guide` 输出它，是唯一来源；原来的 `qingyu skill install` 删掉了。SKILL.md 先教 Agent 检查和安装 CLI（见下面「分发」），再教用法，不提 MCP。只有一个 skill，不按功能拆分：触发描述覆盖「笔记、笔记库、周报、待办」等说法，正文是核心用法和在别人库里干活的规矩（先读后写、少改多加、批量改先 dry-run、写完告诉用户改了哪些路径、改错用 history 撤销）。
+  - 在项目目录执行 `npx skills add appdev/QingYu` 安装 `qingyu`。全局安装见[安装指南](../AGENT_INSTALL.md)。维护者使用的 `upstream-merge` 标为内部技能，默认不参与安装。
+  - `skills/qingyu/SKILL.md` 说明怎样选择 CLI 或已有的 MCP 连接、查找笔记、预览修改和处理版本冲突。`skills/qingyu/references/guide.md` 同时编进二进制，由 `qingyu guide` 输出。
   - `qingyu guide`（完整指南，`qingyu skill` 是它的别名）和 `qingyu help CMD`
   - `qingyu mcp`（两个工具）
 - **和应用共存：**
@@ -85,7 +86,7 @@
 | `mcp.rs` | MCP 服务 |
 | `app_control.rs` | 和应用联动：`folders`、`open` |
 | `help.rs` | 每个命令的帮助 |
-| 仓库根 `skills/quiet-md/` | 配套 skill；`references/guide.md` 即 `qingyu guide` 的指南，编进二进制 |
+| 仓库根 `skills/qingyu/` | 配套 skill；`references/guide.md` 即 `qingyu guide` 的指南，编进二进制 |
 | `usage.rs` | 匿名用量统计 |
 
 测试在 `crates/cli/tests/cli.rs`，数据表的在 `crates/cli/tests/tables.rs`，和界面对齐的那批命令在 `crates/cli/tests/parity.rs`（每个命令至少一个用临时文档库的测试）。
@@ -244,7 +245,7 @@ qingyu comment delete DOC ID [--reply RID]
 
 ## 分发
 
-`qingyu` 随应用一起发版，不单独发包。各平台怎么拿到（`help.rs` 总帮助末尾、skill 开头「`qingyu` 在不在」一节和这里保持一致）：
+`qingyu` 随应用一起发版，不单独发包。各平台的安装说明与 `help.rs` 总帮助和[安装指南](../AGENT_INSTALL.md)保持一致。
 
 - **macOS：** `.app` 里的 `Contents/MacOS/qingyu` 随应用签名、公证。「设置 › Agent › 安装命令行工具」创建 `~/.local/bin/qingyu`，也可以手动用 `ln -s`。包内保留 Homebrew cask 引用的 `Contents/MacOS/quiet`，指向同一程序。
 - **Windows：** `package-windows.ps1` 把 `qingyu.exe` 和 `quiet_md.exe` 一起放进安装包（签名时一起签）。安装包有一个默认勾选的任务「Add the qingyu command to PATH」：只改当前用户的 PATH（`HKCU\Environment`），已有就不重复加，取消勾选重装或卸载时去掉，`ChangesEnvironment=yes` 通知正在运行的程序。`self-test-windows.ps1` 检查装好后 `qingyu.exe version` 能跑、PATH 里有安装目录，卸载后没有。
@@ -291,7 +292,7 @@ CLI 能做应用里数据表的大部分事：读视图、按条件查、改字�
 | 搜索太原始 | 只能整串匹配，结果没有排序 | 多个词同时出现才算命中（AND），标题命中和整串命中排在前面，命中多的排在前面 | ✅ |
 | 一次读整篇大文档 | 输出可能几万字，浪费上下文 | `read` 默认最多 40k 字符，超出时提示按章节读。`--max-chars 0` 不限。 | ✅ |
 | 没有逐命令帮助 | Agent 要读整份指南 | `qingyu help CMD` | ✅ |
-| 没有 shell 的 Agent 用不了 | Claude Desktop 之类只能用 MCP | `qingyu mcp`：stdio MCP 服务，只有两个工具：`qingyu`（命令行）和 `quiet_run`（脚本），schema 很小 | ✅ |
+| 没有 shell 的 Agent 用不了 | Claude Desktop 之类只能用 MCP | `qingyu mcp`：stdio MCP 服务，只有两个工具：`quiet`（命令行）和 `quiet_run`（脚本），schema 很小 | ✅ |
 | 没装到 PATH | 用户拿不到 `qingyu` | 见「分发」 | ✅（打包脚本） |
 | 不知道 Agent 用得好不好 | 设计没验证 | 用模拟文档库和一组真实任务，让不同档位的模型只看 `qingyu guide`（当时叫 `qingyu skill`）去完成，记录成功率、调用次数和卡住的地方，再据此改 | ✅ |
 | Windows 没编过 | QuickJS 是 C 代码 | 在 sida-windows 上编译并跑测试 | ✅ |

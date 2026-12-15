@@ -6,9 +6,11 @@ order and use the section for the agent you are. Ask the user before changing
 their shell profile.
 
 QingYu is a local-first notes app. Its documents are files on the user's
-computer, and the `qingyu` command reads and writes them. The `quiet-md` skill
-teaches you to use that command. Install both: the skill does nothing without
-the command.
+computer, and the `qingyu` command reads and writes them. The `qingyu` skill
+teaches you to use that command. If the user already connects to the intended
+library through QingYu MCP and only wants the skill, skip to step 2. The
+desktop `qingyu mcp` server exposes `quiet` and `quiet_run`. Older versions
+may expose `search_notes` and `read_note` instead. Keep tokens out of chat.
 
 ## 1. Find or install the `qingyu` command
 
@@ -75,11 +77,16 @@ the latest QingYu from https://qynotes.com and open it once, then continue.
 
 ## 2. Install the skill
 
-The skill lives in this repository at `skills/quiet-md/`. Install it with the
-[skills](https://github.com/vercel-labs/skills) CLI (needs Node.js 22.20 or
-later). The flags below install for the user (`-g`) without questions (`-y`);
-without `-y` it stops to ask, and without `-g` it installs into the current
-folder only. Cloning the repository takes up to a minute or two.
+Install [the skill](../skills/qingyu/SKILL.md) with the
+[skills](https://github.com/vercel-labs/skills) CLI from the project where
+you want to use it. This requires Node.js with `npx`.
+
+```sh
+npx skills add appdev/QingYu
+```
+
+For a user-wide installation, choose one of the commands below. The
+`-g` flag applies to all projects and `-y` skips confirmation prompts.
 
 ### Claude Code
 
@@ -87,7 +94,7 @@ folder only. Cloning the repository takes up to a minute or two.
 npx skills add appdev/QingYu -g -a claude-code -y
 ```
 
-This puts the skill in `~/.claude/skills/quiet-md/`.
+This puts the skill in `~/.claude/skills/qingyu/`.
 
 ### Codex
 
@@ -95,8 +102,8 @@ This puts the skill in `~/.claude/skills/quiet-md/`.
 npx skills add appdev/QingYu -g -a codex -y
 ```
 
-This puts the skill in `~/.agents/skills/quiet-md/`. (Codex's own skill
-installer, putting it in `~/.codex/skills/quiet-md/`, works too, but
+This puts the skill in `~/.agents/skills/qingyu/`. (Codex's own skill
+installer, putting it in `~/.codex/skills/qingyu/`, works too, but
 `npx skills update` then leaves it out.)
 
 ### Other agents
@@ -107,16 +114,10 @@ npx skills add appdev/QingYu -g -y
 
 Add `-a <agent>` for your agent if the skills CLI knows it
 (`npx skills add --help` lists them). Without Node.js, copy the folder
-`skills/quiet-md/` from this repository into your agent's skills folder.
+`skills/qingyu/` from this repository into your agent's skills folder.
 
 ## 3. Check
 
-```sh
-qingyu --version
-qingyu ls
-```
-
-`qingyu ls` lists the folders QingYu has open. If it says there are none,
-the user can name the folder their notes are in and `qingyu folders add PATH`
-puts it in QingYu's sidebar. Then tell the user it is installed, and that a
-new session picks up the skill.
+For the desktop CLI, run `qingyu --version` and `qingyu help`. For an existing
+MCP connection, list its tools. Neither check requires reading or editing
+notes. Start a new agent session to pick up the `qingyu` skill.

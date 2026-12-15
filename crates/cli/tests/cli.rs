@@ -529,11 +529,13 @@ fn titles_may_hold_a_hash() {
 #[test]
 fn the_guide_is_the_skills_reference() {
     let lib = library(&[]);
-    let repo = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/quiet-md/references/guide.md")).unwrap();
+    let repo = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/qingyu/references/guide.md")).unwrap();
     assert_eq!(ok(&lib, &["guide"]).replace("\r\n", "\n"), repo.replace("\r\n", "\n"));
     assert!(!quiet(&lib, &["skill", "install"]).stdout.is_empty(), "quiet skill is the guide too; nothing installs");
-    let skill = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/quiet-md/SKILL.md")).unwrap().replace("\r\n", "\n");
-    assert!(skill.starts_with("---\nname: quiet-md\ndescription: "), "the frontmatter comes first");
+    let skill = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/qingyu/SKILL.md")).unwrap().replace("\r\n", "\n");
+    assert!(skill.starts_with("---\nname: qingyu\ndescription: "), "the frontmatter comes first");
+    assert!(ok(&lib, &["help"]).contains("npx skills add appdev/QingYu"));
+    assert!(ok(&lib, &["help", "guide"]).contains("appdev/QingYu"));
 }
 
 /// `quiet` counting into `usage` (a file of the test's own), nothing in the environment turning it off.

@@ -137,21 +137,21 @@ On first launch, QingYu opens straight into a **Quiet Notes** folder in your Doc
 
 ## Use with AI agents
 
-> **Requires QingYu 0.2.0 or later.** The Agent settings page and the `qingyu` commands the skill relies on arrive in 0.2.0; earlier versions may not have `qingyu` at all. If `qingyu` isn't found, a command is unknown, or Settings has no Agent, update to the latest QingYu from [quiet.md](https://qynotes.com).
+> **The desktop CLI requires QingYu 0.2.0 or later.** If Settings has no Agent page, [update QingYu](https://qynotes.com) or use an existing QingYu MCP connection.
 
-Two pieces: the `qingyu` command line tool, which ships inside the QingYu app, and the agent skill in [`skills/quiet-md`](skills/quiet-md/SKILL.md), which teaches the agent to use it.
+The [QingYu skill](skills/qingyu/SKILL.md) teaches your agent to work with your notes through the desktop CLI or an existing QingYu MCP connection.
 
 1. **Install the skill** with the [skills](https://github.com/vercel-labs/skills) CLI (needs Node.js):
 
    ```sh
-   npx skills add s1dashu/quiet-md -g -y -a claude-code   # or -a codex, …; leave out -a to choose
+   npx skills add appdev/QingYu
    ```
 
-2. **Put `qingyu` on your PATH.** macOS: Settings › Agent › Install Command (设置 › Agent › 安装命令行工具) links `qingyu` into `~/.local/bin`. You can also use `ln -sf /Applications/Quiet.app/Contents/MacOS/qingyu ~/.local/bin/qingyu`. Windows: the installer adds it to your PATH (open a new terminal). Linux: `bin/qingyu` in the `.tar.gz`, or a link named `qingyu` to the AppImage.
+2. **For local CLI access**, put `qingyu` on your PATH. On macOS, Settings › Agent › Install Command (设置 › Agent › 安装命令行工具) links `qingyu` into `~/.local/bin`. On Windows, open a new terminal after installation. On Linux, use `bin/qingyu` in the `.tar.gz` or a link named `qingyu` to the AppImage.
 
-3. **Check:** `qingyu ls` lists the folders QingYu has open.
+3. **Check the connection** with `qingyu help` or list the tools on your QingYu MCP server. In a new session, try asking your agent to find unfinished tasks in this week's meeting notes and cite the source notes.
 
-An agent can do all of this for you. Tell it: *Install the QingYu skill and CLI by following https://github.com/s1dashu/quiet-md/blob/main/docs/AGENT_INSTALL.md*. That page gives each agent (Claude Code, Codex, others) the exact commands.
+An agent can do all of this for you. Tell it: *Install the QingYu skill and CLI by following https://github.com/appdev/QingYu/blob/main/docs/AGENT_INSTALL.md*. That page gives each agent (Claude Code, Codex, others) the exact commands.
 
 ## Sync with custom S3
 

@@ -30,8 +30,8 @@ use fail::{R, fail};
 use session::Session;
 
 /// The full guide for agents: the skill's reference in the repository
-/// (skills/quiet-md, installed with `npx skills add`), the one copy.
-pub const GUIDE: &str = include_str!("../../../skills/quiet-md/references/guide.md");
+/// (skills/qingyu, installed with `npx skills add`), the one copy.
+pub const GUIDE: &str = include_str!("../../../skills/qingyu/references/guide.md");
 
 /// `read` prints at most this much unless `--max-chars` says otherwise (0: all).
 const READ_CAP: u64 = 40_000;

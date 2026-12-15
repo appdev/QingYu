@@ -75,11 +75,11 @@ own, paths starting in it), --json (or --format json): output and errors as
 JSON. Exit codes: 0 done; 2 usage, bad_args; 3 not_found, ambiguous, stale_ref;
 4 stale_rev, conflict; 1 the rest (io, confirm, exists, bad_kind…).
 
-qingyu ships inside QingYu (https://quiet.md). On macOS, Settings › Agent › 安装命令行工具 links it into ~/.local/bin (or link
+qingyu ships inside QingYu (https://qynotes.com). On macOS, Settings › Agent › 安装命令行工具 links it into ~/.local/bin (or link
 /Applications/Quiet.app/Contents/MacOS/qingyu there yourself). The Windows
 installer puts it on the PATH; on Linux it is bin/qingyu
 in the .tar.gz, and the AppImage runs it when called as qingyu. The agent
-skill: npx skills add s1dashu/quiet-md.";
+skill: npx skills add appdev/QingYu.";
 
 /// (names, usage and notes).
 const COMMANDS: &[(&[&str], &str)] = &[
@@ -581,7 +581,7 @@ qingyu guide import [--in FOLDER] [--lang en|zh|zh-TW]
 
 The full guide for agents: addressing, every command, the script API,
 examples. It matches this qingyu; the agent skill (npx skills add
-s1dashu/quiet-md) carries the same guide as its reference.
+appdev/QingYu) carries the same guide as its reference.
 
 `guide import` is Settings › About › Import the latest guide (设置 › 关于 ›
 导入最新的开始指南): the Getting started guide (开始指南) that comes with this

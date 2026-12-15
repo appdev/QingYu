@@ -1,5 +1,7 @@
 ---
 name: upstream-merge
+metadata:
+  internal: true
 description: >-
   Upstream merge runbook for quiet-md (QingYu / 轻羽 fork). Use when checking
   origin/main updates, classifying upstream commits, selectively 3-way merging
