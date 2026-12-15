@@ -6317,6 +6317,7 @@ mod tests {
         assert!(s.take_warnings().is_empty());
         s.convert(&id, false).unwrap();
         assert!(s.take_warnings().is_empty());
+        assert!(readonly_path.fs_is_file());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

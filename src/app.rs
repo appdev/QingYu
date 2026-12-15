@@ -678,11 +678,11 @@ pub(crate) fn notify_system(title: &str, body: &str, cx: &mut App) {
         std::thread::spawn(move || std::process::Command::new("osascript").arg("-e").arg(script).status());
     }
     #[cfg(windows)]
-    if let Err(e) = crate::toast::show(title, body) {
-        crate::logging::write(&format!("toast: {e}"));
-        crate::tray::notify(title, body, cx);
+    match crate::toast::show(title, body) {
+        Ok(()) => return,
+        Err(e) => crate::logging::write(&format!("toast: {e}")),
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     cx.show_system_notification(gpui::SystemNotification { tag: format!("reminder-{title}-{body}").into(), title: title.to_string().into(), body: body.to_string().into(), actions: vec![] });
     let _ = cx;
 }
