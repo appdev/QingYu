@@ -148,9 +148,10 @@ impl Library {
                     Contents::Delete => {}
                     Contents::File(data) if entries.get(&path).is_none_or(|m| m.is_file()) => {
                         let data = STANDARD.decode(data).map_err(|_| Error::Invalid)?;
-                        let staged = stage.join(number.to_string());
-                        fs::write(&staged, data)?;
-                        File::open(staged)?.sync_all()?;
+                        // Windows needs a writable handle to flush the staged file.
+                        let mut staged = File::create_new(stage.join(number.to_string()))?;
+                        staged.write_all(&data)?;
+                        staged.sync_all()?;
                         tx.files.insert(path, number);
                     }
                     _ => return Err(Error::Invalid),

@@ -8606,7 +8606,16 @@ mod tests {
         crate::vfs::create_dir(&dir).unwrap();
         // made long before it comes back, whatever second the test runs in
         let then = 1_000_000_000;
-        std::fs::File::open(&dir).unwrap().set_modified(UNIX_EPOCH + std::time::Duration::from_secs(then)).unwrap();
+        #[cfg(windows)]
+        let folder = {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES};
+            std::fs::File::options().access_mode(FILE_WRITE_ATTRIBUTES).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(&dir).unwrap()
+        };
+        #[cfg(not(windows))]
+        let folder = std::fs::File::open(&dir).unwrap();
+        folder.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(then)).unwrap();
+        drop(folder);
         let id = s.list().into_iter().find(|e| e.meta.rel == "画板").unwrap().id;
         s.delete(&id, None).unwrap();
         assert!(!dir.fs_exists());
