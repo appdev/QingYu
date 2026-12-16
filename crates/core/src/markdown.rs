@@ -53,6 +53,9 @@ pub struct Options<'a> {
     pub refs: Option<&'a std::collections::HashMap<String, String>>,
     /// Resolve a link in a public snapshot. A name denotes an explicit attachment, or is empty for an image.
     pub share_link: Option<&'a ShareLink<'a>>,
+    /// The folder an export (`assets`) is written in: a copy there never takes the name of a
+    /// different file already there (an earlier export's), which gets ` (2)`; the same file is used again.
+    pub out_dir: Option<&'a Path>,
 }
 
 pub type ShareLink<'a> = dyn Fn(&str, Option<&str>) -> Option<String> + 'a;
@@ -170,15 +173,18 @@ fn not_front_matter(text: String) -> String {
 }
 
 /// 下载为 → Markdown, written out: the text to `path`; with `all` (所有内容) a 画板's SVG and
-/// `.excalidraw` and the pictures and files of `library` it uses go into `<name>.assets/`
-/// beside it. How many of those could not be copied (each loses only itself).
+/// `.excalidraw` and the pictures and files of `library` it uses go into `assets/` beside it,
+/// as a folder's own pictures are kept (by the library's names: `<uuid>.png`, `<8 hex>-name.png`;
+/// another file there already of that name leaves it, the copy taking ` (2)`). How many of
+/// those could not be copied (each loses only itself).
+/// The folder beside an exported Markdown file its pictures and files go in (`export_to`).
+pub const EXPORT_ASSETS: &str = "assets";
+
 pub fn export_to(doc: &Document, path: &Path, sub_pages: &[String], all: bool, library: &Path) -> anyhow::Result<usize> {
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("doc").to_string();
-    let assets = format!("{stem}.assets");
-    let mut out = export(doc, &Options { sub_pages, assets: all.then_some(assets.as_str()), library_dir: Some(library), ..Default::default() });
+    let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut out = export(doc, &Options { sub_pages, assets: all.then_some(EXPORT_ASSETS), library_dir: Some(library), out_dir: Some(&dir), ..Default::default() });
     // its 属性 as the file's front matter
     if let Some(yaml) = doc.props.as_deref().filter(|y| !crate::props::parse(y).is_empty()) { out.text = format!("{}{}", framed_front(yaml, ""), out.text); }
-    let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut missing = out.missing;
     crate::vfs::write(path, &out.text)?;
     for (rel, text) in &out.generated {
@@ -370,9 +376,14 @@ impl Writer<'_> {
         // (`[TOC]` is a mark other editors read, not words: no backslashes)
         let text = if b.is_toc() { b.text.text.clone() } else { inline(&one_line, &mut |k| self.object_link(k), share) };
         let text = if !self.opts.file { text } else if b.kind == BlockKind::Text && b.text.is_empty() { BLANK.into() } else if text == BLANK { format!("\\{BLANK}") } else { hold_end(text) };
+        // An item that is only a picture (`- ![alt](src)`, as read): the picture on the item's line, when it is one line.
+        let picture = (self.opts.file && b.text.is_empty() && matches!(b.kind, BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. })
+            && matches!(b.children.first().map(|c| &c.kind), Some(BlockKind::Image { .. })))
+            .then(|| joined_raw(&self.pieces(&b.children[..1]))).filter(|p| !p.is_empty() && !p.contains('\n'));
+        let rest = &b.children[picture.is_some() as usize..];
         let nested = |w: &mut Self, head: String| -> String {
             // (children written as nothing, a 电子表格 alone, add no line)
-            let pieces = if b.children.is_empty() { vec![] } else { w.pieces(&b.children) };
+            let pieces = if rest.is_empty() { vec![] } else { w.pieces(rest) };
             let kids = joined_raw(&pieces);
             if kids.is_empty() {
                 return head;
@@ -394,6 +405,7 @@ impl Writer<'_> {
         let text = if matches!(b.kind, BlockKind::Text | BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. }) { hold_start(text) } else { text };
         // A paragraph opening like an HTML block (or a picture alone, or an `import` line) would read back as one.
         let text = if b.kind == BlockKind::Text { crate::paste::hold_html_start(&text).unwrap_or(text) } else { text };
+        let text = picture.unwrap_or(text);
         match &b.kind {
             BlockKind::Text => nested(self, text),
             BlockKind::Heading { level, .. } => {
@@ -487,11 +499,17 @@ impl Writer<'_> {
             // otherwise its words.
             BlockKind::Board(bd) => match self.opts.assets.filter(|_| !self.opts.in_place) {
                 Some(dir) => {
-                    let n = self.generated.len() / 2 + 1;
-                    let (svg, file) = (format!("{dir}/board-{n}.svg"), format!("{dir}/board-{n}.excalidraw"));
                     let root = self.opts.library_dir.map(Path::to_path_buf).unwrap_or_else(crate::store::Store::active_dir);
-                    self.generated.push((svg.clone(), crate::whiteboard::svg_in(bd, &root)));
-                    self.generated.push((file.clone(), crate::whiteboard::file_json_in(bd, &root)));
+                    let (svg_text, json) = (crate::whiteboard::svg_in(bd, &root), crate::whiteboard::file_json_in(bd, &root));
+                    // numbered past the boards written already, here and by an earlier export to the folder
+                    let mut n = self.generated.len() / 2 + 1;
+                    let (svg, file) = loop {
+                        let (svg, file) = (format!("{dir}/board-{n}.svg"), format!("{dir}/board-{n}.excalidraw"));
+                        if !self.taken(&svg, Some(svg_text.as_bytes()), None) && !self.taken(&file, Some(json.as_bytes()), None) { break (svg, file) }
+                        n += 1;
+                    };
+                    self.generated.push((svg.clone(), svg_text));
+                    self.generated.push((file.clone(), json));
                     format!("[![]({})]({})", link_target(&svg), link_target(&file))
                 }
                 None => bd.plain_text().lines().map(escape).collect::<Vec<_>>().join("<br>"),
@@ -631,12 +649,22 @@ impl Writer<'_> {
         let ext = path.extension().and_then(|s| s.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
         let mut rel = format!("{dir}/{stem}{ext}");
         let mut n = 1;
-        while self.files.iter().any(|(_, r)| *r == rel) {
+        while self.taken(&rel, None, Some(&path)) {
             n += 1;
-            rel = format!("{dir}/{stem}-{n}{ext}");
+            rel = format!("{dir}/{stem} ({n}){ext}");
         }
         self.files.push((path, rel.clone()));
         rel
+    }
+
+    /// Whether an export's file `rel` is spoken for: by another of this export's, or in `out_dir` by a
+    /// file that isn't the same as what goes there (`bytes`, or the file `src`).
+    fn taken(&self, rel: &str, bytes: Option<&[u8]>, src: Option<&Path>) -> bool {
+        if self.files.iter().any(|(_, r)| r == rel) || self.generated.iter().any(|(r, _)| r == rel) { return true }
+        let Some(at) = self.opts.out_dir.map(|d| d.join(rel)).filter(|p| p.fs_exists()) else { return false };
+        let theirs = crate::vfs::read(&at).ok();
+        let ours = bytes.map(<[u8]>::to_vec).or_else(|| src.and_then(|s| crate::store::read_bounded(s, crate::store::EXPORT_FILE_LIMIT).ok()));
+        theirs.is_none() || theirs != ours
     }
 }
 
@@ -2401,6 +2429,29 @@ mod tests {
         crate::vfs::remove_dir_all(root).unwrap();
     }
 
+    /// 下载为 → Markdown with 所有内容: the pictures in `assets/` beside the file by the library's names; a second
+    /// export to the folder uses the same picture again, and a different file of that name there stays, the copy taking ` (2)`.
+    #[test]
+    fn exports_put_pictures_in_assets_beside_the_file() {
+        let root = crate::vfs::TestDir::new("quiet-export-assets");
+        let out = root.join("out");
+        crate::vfs::create_dir_all(root.join(".assets")).unwrap();
+        crate::vfs::create_dir_all(&out).unwrap();
+        crate::vfs::write(root.join(".assets/6191bdf9-map.png"), b"map").unwrap();
+        let doc = Document { blocks: vec![Block::new(BlockKind::Image { src_kind: "path".into(), src: ".assets/6191bdf9-map.png".into(), width: None, height: None, caption: None, crop: None, share: None }, RichText::default())], ..Default::default() };
+        assert_eq!(export_to(&doc, &out.join("A.md"), &[], true, &root).unwrap(), 0);
+        assert!(crate::vfs::read_to_string(out.join("A.md")).unwrap().contains("](assets/6191bdf9-map.png)"));
+        assert_eq!(crate::vfs::read(out.join("assets/6191bdf9-map.png")).unwrap(), b"map");
+        export_to(&doc, &out.join("B.md"), &[], true, &root).unwrap();
+        assert!(crate::vfs::read_to_string(out.join("B.md")).unwrap().contains("](assets/6191bdf9-map.png)"));
+        crate::vfs::write(out.join("assets/6191bdf9-map.png"), b"someone else's").unwrap();
+        export_to(&doc, &out.join("C.md"), &[], true, &root).unwrap();
+        assert!(crate::vfs::read_to_string(out.join("C.md")).unwrap().contains("](assets/6191bdf9-map%20%282%29.png)"), "{}", crate::vfs::read_to_string(out.join("C.md")).unwrap());
+        assert_eq!(crate::vfs::read(out.join("assets/6191bdf9-map.png")).unwrap(), b"someone else's");
+        assert_eq!(crate::vfs::read(out.join("assets/6191bdf9-map (2).png")).unwrap(), b"map");
+        let _ = crate::vfs::remove_dir_all(&root);
+    }
+
     /// Obsidian's footnotes: `[^id]` reads as a footnote (drawn as a superscript), its
     /// `[^id]: …` line stays text; both are written back as they were, never `\\[^1\\]`,
     /// also after the lines around them were edited.
@@ -4098,5 +4149,19 @@ mod html_blocks {
         let resolved = parse_file("![Image](<./My Images/example.png>)\n", "t", Some(&root));
         assert!(matches!(&resolved.blocks[0].kind, BlockKind::Image { src, .. } if Path::new(src) == img));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A list item that is only a picture (`- ![alt](src)`, as Obsidian writes it) reads as a bullet
+    /// holding the image, and is written back the same, also when nothing hands the writer the original.
+    #[test]
+    fn a_list_items_sole_image_round_trips() {
+        for md in ["- ![湖边](assets/a.jpg)\n- next\n", "1. ![](b.png)\n2. two\n", "- [ ] ![x](d.png)\n    under\n", "- <img src=\"e.png\" width=\"300\">\n"] {
+            let d = parse_file(md, "t", None);
+            assert!(matches!(d.blocks[0].children.first().map(|b| &b.kind), Some(BlockKind::Image { .. })), "{md}: {:?}", d.blocks[0]);
+            assert_eq!(write_file(&d, "", None), md, "{md}");
+        }
+        // Obsidian's `|300` width, kept as the file wrote it.
+        let md = "- ![a|300](c.png)\n";
+        assert_eq!(write_file_with(&parse_file(md, "t", None), "", &Options { original: Some(md), ..Default::default() }).text, md);
     }
 }

@@ -14,7 +14,7 @@ QUIET_MD_HOME=/tmp/lib ./target/release/quiet_md   # uses another library
 
 While developing, point `QUIET_MD_HOME` at a scratch directory; don't test against your real library.
 
-The repository is a Cargo workspace: `crates/core` is the document engine (`fdl_core`), which does not depend on GPUI, and the root crate is the app. GPUI is vendored from the Zed repository in `vendor/zed`: a snapshot of one upstream commit plus a series of local patches, kept in sync by `tools/vendor-sync`; [vendor/PATCHES.md](vendor/PATCHES.md) lists the patches and the workflow. `target/debug` can grow past 10 GB; if you only build release, `cargo clean --profile dev` clears it.
+The repository is a Cargo workspace: `crates/core` is the document engine (`fdl_core`), which does not depend on GPUI, and the root crate is the app. GPUI is vendored from its repository (zed-industries/gpui) in `vendor/gpui`: a release (0.3.0) plus a series of local patches, kept in sync by `tools/vendor-sync` and put in place of the published crates by the root Cargo.toml's `[patch.crates-io]`; [vendor/PATCHES.md](vendor/PATCHES.md) lists the patches and the workflow. `target/debug` can grow past 10 GB; if you only build release, `cargo clean --profile dev` clears it.
 
 ## Testing
 
@@ -32,7 +32,7 @@ FDL_FUZZ_SEEDS=2000 cargo test --profile quick -p fdl_core random_edits   # more
 
 To run the checks on every commit: `git config core.hooksPath scripts/hooks`.
 
-CI runs the full checks (tests, packages and self-tests on macOS, Windows and Linux) on every pull request. Pushes to main run only a quick clippy job; the full set runs nightly.
+Start CI manually under **Actions → CI → Run workflow**. Choose `quick` for Clippy on Linux, Windows, Web and Android or keep the default `full` for tests, packages and self-tests.
 
 ## Documentation
 
@@ -45,7 +45,7 @@ CI runs the full checks (tests, packages and self-tests on macOS, Windows and Li
 
 ## Building release packages
 
-Before a release, `scripts/check.sh --full` must pass and a full CI run must be green on that commit: pushes to main run only the quick job, so start one with `gh workflow run ci.yml --ref main`. After packaging, verify the signatures, notarization (macOS) and the SHA-256 of the downloads. The Windows CI build does not replace installing, uninstalling and editing on a real machine.
+Before a release, `scripts/check.sh --full` must pass and a full CI run must be green on that commit. Start it with `gh workflow run ci.yml --ref main`. After packaging, verify the signatures, notarization (macOS) and the SHA-256 of the downloads. The Windows CI build does not replace installing, uninstalling and editing on a real machine.
 
 Packaging scripts build with `cargo build --profile dist` (Cargo.toml: fat LTO, no symbol table) into `target/dist`, about a third smaller than `--release`, which stays the quick everyday build. A full `dist` build takes about four minutes, and so does relinking after a change. Line tables go to a separate file that is kept but never published: `release.sh` writes `dSYM-quiet-md-<version>-macos-<arch>.zip`, `package-windows.ps1` writes `quiet-md-<version>-windows-x64.pdb`. A panic in the log carries `base … frames: …`; on macOS, resolve them with `atos -o <unzipped dSYM> -arch <arch> -l <base> <frames>`.
 

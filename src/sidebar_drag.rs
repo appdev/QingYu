@@ -216,6 +216,8 @@ pub(crate) struct SidebarDrag {
     drawers: Vec<Drawer>,
     /// The folders open last frame, to notice one opening or closing.
     was_open: HashSet<String>,
+    /// A folder just opened or closed: its open icon fading in or out over the closed one (#750); gone once still.
+    icon_open: FxHashMap<String, Fade>,
     /// A dropped folder whose rows should open back out under it.
     reopen: Option<String>,
     /// The rename field fading in over its row.
@@ -239,6 +241,8 @@ impl SidebarDrag {
     pub(crate) fn reveal(&self, id: &str) -> f32 { self.fx.get(id).map_or(0., |f| f.hover.unit()) }
     /// The folder icon's scale (rests at 1, bounces when kicked).
     pub(crate) fn pop(&self, id: &str) -> f32 { self.fx.get(id).map_or(1., |f| f.pop.p.max(0.5)) }
+    /// How far a folder's icon shows it open (0 closed – 1 open): its state, or on its way there.
+    pub(crate) fn open_icon(&self, id: &str, open: bool) -> f32 { self.icon_open.get(id).map_or(if open { 1. } else { 0. }, Fade::unit) }
     pub(crate) fn has_children(&self, id: &str) -> bool { self.rows.borrow().parents.contains(id) }
     pub(crate) fn doc_count(&self, id: &str) -> usize { self.rows.borrow().doc_counts.get(id).copied().unwrap_or(0) }
     /// How far the rename field on `id` has faded in (0–1).
@@ -666,6 +670,13 @@ impl Workspace {
         // Rows that appear at once, without fading in (folding is instant).
         let mut instant: HashSet<String> = HashSet::new();
         if primed {
+            // The icon crossfades about as fast as shadcn's fades (150 ms); at once with reduced motion.
+            if !crate::reduce_motion::on() {
+                for (f, to) in open_now.difference(&fd.was_open).map(|f| (f, 1.)).chain(fd.was_open.difference(&open_now).map(|f| (f, 0.))) {
+                    let from = fd.icon_open.get(f).map_or(1. - to, |a| a.p);
+                    fd.icon_open.insert(f.clone(), QUICK.from(from, to));
+                }
+            }
             for f in open_now.difference(&fd.was_open) {
                 let Some(i) = position(f.as_str()) else { continue };
                 if under(&rows, i).is_empty() { continue; }
@@ -696,6 +707,8 @@ impl Workspace {
             }
         }
         fd.was_open = open_now;
+        // (stepped before the rows, so a list still crossfading an icon is not taken as settled)
+        fd.icon_open.retain(|_, f| { let m = f.step(dt); moving |= m; m });
         // Lifting an open folder closes its rows into the place it left ...
         if let Some(id) = &dragged && let Some(i) = fd.shown.iter().position(|r| &r.entry.id == id) && position(id.as_str()).is_none() {
             let gone = under(&fd.shown, i);
@@ -1020,8 +1033,9 @@ impl Workspace {
                 return;
             }
             let shown = self.view == crate::app::View::Folder && self.folder_current.as_deref() == Some(id);
-            let (open_page, opening) = folder_click(on_icon, shown, self.expanded.contains(id));
+            let (open_page, fold) = folder_click(on_icon, shown, self.expanded.contains(id), crate::settings::prefs().folder_name_unfolds);
             if open_page && !self.open_folder(id, window, cx) { return; }
+            let Some(opening) = fold else { cx.notify(); return };
             self.set_sidebar_folder_open(id, opening, on_icon && all, cx);
         } else { self.open(id, window, cx); }
     }
@@ -1092,7 +1106,11 @@ impl Workspace {
 /// folder's page is the one shown and whether it is unfolded: (open its page, unfold it — else fold).
 /// Every click flips the fold; the row also opens the page when another is shown (opening a folder
 /// elsewhere, by search, links or back, leaves the tree alone, #556).
-fn folder_click(on_icon: bool, shown: bool, unfolded: bool) -> (bool, bool) { (!on_icon && !shown, !unfolded) }
+/// With 设置 › 通用 › 点击文件夹名时展开 off (#736) the name only opens the page and leaves the fold
+/// alone, as Finder's sidebar does; the chevron still folds. (open its page, the fold to set).
+fn folder_click(on_icon: bool, shown: bool, unfolded: bool, name_unfolds: bool) -> (bool, Option<bool>) {
+    (!on_icon && !shown, (on_icon || name_unfolds).then_some(!unfolded))
+}
 
 #[cfg(test)]
 mod tests {
@@ -1103,14 +1121,19 @@ mod tests {
     /// page, and from the chevron, a click only flips the fold.
     #[test]
     fn one_click_on_a_folder_row_flips_its_fold() {
-        assert_eq!(folder_click(false, false, true), (true, false));
-        assert_eq!(folder_click(false, false, false), (true, true));
-        assert_eq!(folder_click(false, true, true), (false, false));
-        assert_eq!(folder_click(false, true, false), (false, true));
+        assert_eq!(folder_click(false, false, true, true), (true, Some(false)));
+        assert_eq!(folder_click(false, false, false, true), (true, Some(true)));
+        assert_eq!(folder_click(false, true, true, true), (false, Some(false)));
+        assert_eq!(folder_click(false, true, false, true), (false, Some(true)));
         for shown in [false, true] {
-            assert_eq!(folder_click(true, shown, true), (false, false));
-            assert_eq!(folder_click(true, shown, false), (false, true));
+            for name in [false, true] {
+                assert_eq!(folder_click(true, shown, true, name), (false, Some(false)));
+                assert_eq!(folder_click(true, shown, false, name), (false, Some(true)));
+            }
         }
+        // #736: the setting off, the name opens the page and leaves the fold as it is.
+        assert_eq!(folder_click(false, false, true, false), (true, None));
+        assert_eq!(folder_click(false, true, false, false), (false, None));
     }
 
     /// A row thousands of rows down settles as one at the top does, in the same frames: its last

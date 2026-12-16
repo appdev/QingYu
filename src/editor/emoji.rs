@@ -338,7 +338,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn emoji_without_a_picture_are_found() {
-        let ts = gpui::WindowTextSystem::new(Arc::new(gpui::TextSystem::new(Arc::new(gpui_apple::AppleTextSystem::new()))));
+        let ts = gpui::WindowTextSystem::new(Arc::new(gpui::TextSystem::new(Arc::new(gpui_platform_apple::AppleTextSystem::new()))));
         let set = [("cat", "🐱"), ("heart", "❤️"), ("family", "👨‍👩‍👧"), ("flag", "🇨🇳"), ("keycap", "1️⃣"), ("tone", "👍🏽"), ("new", "\u{1faff}\u{378}"), ("joined", "🐱\u{200d}\u{378}")];
         let mut no: Vec<&str> = undrawn(&ts, gpui::font("Helvetica"), set.into_iter()).into_iter().collect();
         no.sort();
@@ -390,7 +390,7 @@ mod font_tests {
     #[test]
     fn bundled_emoji_font_draws_emoji() {
         let b = crate::assets::get(super::FONT).expect("bundled on Linux");
-        let ts = std::rc::Rc::new(gpui::WindowTextSystem::new(std::sync::Arc::new(gpui::TextSystem::new(std::sync::Arc::new(gpui_wgpu::CosmicTextSystem::new("Noto Sans"))))));
+        let ts = std::rc::Rc::new(gpui::WindowTextSystem::new(std::sync::Arc::new(gpui::TextSystem::new(std::sync::Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new("Noto Sans"))))));
         // Twice: the second copy replaces the first (vendor/PATCHES.md #43).
         ts.add_fonts(vec![std::borrow::Cow::Borrowed(b)]).unwrap();
         ts.add_fonts(vec![std::borrow::Cow::Borrowed(b)]).unwrap();

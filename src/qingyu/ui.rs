@@ -875,7 +875,7 @@ impl Workspace {
                     .sized(ButtonSize::Sm)
                     .label(tr("打开", "Open"))
                     .on_click(cx.listener(move |w, _, window, cx| {
-                        w.open_paths(std::slice::from_ref(&open_path), window, cx);
+                        w.open_paths(std::slice::from_ref(&open_path), crate::local_files::Landing::Tab, window, cx);
                     }))
             });
             let local_btn = Button::outline(SharedString::from(format!("qy-cf-local-{idx}")))

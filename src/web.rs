@@ -1,5 +1,5 @@
 //! The web demo keeps edits in memory. Self-hosted libraries use their server.
-//! Fonts are fetched and CJK text falls back to the browser's canvas text.
+//! Fonts are fetched and CJK text falls back to the browser's canvas text (`gpui_platform_web`).
 
 use crate::*;
 use std::borrow::Cow;
@@ -203,7 +203,7 @@ async fn fetch_font(name: &str) -> Option<Vec<u8>> {
     fetch(&asset_url(&format!("fonts/{name}"))).await.map_err(|e| log::warn!("{e}")).ok()
 }
 
-/// Files picked in the browser's picker or dropped on the window (gpui_web `set_file_sink`): put in
+/// Files picked in the browser's picker or dropped on the window (gpui_platform_web `set_file_sink`): put in
 /// memory under `/tmp`, a folder per batch, where what takes them (an insert, an import) copies them
 /// from as it would from the desktop's disk. Older batches go as a new one comes (the last two stay).
 fn take_files(files: Vec<(String, Vec<u8>)>) -> Vec<std::path::PathBuf> {
@@ -224,7 +224,7 @@ fn take_files(files: Vec<(String, Vec<u8>)>) -> Vec<std::path::PathBuf> {
     }).collect()
 }
 
-/// Where the app saves what it is asked to (gpui_web `set_save_sink`: 导出, a table's CSV, 下载为…):
+/// Where the app saves what it is asked to (gpui_platform_web `set_save_sink`: 导出, a table's CSV, 下载为…):
 /// a file of the page, handed to the browser as a download once written and left alone a moment.
 fn save_to(name: Option<&str>) -> Option<std::path::PathBuf> {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -359,11 +359,11 @@ fn add_fonts(fonts: Vec<Cow<'static, [u8]>>, cx: &mut App) {
 fn run(fonts: Vec<Cow<'static, [u8]>>) {
     // Single-threaded: no cross-origin isolation needed on the site. CJK
     // text borrows the browser's fonts through canvas.
-    let platform = gpui_web::WebPlatform::new_with_system_font(false, gpui_web::WebBackendPreference::Auto, gpui_web::CanvasFontFallback::EmojiAndCjk, theme::SYSTEM_FONT);
+    let platform = gpui_platform_web::WebPlatform::new_with_system_font(false, gpui_platform_web::WebBackendPreference::Auto, gpui_platform_web::CanvasFontFallback::EmojiAndCjk, theme::SYSTEM_FONT);
     // pictures from elsewhere (the account's avatar) go through the browser's fetch
     let http = std::sync::Arc::new(platform.fetch_http_client());
-    gpui_web::set_file_sink(take_files);
-    gpui_web::set_save_sink(save_to);
+    gpui_platform_web::set_file_sink(take_files);
+    gpui_platform_web::set_save_sink(save_to);
     let app = Application::with_platform(std::rc::Rc::new(platform)).with_assets(assets::Assets);
     app.run(move |cx: &mut App| {
         add_fonts(fonts, cx);

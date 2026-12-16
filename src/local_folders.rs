@@ -99,7 +99,13 @@ impl Workspace {
     }
 
     /// The labels of 添加文件夹… where it makes a folder instead (the web: `new_folder_dialog`).
-    pub(crate) fn add_folder_label() -> &'static str { if single_workspace() { tr("选择笔记库…", "Choose Note Library…") } else { tr("新建文件夹…", "New Folder…") } }
+    /// On Android a picked folder is copied into the app (no lasting access to the folder itself), so the label says so (#740).
+    pub(crate) fn add_folder_label() -> &'static str {
+        if cfg!(target_os = "android") { tr("导入文件夹副本…", "Import a folder copy…") }
+        else if single_workspace() { tr("选择笔记库…", "Choose Note Library…") }
+        else if cfg!(target_family = "wasm") { tr("新建文件夹…", "New Folder…") }
+        else { tr("添加文件夹…", "Add folder…") }
+    }
 
     /// Add `dirs` as top-level folders; the sidebar shows the last one. A folder
     /// added for the first time is looked at first, off the main thread: a very
@@ -326,6 +332,10 @@ impl Workspace {
         let (name, path, missing) = open.map(|r| (r.1, r.2, r.3.is_some())).unwrap_or_default();
         let (doc, folder, rename, k1, k2, k3, top_row, win, cm) = (m.id.clone(), m.id.clone(), m.id.clone(), key.to_string(), key.to_string(), key.to_string(), m.id.clone(), m.id.clone(), m.id.clone());
         let k5 = key.to_string();
+        let (k6, top6) = (key.to_string(), m.id.clone());
+        // 全部折叠 (#760): anything open inside it
+        let open_inside = self.entries.iter().any(|e| e.top == key && e.id != m.id && self.expanded.contains(&e.id));
+        let zip_dir = path.clone();
         // from its page's header "…": 批量管理 over that page, as its header's own button did
         let page = m.from.as_deref() == Some(crate::folder_page::header::TB_MORE);
         let sub = crate::folder_page::row_sort_sub();
@@ -360,6 +370,13 @@ impl Workspace {
                     if page { w.batch_top = None } else { w.batch_top = Some(k3.clone()); w.expanded.insert(top_row.clone()); }
                     cx.notify();
                 })))
+                // every folder open in it folds, at once; the top-level folder itself stays open
+                .when(open_inside, |m| m.child(row("rr-collapse", "chevrons-down-up", tr("全部折叠", "Collapse all")).on_click(cx.listener(move |w, _, _, cx| {
+                    w.row_menu = None;
+                    let inside: Vec<String> = w.entries.iter().filter(|e| e.top == k6 && e.id != top6).map(|e| e.id.clone()).collect();
+                    for id in inside { w.expanded.remove(&id); }
+                    cx.notify();
+                }))))
                 // as a folder's: its page in a window of its own
                 .when(!cfg!(any(target_family = "wasm", mobile)), |m| m.child(row("rr-window", "copy", crate::settings::text("在新窗口中打开")).on_click(cx.listener(move |w, _, window, cx| w.open_in_new_window(win.clone(), window, cx)))))
                 // 所有评论 in it (comments.md 6)
@@ -374,6 +391,8 @@ impl Workspace {
                 // where 显示 › 仅此文件夹 is the same thing
                 .when(!page, |d| d.child(self.folder_sort_row("rr-sort", crate::settings::text("排序"), m.sub && !missing, sub.clone(), cx)))
                 .when(can_reveal(), |m| m.child(row("rr-reveal", "folder", show_in_files()).on_click(cx.listener(move |w, _, _, cx| { w.row_menu = None; cx.reveal_path(&path); cx.notify(); }))))
+                // the folder as one .zip, its pictures inside wherever the library keeps them (folder_zip)
+                .when(crate::folder_zip::offered(), |m| m.child(row("rr-zip", "export", crate::folder_zip::label()).on_click(cx.listener(move |w, _, window, cx| w.export_folder_zip(zip_dir.clone(), window, cx)))))
                 // the top-level folder itself: no path from it to copy
                 .children(crate::copy_path::items(&m.id, false, cx))
                 .child(crate::design::MenuSeparator::new());

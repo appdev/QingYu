@@ -1069,7 +1069,7 @@ impl Workspace {
         if self.store.loading() {
             self.folder_page.folders.file_drop = None;
             let open: Vec<_> = paths.into_iter().filter(|p| p.fs_is_dir() || crate::local_files::is_markdown_path(p)).collect();
-            if open.is_empty() { self.still_loading(cx); } else { self.open_paths(&open, window, cx); }
+            if open.is_empty() { self.still_loading(cx); } else { self.open_paths(&open, crate::local_files::Landing::Tab, window, cx); }
             return;
         }
         if self.folder_page.folders.file_drop.is_none() { self.folder_page.folders.file_drop = Some(FileDrop::new(paths)); }

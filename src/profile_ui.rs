@@ -35,23 +35,48 @@ impl AvatarCrop {
 }
 
 impl Workspace {
-    /// 你的资料's card: 头像 (picked and cut here, or the account's, or the initial) and 昵称.
+    /// 你的资料's card: 头像 (synced with QingYu Cloud when signed in, else local) and 昵称.
     pub(crate) fn profile_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        #[cfg(any(not(target_family = "wasm"), feature = "web-library"))]
+        let qy_profile = crate::qingyu::QingYu::view(cx).profile.clone();
+        #[cfg(all(target_family = "wasm", not(feature = "web-library")))]
+        let qy_profile: Option<fdl_core::remote::qingyu::model::Profile> = None;
+        let signed_in = qy_profile.is_some();
+        #[cfg(not(target_family = "wasm"))]
+        let pending_name = self.profile_name_save.is_some();
+        #[cfg(target_family = "wasm")]
+        let pending_name = false;
+        if let Some(ref p) = qy_profile {
+            let target = (p.id.clone(), p.display_name.clone());
+            if self.profile_name_synced.borrow().as_ref() != Some(&target) && !pending_name {
+                *self.profile_name_synced.borrow_mut() = Some(target);
+                self.profile_name_field.update(cx, |t, cx| t.set_text(&p.display_name, cx));
+            }
+        } else if self.profile_name_synced.borrow().is_some() {
+            *self.profile_name_synced.borrow_mut() = None;
+            let local = crate::settings::prefs().profile_name;
+            self.profile_name_field.update(cx, |t, cx| t.set_text(&local, cx));
+        }
+
         let name = crate::profile::name();
         let own = crate::profile::own_picture();
-        let account = crate::profile::account_picture();
-        let picture = own.clone().or(account.clone());
-        let about = match (&own, &account) {
-            (None, Some(_)) => tr("用在评论、版本历史等处。现在用的是云账号的头像。", "Shown on your comments and in version history. It’s your cloud account’s picture for now."),
-            _ => tr("用在评论、版本历史等处。没有设置时显示名字的首字。", "Shown on your comments and in version history. Without one, the first letter of your name."),
+        let picture = crate::profile::picture();
+        let about = if signed_in {
+            tr("用在评论、版本历史和轻羽云账号。修改会同步到轻羽云。", "Shown on your comments, version history, and QingYu Cloud. Changes sync to your account.")
+        } else {
+            tr("用在评论、版本历史等处。没有设置时显示名字的首字。", "Shown on your comments and in version history. Without one, the first letter of your name.")
         };
-        let fallback = crate::profile::account_name().unwrap_or_else(fdl_core::comments::system_author);
+        let fallback = if let Some(ref p) = qy_profile {
+            [&p.name, &p.email].into_iter().find(|s| !s.is_empty()).cloned().unwrap_or_else(fdl_core::comments::system_author)
+        } else {
+            fdl_core::comments::system_author()
+        };
         if self.profile_name_field.read(cx).placeholder().as_ref() != fallback {
             let f = fallback.clone();
             self.profile_name_field.update(cx, |t, cx| t.set_placeholder(f, cx));
         }
-        let name_about = if crate::profile::account_name().is_some() {
-            tr("评论和版本历史里显示的名字。留空则用云账号的名字。", "The name on your comments and in version history. Empty uses your cloud account’s.")
+        let name_about = if signed_in {
+            tr("用在评论、版本历史和轻羽云账号。修改会同步到轻羽云。", "Shown on your comments, version history, and QingYu Cloud. Changes sync to your account.")
         } else {
             tr("评论和版本历史里显示的名字。留空则用系统账户的名字。", "The name on your comments and in version history. Empty uses your system account’s.")
         };
@@ -66,13 +91,12 @@ impl Workspace {
                 .child(Button::outline("profile-pick").sized(ButtonSize::Sm).label(tr("选择图片…", "Choose Picture…"))
                     .on_click(cx.listener(|w, _, window, cx| w.pick_avatar(window, cx))))
         } else { pic.child(avatar) };
-        if own.is_some() && can_pick {
-            pic = pic.child(div().relative().child(Button::ghost("profile-remove").sized(ButtonSize::Sm).label(tr("移除", "Remove"))
-                .on_click(cx.listener(|w, _, _, cx| {
-                    w.set_pref(|p| p.profile_avatar.clear(), cx);
-                    crate::profile::remove_old(None);
-                    cx.notify();
-                }))).children(crate::devtools::anchor_probe("profile-remove")));
+        let show_remove = if signed_in { qy_profile.as_ref().is_some_and(|p| p.custom_avatar) } else { own.is_some() };
+        if show_remove && can_pick {
+            let remove_label = if signed_in { tr("恢复默认", "Reset") } else { tr("移除", "Remove") };
+            pic = pic.child(div().relative().child(Button::ghost("profile-remove").sized(ButtonSize::Sm).label(remove_label)
+                .on_click(cx.listener(|w, _, _, cx| w.remove_avatar(cx))))
+                .children(crate::devtools::anchor_probe("profile-remove")));
         }
         vec![
             row(tr("头像", "Picture"), Some(about.into()), pic).into_any_element(),
@@ -80,6 +104,72 @@ impl Workspace {
                 crate::design::Field::new("pref-profile-name").sized(crate::design::FieldSize::Sm).w(px(200.))
                     .child(div().relative().flex_1().min_w_0().child(self.profile_name_field.clone()).children(crate::devtools::anchor_probe("profile-name")))).into_any_element(),
         ]
+    }
+
+    pub(crate) fn profile_name_changed(&mut self, text: String, cx: &mut Context<Self>) {
+        #[cfg(any(not(target_family = "wasm"), feature = "web-library"))]
+        if crate::qingyu::QingYu::view(cx).profile.is_some() {
+            #[cfg(not(target_family = "wasm"))]
+            {
+                let task = cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(800)).await;
+                    let _ = this.update(cx, |w, cx| w.commit_cloud_profile_name(cx));
+                });
+                self.profile_name_save = Some(task);
+            }
+            #[cfg(target_family = "wasm")]
+            let _ = text;
+            return;
+        }
+        self.set_pref(|p| p.profile_name = text, cx);
+        crate::profile::sync_person();
+    }
+
+    pub(crate) fn commit_cloud_profile_name(&mut self, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.profile_name_save = None;
+            let Some(profile) = crate::qingyu::QingYu::view(cx).profile.clone() else { return };
+            let next = self.profile_name_field.read(cx).text.trim().to_string();
+            if next == profile.display_name.trim() { return }
+            if next.chars().count() > 80 || next.chars().any(char::is_control) {
+                self.show_toast_kind(crate::ui::ToastKind::Error, tr("昵称最多 80 个字符且不能包含控制字符", "Name must be at most 80 characters without control characters"), cx);
+                return;
+            }
+            let rx = crate::qingyu::QingYu::update_profile(Some(next), None, cx);
+            let task = cx.background_spawn(async move { rx.recv().unwrap_or_else(|_| Err(tr("同步服务未响应", "Sync service did not respond").into())) });
+            cx.spawn(async move |this, cx| {
+                if let Err(e) = task.await {
+                    let _ = this.update(cx, |w, cx| {
+                        w.show_toast_kind(crate::ui::ToastKind::Error, &format!("{}: {e}", tr("昵称保存失败", "Couldn’t save the name")), cx);
+                    });
+                }
+            }).detach();
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = cx;
+    }
+
+    fn remove_avatar(&mut self, cx: &mut Context<Self>) {
+        #[cfg(any(not(target_family = "wasm"), feature = "web-library"))]
+        if crate::qingyu::QingYu::view(cx).profile.is_some() {
+            #[cfg(not(target_family = "wasm"))]
+            {
+                let rx = crate::qingyu::QingYu::update_profile(None, Some(String::new()), cx);
+                let task = cx.background_spawn(async move { rx.recv().unwrap_or_else(|_| Err(tr("同步服务未响应", "Sync service did not respond").into())) });
+                cx.spawn(async move |this, cx| {
+                    if let Err(e) = task.await {
+                        let _ = this.update(cx, |w, cx| {
+                            w.show_toast_kind(crate::ui::ToastKind::Error, &format!("{}: {e}", tr("头像恢复默认失败", "Couldn’t reset the picture")), cx);
+                        });
+                    }
+                }).detach();
+            }
+            return;
+        }
+        self.set_pref(|p| p.profile_avatar.clear(), cx);
+        crate::profile::remove_old(None);
+        cx.notify();
     }
 
     /// 选择图片…: a picture from this computer, then the dialog to cut it round.
@@ -107,9 +197,26 @@ impl Workspace {
         #[cfg(not(target_family = "wasm"))]
         {
             let (x, y, side) = c.square();
-            match crate::profile::save_avatar(&c.path, x, y, side) {
-                Ok(name) => self.set_pref(|p| p.profile_avatar = name, cx),
-                Err(e) => self.show_toast_kind(crate::ui::ToastKind::Error, &format!("{}: {e}", tr("头像保存失败", "Couldn’t save the picture")), cx),
+            if crate::qingyu::QingYu::view(cx).profile.is_some() {
+                match crate::profile::encode_avatar_data_url(&c.path, x, y, side) {
+                    Ok(data_url) => {
+                        let rx = crate::qingyu::QingYu::update_profile(None, Some(data_url), cx);
+                        let task = cx.background_spawn(async move { rx.recv().unwrap_or_else(|_| Err(tr("同步服务未响应", "Sync service did not respond").into())) });
+                        cx.spawn(async move |this, cx| {
+                            if let Err(e) = task.await {
+                                let _ = this.update(cx, |w, cx| {
+                                    w.show_toast_kind(crate::ui::ToastKind::Error, &format!("{}: {e}", tr("头像保存失败", "Couldn’t save the picture")), cx);
+                                });
+                            }
+                        }).detach();
+                    }
+                    Err(e) => self.show_toast_kind(crate::ui::ToastKind::Error, &format!("{}: {e}", tr("头像保存失败", "Couldn’t save the picture")), cx),
+                }
+            } else {
+                match crate::profile::save_avatar(&c.path, x, y, side) {
+                    Ok(name) => self.set_pref(|p| p.profile_avatar = name, cx),
+                    Err(e) => self.show_toast_kind(crate::ui::ToastKind::Error, &format!("{}: {e}", tr("头像保存失败", "Couldn’t save the picture")), cx),
+                }
             }
         }
         #[cfg(target_family = "wasm")]

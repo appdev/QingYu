@@ -6,7 +6,7 @@
 
 Set the same stable version in the root, `crates/core` and `crates/cli` manifests and commit the updated `Cargo.lock` on `main`. Optional notes go in `docs/releases/X.Y.Z.md`.
 
-In **Actions → Release → Run workflow**, select `main`. Leave the version empty to use the manifests, or enter the matching `X.Y.Z` or `vX.Y.Z`. The default `check` validates the source, version and signing configuration without building. Choose `draft` to review the downloads before publishing in GitHub, or `publish` to go live after all checks pass. Pushing a matching `vX.Y.Z` tag on a commit from `main` also publishes. An existing release or draft stops the workflow. Review it in Releases before retrying.
+In **Actions → Release → Run workflow**, select `main`. Leave the version empty to use the manifests, or enter the matching `X.Y.Z` or `vX.Y.Z`. The default `check` validates the source, version and signing configuration without building. Choose `draft` to review the downloads before publishing in GitHub, or `publish` to go live after all checks pass. Pushing a tag does not start a release. An existing release or draft stops the workflow. Review it in Releases before retrying.
 
 The workflow collects the Windows x64 installer (unsigned), Linux x86_64 archive, AppImage and zsync file, and a signed Android arm64 APK. Each download has a SHA-256 checksum and an entry in `SHA256SUMS`. The app's signed update feed is published separately below.
 

@@ -1205,7 +1205,7 @@ mod web_font_tests {
     #[test]
     fn guide_formulas_lay_out_in_the_web_fonts() {
         use std::borrow::Cow;
-        let platform = std::sync::Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts("Inter"));
+        let platform = std::sync::Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Inter"));
         let ts = gpui::WindowTextSystem::new(std::sync::Arc::new(gpui::TextSystem::new(platform)));
         let mut fonts: Vec<Cow<'static, [u8]>> = vec![Cow::Borrowed(include_bytes!("../../web/fonts/Inter-Regular.ttf")), Cow::Borrowed(include_bytes!("../../web/fonts/JetBrainsMono-Regular.ttf"))];
         fonts.extend(crate::assets::all().filter(|(p, _)| p.starts_with("fonts/katex/") && p.ends_with(".ttf")).map(|(_, b)| Cow::Borrowed(b)));
@@ -1220,7 +1220,7 @@ mod web_font_tests {
         // Linux's desktop text system is the same with the system's fonts behind: there the
         // skipped families fell back to a system face, and a matrix's parentheses came out small
         // and a cases brace in pieces (#516).
-        let desktop = gpui::WindowTextSystem::new(std::sync::Arc::new(gpui::TextSystem::new(std::sync::Arc::new(gpui_wgpu::CosmicTextSystem::new("Inter")))));
+        let desktop = gpui::WindowTextSystem::new(std::sync::Arc::new(gpui::TextSystem::new(std::sync::Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new("Inter")))));
         desktop.add_fonts(crate::assets::all().filter(|(p, _)| p.starts_with("fonts/katex/") && p.ends_with(".ttf")).map(|(_, b)| Cow::Borrowed(b)).collect()).unwrap();
         let nobody = desktop.resolve_font(&gpui::font("No Such Font"));
         for family in ["KaTeX_Size1", "KaTeX_Size2", "KaTeX_Size3", "KaTeX_Size4", "KaTeX_AMS"] {

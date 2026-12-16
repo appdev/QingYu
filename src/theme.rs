@@ -259,7 +259,7 @@ pub use fdl_html::color::craft;
 
 /// The platform's sans: the interface's family unless 外观 › 界面字体 says
 /// otherwise, and the document's when its theme names no family. On Linux
-/// fontconfig's sans-serif (`gpui_linux::system_ui_font_family`, #452).
+/// fontconfig's sans-serif (`gpui_platform_linux::system_ui_font_family`, #452).
 #[cfg(not(target_family = "wasm"))]
 pub const SYSTEM_FONT: &str = ".SystemUIFont";
 /// The web build brings its own fonts (src/web.rs).
@@ -573,8 +573,8 @@ mod linux_tests {
     #[test]
     fn system_font_is_fontconfigs_sans() {
         use gpui::PlatformTextSystem;
-        let family = gpui_linux::system_ui_font_family();
-        let ts = gpui_wgpu::CosmicTextSystem::new(&family);
+        let family = gpui_platform_linux::system_ui_font_family();
+        let ts = gpui_renderer_wgpu::CosmicTextSystem::new(&family);
         // The two names load the face twice, under separate ids: compare the faces.
         let face = |name: &str| {
             let id = ts.font_id(&gpui::font(name.to_string())).unwrap_or_else(|e| panic!("{name} ({family}): {e}"));

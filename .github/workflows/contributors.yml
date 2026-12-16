@@ -1,12 +1,6 @@
 name: Update contributors
 
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - docs/images/contributors.svg
-  schedule:
-    - cron: '23 */6 * * *'
   workflow_dispatch:
 
 permissions:

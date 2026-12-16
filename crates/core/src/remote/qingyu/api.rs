@@ -393,6 +393,17 @@ impl<H: Http> ApiClient<H> {
         self.authed("GET", "me", None)
     }
 
+    pub fn update_profile(&self, display_name: Option<&str>, avatar: Option<&str>) -> Result<Profile, ApiError> {
+        let mut body = serde_json::Map::new();
+        if let Some(name) = display_name {
+            body.insert("displayName".into(), Value::String(name.to_string()));
+        }
+        if let Some(pic) = avatar {
+            body.insert("avatar".into(), Value::String(pic.to_string()));
+        }
+        self.authed("POST", "profile", Some(&Value::Object(body)))
+    }
+
     pub fn subscription(&self) -> Result<Subscription, ApiError> {
         self.authed("GET", "subscription", None)
     }
@@ -581,5 +592,37 @@ mod tests {
             other.join().unwrap();
         });
         assert_eq!(api.http.0.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn update_profile_posts_only_specified_fields() {
+        struct TestHttp(Mutex<Vec<(String, Value)>>);
+        impl Http for TestHttp {
+            fn send(&self, req: Request) -> crate::remote::Result<crate::remote::Response> {
+                let body: Value = serde_json::from_slice(req.body.as_deref().unwrap()).unwrap();
+                self.0.lock().unwrap().push((req.url, body));
+                Ok(crate::remote::Response {
+                    status: 200,
+                    body: serde_json::to_vec(&json!({
+                        "status": "ok",
+                        "data": {
+                            "id": "u1", "name": "a@example.com", "email": "a@example.com",
+                            "displayName": "新昵称", "avatar": "data:image/png;base64,AA==", "customAvatar": true
+                        }
+                    })).unwrap(),
+                    ..Default::default()
+                })
+            }
+        }
+        let api = ApiClient::new(TestHttp(Mutex::default()), Some(Tokens {
+            access_token: "tok".into(), refresh_token: "ref".into(), expires_at: u64::MAX, session_expires_at: u64::MAX,
+        }));
+        let p = api.update_profile(Some("新昵称"), Some("data:image/png;base64,AA==")).unwrap();
+        assert_eq!(p.display_name, "新昵称");
+        assert!(p.custom_avatar);
+        let calls = api.http.0.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "https://api.qynotes.com/api/client/v1/profile");
+        assert_eq!(calls[0].1, json!({"displayName": "新昵称", "avatar": "data:image/png;base64,AA=="}));
     }
 }

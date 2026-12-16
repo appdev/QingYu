@@ -23,6 +23,14 @@ const HORIZONTAL_MIN: f32 = 578.;
 const TOUCH_PICTURE_GAP: f32 = 8.;
 const ANIMATION: Duration = Duration::from_millis(250);
 
+/// #737: a picture at a share of the page lines up with 分栏 columns, as a CSS grid's spans do:
+/// 50% ends where the first of two columns' text ends, 25% / 75% where one or three of four do.
+/// The columns lose the gaps between them and their own 2px sides (the grid overhangs by 2).
+pub(super) fn column_span(share: f32, page: f32) -> f32 {
+    let gutter = GAP + 4.;
+    share * (page + gutter) - gutter
+}
+
 /// A column resize in progress.
 pub struct ColDrag {
     pub grid: BlockId,

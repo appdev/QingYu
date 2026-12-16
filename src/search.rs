@@ -6,7 +6,7 @@
 use crate::app::Workspace;
 use crate::settings::display_title;
 use crate::store::Entry;
-use crate::design::{Button, ButtonSize, Dialog, Separator, scrim};
+use crate::design::{Button, ButtonSize, Dialog, Segment, Segmented, Separator, scrim};
 use crate::theme::{self, Theme};
 use crate::ui::{ROW_RADIUS, TipExt, TipSide, format_visit, icon, ui_runs, ui_text};
 use gpui::{prelude::FluentBuilder, *};
@@ -67,6 +67,8 @@ pub(crate) struct SearchOptions {
     pub word: bool,
     /// 只搜标题: bodies are not searched.
     pub title_only: bool,
+    /// 搜索范围 (#744): only the top-level folder in front, not every one in the sidebar.
+    pub here: bool,
 }
 
 /// A letter, digit or `_` that 全词匹配 won't cut through. CJK ideographs,
@@ -522,7 +524,7 @@ impl SearchCache {
         if !matches!(&self.hits, Some(h) if h.generation == self.generation && h.q == q && h.options == o && h.twins == twins) {
             // `key:value` words narrow by 属性; `terms` leaves them out of the text.
             let filters = prop_filters(q);
-            let plain = o == SearchOptions::default();
+            let plain = SearchOptions { here: false, ..o } == SearchOptions::default();
             let ts = terms(q);
             let tags: Vec<String> = q.split_whitespace().filter_map(tag_term).map(str::to_lowercase).collect();
             let hit = |text: &str, lower: &str, t: &str| if plain { lower.contains(t) } else { find_opt(text, lower, t, o, 0).is_some() };
@@ -800,10 +802,30 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The entries the search leaves out: twins of others through a nested top-level folder (one
+    /// row, the active one's: workspaces.md 2.6), and with 搜索范围 at the folder in front (#744)
+    /// whatever another top-level folder holds.
+    fn search_mask(&self) -> Vec<bool> {
+        let top = self.store.active_top().unwrap_or_default();
+        let mut mask = self.store.twins(&self.entries, &top);
+        if self.search_options().here && self.search_scopes().is_some() {
+            for (m, e) in mask.iter_mut().zip(&self.entries) { *m |= e.top != top; }
+        }
+        mask
+    }
+
+    /// The top-level folder in front's name, when there are others to leave out (#744).
+    fn search_scopes(&self) -> Option<String> {
+        let tops = self.store.shown_tops();
+        if tops.len() < 2 { return None }
+        let top = self.store.active_top()?;
+        tops.into_iter().find(|t| t.0 == top).map(|t| t.1)
+    }
+
     /// [`Self::search_results`] as indices into `entries`.
     fn search_rows(&self, q: &str) -> Vec<usize> {
         // A file in two nested top-level folders is one row: the active one's (workspaces.md 2.6).
-        let twins = self.store.twins(&self.entries, &self.store.active_top().unwrap_or_default());
+        let twins = self.search_mask();
         if q.is_empty() {
             // An attachment opened in its own window belongs to its page, not to 最近浏览.
             let mut recent: Vec<usize> = (0..self.entries.len()).filter(|&i| self.entries[i].note.is_none() && !self.entries[i].meta.attachment() && !twins[i]).collect();
@@ -818,14 +840,14 @@ impl Workspace {
     /// for a hit its further hits in the body (#467).
     fn search_items(&self, q: &str) -> Vec<(usize, Option<usize>)> {
         if q.is_empty() { return self.search_rows(q).into_iter().map(|i| (i, None)).collect() }
-        let twins = self.store.twins(&self.entries, &self.store.active_top().unwrap_or_default());
+        let twins = self.search_mask();
         self.search_cache.borrow_mut().rows(&self.entries, q, twins).items.clone()
     }
 
     /// Each hit row's height for `q` (not empty): the summary's line count
     /// decides it, so only rows near the view need building.
     fn search_heights(&self, q: &str, window: &Window) -> Vec<f32> {
-        let twins = self.store.twins(&self.entries, &self.store.active_top().unwrap_or_default());
+        let twins = self.search_mask();
         let mut cache = self.search_cache.borrow_mut();
         let cache = &mut *cache;
         if let Some((font, h)) = &cache.rows(&self.entries, q, twins).heights && *font == theme::ui_family() {
@@ -930,7 +952,7 @@ impl Workspace {
     /// tags nested under it, those; while a `#…` or `tag:…` is typed, those it completes to.
     fn search_tags(&self, cx: &App) -> Option<(Option<String>, Vec<TagChip>)> {
         let raw = self.search.read(cx).text.clone();
-        let twins = self.store.twins(&self.entries, &self.store.active_top().unwrap_or_default());
+        let twins = self.search_mask();
         let pages = || self.entries.iter().zip(&twins).filter(|(e, t)| !**t && e.note.is_none()).map(|(e, _)| e.tags.as_slice());
         let (under, list): (Option<String>, Vec<TagChip>) = if raw.trim().is_empty() {
             (None, tag_level(pages(), None))
@@ -1036,6 +1058,8 @@ impl Workspace {
         let tags = self.search_tag_section(cx).map(|d| d.border_b_1().border_color(Theme::line_divider()));
         let vh = f32::from(window.viewport_size().height);
         let dialog_h = 630f32.min(vh - 120.).max(200.);
+        // Room for 搜索范围's track (#744) when there is a choice of folders.
+        let footer_h = if self.search_scopes().is_some() { 44. } else { 36. };
 
         let input = div()
             .flex_none()
@@ -1124,7 +1148,7 @@ impl Workspace {
             // spacers of the row's height, so the scrollbar and scroll
             // positions stay the same.
             let heights = self.search_heights(&q, window);
-            let view = dialog_h - 46. - 1. - 36.;
+            let view = dialog_h - 46. - 1. - footer_h;
             let top = -f32::from(self.search_scroll.offset().y);
             let (mut y, mut sel) = (4., None);
             if let Some(s) = self.search_sel.filter(|&s| s < heights.len()) {
@@ -1148,7 +1172,7 @@ impl Workspace {
 
         let footer = div()
             .flex_none()
-            .h(px(36.))
+            .h(px(footer_h))
             .pl(px(14.))
             .pr(px(8.))
             .flex()
@@ -1163,7 +1187,16 @@ impl Workspace {
             .text_color(Theme::text_caption())
             .whitespace_nowrap()
             .overflow_hidden()
-            .child(ui_text(crate::settings::tr("支持 ↑↓ 键选择、Enter 键打开", "Use ↑↓ to select, Enter to open")));
+            .child(div().flex_1().min_w_0().overflow_hidden().child(ui_text(crate::settings::tr("支持 ↑↓ 键选择、Enter 键打开", "Use ↑↓ to select, Enter to open"))))
+            // 搜索范围 (#744): every top-level folder, or the one in front; with one there is no choice.
+            .children(self.search_scopes().map(|name| {
+                let here = o.here;
+                Segmented::new().named("search-scope").flex_none()
+                    .child(Segment::new(("search-scope", 0usize), crate::settings::tr("全部文件夹", "All folders")).selected(!here)
+                        .on_click(cx.listener(|w, _, window, cx| if w.search_options().here { w.toggle_search_option(|o| o.here = false, window, cx) })))
+                    .child(Segment::new(("search-scope", 1usize), name).selected(here)
+                        .on_click(cx.listener(|w, _, window, cx| if !w.search_options().here { w.toggle_search_option(|o| o.here = true, window, cx) })))
+            }));
 
         // The dialog's shell only: the input row, list and footer run edge to edge.
         let modal = Dialog::new("search-dialog")
@@ -1430,9 +1463,9 @@ mod tests {
         assert!(snippet("abc", "x", d).is_none());
     }
 
-    const CASE: SearchOptions = SearchOptions { case: true, word: false, title_only: false };
-    const WORD: SearchOptions = SearchOptions { case: false, word: true, title_only: false };
-    const TITLE: SearchOptions = SearchOptions { case: false, word: false, title_only: true };
+    const CASE: SearchOptions = SearchOptions { case: true, word: false, title_only: false, here: false };
+    const WORD: SearchOptions = SearchOptions { case: false, word: true, title_only: false, here: false };
+    const TITLE: SearchOptions = SearchOptions { case: false, word: false, title_only: true, here: false };
 
     #[test]
     fn match_case_and_whole_word() {
@@ -1441,7 +1474,7 @@ mod tests {
         assert_eq!(all("Apple apple APPLE", "Apple", CASE), ["Apple"]);
         // Whole words: not inside pineapple / apples / apple_pie; punctuation and CJK end a word.
         assert_eq!(all("pineapple apples apple_pie (apple) 吃apple了 Apple.", "apple", WORD), ["apple", "apple", "Apple"]);
-        let both = SearchOptions { case: true, word: true, title_only: false };
+        let both = SearchOptions { case: true, word: true, title_only: false, here: false };
         assert_eq!(all("Apple apple Apples", "Apple", both), ["Apple"]);
         // A query ending in punctuation only needs the word side bounded.
         assert_eq!(all("a.b a.bc xa.b", "a.b", WORD), ["a.b"]);
@@ -1469,7 +1502,7 @@ mod tests {
         cache.options = TITLE;
         assert_eq!(cache.rows(&entries, "rust", vec![false; entries.len()]).rows, [0, 2]);
         assert!(snippet("learn rust", "rust", TITLE).is_none());
-        cache.options = SearchOptions { case: true, word: true, title_only: true };
+        cache.options = SearchOptions { case: true, word: true, title_only: true, here: false };
         assert_eq!(cache.rows(&entries, "Rust", vec![false; entries.len()]).rows, [0]);
         // Switching back gives the plain hits again, not a stale cache.
         cache.options = SearchOptions::default();

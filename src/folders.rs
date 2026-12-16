@@ -522,6 +522,8 @@ impl Workspace {
                 // is the same thing
                 .when(!page, |d| d.child(self.folder_sort_row("fr-sort", crate::settings::text("排序"), m.sub, sub.clone(), cx)))
                 .when_some(self.store.folder_dir(Some(&m.id)).filter(|_| crate::local_folders::can_reveal()), |d, dir| d.child(row("fr-reveal", "folder", crate::local_folders::show_in_files()).on_click(cx.listener(move |w, _, _, cx| { w.row_menu = None; cx.reveal_path(&dir); cx.notify(); }))))
+                // the folder as one .zip, its pictures inside wherever the library keeps them (folder_zip)
+                .when_some(self.store.folder_dir(Some(&m.id)).filter(|_| crate::folder_zip::offered()), |d, dir| d.child(row("fr-zip", "export", crate::folder_zip::label()).on_click(cx.listener(move |w, _, window, cx| w.export_folder_zip(dir.clone(), window, cx)))))
                 .children(crate::copy_path::items(&m.id, true, cx))
                 // 置顶 takes a folder as it takes a page: its row there opens the folder's page
                 .child(row("fr-pin", if pinned { "pin-off" } else { "pin" }, if pinned { crate::settings::text("从“置顶”移除") } else { crate::settings::text("添加到“置顶”") })

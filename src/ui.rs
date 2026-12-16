@@ -217,10 +217,6 @@ pub trait TipExt: Sized {
     fn tip_md(self, text: &str, keys: Option<&str>, md: Option<&str>) -> Self {
         self.tip_label(doc_tip(text, keys, md), TipSide::Above)
     }
-    /// Menu items: to the right.
-    fn tip_right(self, text: &str, keys: Option<&str>) -> Self {
-        self.tip_label(doc_tip(text, keys, None), TipSide::Right)
-    }
     fn tip_label(self, label: String, side: TipSide) -> Self;
 }
 
@@ -971,7 +967,7 @@ mod truncate_tests {
     #[test]
     fn rtl_title_truncation_keeps_leading_words() {
         use gpui::{FontRun, PlatformTextSystem, px};
-        let fonts = gpui_apple::AppleTextSystem::new();
+        let fonts = gpui_platform_apple::AppleTextSystem::new();
         let font_id = fonts.font_id(&gpui::font(".SystemUIFont")).unwrap();
         let text = "ملاحظات طويلة باللغة العربية في الشريط الجانبي";
         let full = fonts.layout_line(text, px(14.), &[FontRun { font_id, len: text.len() }]);

@@ -178,12 +178,12 @@ mod tests {
     /// The text system of Linux, Android and the web gives a right-to-left line's glyphs from left to right as the
     /// others do, so a wrapped paragraph's rows each start at their left end (#721: on Android every row but the last
     /// stood its own width too far left). The font here has no Arabic: its empty boxes are laid out the same.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux"))] // gpui_renderer_wgpu is a dev-dependency there only
     #[test]
     fn wrapped_rtl_rows_start_at_their_left_end() {
         use gpui::{FontRun, PlatformTextSystem};
         use std::{borrow::Cow, sync::Arc};
-        let platform = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts("Inter"));
+        let platform = Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Inter"));
         platform.add_fonts(vec![Cow::Borrowed(include_bytes!("../../web/fonts/Inter-Regular.ttf"))]).unwrap();
         let font_id = platform.font_id(&gpui::font("Inter")).unwrap();
         let arabic = "ربنا لا تزغ قلوبنا بعد أن هديتنا وهب لنا من لدنك رحمة إنك أنت الوهاب";
@@ -208,12 +208,12 @@ mod tests {
     /// A right-to-left title keeps its word order as one line (the sidebar, tabs, the path
     /// above a page: #597, where Windows drew the second word first). One run, and a run
     /// per word (each set a hair larger, as a run after another is); Arabic, Hebrew, and
-    /// Chinese before Arabic. Windows has the same check in `gpui_windows`.
+    /// Chinese before Arabic. Windows has the same check in `gpui_platform_windows`.
     #[cfg(target_os = "macos")]
     #[test]
     fn rtl_titles_keep_their_word_order() {
         use gpui::{FontRun, PlatformTextSystem};
-        let fonts = gpui_apple::AppleTextSystem::new();
+        let fonts = gpui_platform_apple::AppleTextSystem::new();
         let mut bad = vec![];
         for family in [".SystemUIFont", "PingFang SC", "Menlo"] {
             let font_id = fonts.font_id(&gpui::font(family)).unwrap();

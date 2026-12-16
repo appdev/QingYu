@@ -347,6 +347,11 @@ impl R<'_> {
         matches!(self.ed.core.doc.blocks.as_slice(), [only] if only.id == b.id && b.text.is_empty() && b.children.is_empty())
     }
 
+    fn block_placeholder(&self, b: &Block, env: Env) -> Option<SharedString> {
+        let show_text_hint = (self.caret_in_empty(b) || self.only_empty_block(b)) && self.ed.slash.is_none();
+        block_placeholder(&b.kind, b.text.is_empty(), env.cell, self.ed.read_only, show_text_hint)
+    }
+
     fn spec_for(&self, b: &Block, env: Env) -> TextSpec {
         if crate::settings::feishu() { return self.spec_for_feishu(b, env); }
 
@@ -651,15 +656,7 @@ impl R<'_> {
 
         let spec = self.spec_for(b, env);
         if !env.cell && self.ed.toc_shown(b, self.focused) { return self.toc(b, spec.size, spec.line_height, cx) }
-        let placeholder = match b.kind {
-            // Table cells never show the hint (only the caret does).
-            BlockKind::Text if !env.cell && (self.caret_in_empty(b) || self.only_empty_block(b)) && self.ed.slash.is_none() => {
-                Some(crate::settings::text(TEXT_PLACEHOLDER).into())
-            }
-            // Empty headings always show "H1"…"H9", focused or not.
-            BlockKind::Heading { level, .. } if b.text.is_empty() => Some(format!("H{level}").into()),
-            _ => None,
-        };
+        let placeholder = self.block_placeholder(b, env);
         let (lh, size, weight) = (spec.line_height, spec.size, spec.weight);
         let align = if b.align == Align::Justify && (env.cell || matches!(b.kind, BlockKind::Heading { .. })) { Align::Left } else { b.align };
         let mut el = self.text_el(b.id, &b.text, spec, align, placeholder);
@@ -2600,15 +2597,7 @@ impl R<'_> {
 fn text_block_feishu(&self, b: &Block, env: Env, cx: &mut Context<Editor>) -> AnyElement {
         let spec = self.spec_for(b, env);
         if !env.cell && self.ed.toc_shown(b, self.focused) { return self.toc(b, spec.size, spec.line_height, cx) }
-        let placeholder = match b.kind {
-            // Table cells never show the hint (only the caret does).
-            BlockKind::Text if !env.cell && (self.caret_in_empty(b) || self.only_empty_block(b)) && self.ed.slash.is_none() => {
-                Some(crate::settings::text(TEXT_PLACEHOLDER).into())
-            }
-            // Empty headings always show "H1"…"H9", focused or not.
-            BlockKind::Heading { level, .. } if b.text.is_empty() => Some(format!("H{level}").into()),
-            _ => None,
-        };
+        let placeholder = self.block_placeholder(b, env);
         let (lh, size, weight) = (spec.line_height, spec.size, spec.weight);
         let align = if b.align == Align::Justify && (env.cell || matches!(b.kind, BlockKind::Heading { .. })) { Align::Left } else { b.align };
         let mut el = self.text_el(b.id, &b.text, spec, align, placeholder);
@@ -3066,10 +3055,31 @@ fn block_rtl(b: &Block) -> bool {
     }
 }
 
+fn block_placeholder(kind: &BlockKind, empty: bool, cell: bool, read_only: bool, show_text_hint: bool) -> Option<SharedString> {
+    match *kind {
+        // Table cells never show the hint (only the caret does); read-only views cannot insert.
+        BlockKind::Text if !cell && !read_only && show_text_hint => {
+            Some(crate::settings::text(TEXT_PLACEHOLDER).into())
+        }
+        // Empty headings always show "H1"…"H9", focused or not.
+        BlockKind::Heading { level, .. } if empty => Some(format!("H{level}").into()),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod rtl_tests {
-    use super::block_rtl;
+    use super::{block_placeholder, block_rtl, TEXT_PLACEHOLDER};
     use crate::model::{Align, Block, BlockKind, RichText};
+
+    #[test]
+    fn text_placeholder_hidden_when_read_only() {
+        assert_eq!(block_placeholder(&BlockKind::Text, true, false, false, true).as_deref(), Some(crate::settings::text(TEXT_PLACEHOLDER)));
+        assert_eq!(block_placeholder(&BlockKind::Text, true, false, true, true), None);
+        assert_eq!(block_placeholder(&BlockKind::Text, true, true, false, true), None);
+        assert_eq!(block_placeholder(&BlockKind::Text, true, false, false, false), None);
+        assert_eq!(block_placeholder(&BlockKind::Heading { level: 2, seq_auto: false }, true, false, true, true).as_deref(), Some("H2"));
+    }
 
     #[test]
     fn block_rtl_detects_rtl_text_and_containers() {

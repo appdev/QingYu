@@ -1,14 +1,7 @@
 name: AUR
 
-# Points the AUR package quiet-md-bin at each published release (packaging/aur/update.sh),
-# builds it and runs namcap in an Arch container, attaches the built
-# quiet-md-bin-<version>-<pkgrel>-x86_64.pkg.tar.zst to the release (for `pacman -U`),
-# then pushes the PKGBUILD to the AUR with the AUR_SSH_KEY secret. Run it by hand to
-# retry a release or to check without attaching or pushing.
-
+# Manually build and check quiet-md-bin. Attaching the package and pushing to AUR are opt-in.
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       version:
@@ -36,7 +29,7 @@ concurrency:
 
 jobs:
   aur:
-    if: github.repository == 's1dashu/quiet-md' && !github.event.release.prerelease
+    if: github.repository == 's1dashu/quiet-md'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container: archlinux:base-devel
@@ -52,10 +45,9 @@ jobs:
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
           INPUT: ${{ inputs.version }}
         run: |
-          v=${TAG:-$INPUT}
+          v=$INPUT
           [ -n "$v" ] || v=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)
           echo "version=${v#v}" >> "$GITHUB_OUTPUT"
 
@@ -92,7 +84,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Attach the package to the release
-        if: github.event_name == 'release' || inputs.attach
+        if: inputs.attach
         working-directory: packaging/aur/quiet-md-bin
         env:
           GH_TOKEN: ${{ github.token }}
@@ -103,7 +95,7 @@ jobs:
           gh release upload "v$VERSION" "$f" "$f.sha256" --clobber --repo "$GITHUB_REPOSITORY"
 
       - name: Push to the AUR
-        if: github.event_name == 'release' || inputs.push
+        if: inputs.push
         env:
           AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
           VERSION: ${{ steps.release.outputs.version }}

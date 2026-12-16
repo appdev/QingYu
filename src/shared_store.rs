@@ -727,6 +727,7 @@ impl SharedStore {
     }
     /// `Store::set_pin`: 置顶 at a place of its own (`fdl_core::pins`), or off.
     pub fn set_pin(&mut self, id: &str, pin: Option<Option<String>>) -> Result<()> { self.on_res(id, |s| s.set_pin(id, pin)) }
+    pub fn set_folder_pinned(&mut self, id: &str, on: bool) -> Result<()> { self.on_res(id, |s| s.set_folder_pinned(id, on)) }
     pub fn is_markdown(&self, id: &str) -> bool { self.on(id, |s| s.is_markdown(id)).unwrap_or(false) }
     pub fn kind(&self, id: &str) -> crate::store::DocKind { self.on(id, |s| s.kind(id)).unwrap_or_default() }
     pub fn create_markdown(&mut self, doc: &Document, front: &str) -> Result<String> { self.put(None, |s, _| s.create_markdown(doc, front)) }

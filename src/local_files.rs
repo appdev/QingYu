@@ -124,14 +124,14 @@ impl Workspace {
         let paths = pick(cx);
         cx.spawn_in(window, async move |this, cx| {
             let Some(paths) = paths.await else { return };
-            let _ = this.update_in(cx, |w, window, cx| w.open_paths(&paths, window, cx));
+            let _ = this.update_in(cx, |w, window, cx| w.open_paths(&paths, Landing::Tab, window, cx));
         })
         .detach();
     }
 
     /// Open Markdown files and folders where they are: a file outside the top-level
     /// folders in a window of its own, one inside them here; anything else is imported as before.
-    pub fn open_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_paths(&mut self, paths: &[PathBuf], _to: Landing, window: &mut Window, cx: &mut Context<Self>) {
         let (dirs, files): (Vec<PathBuf>, Vec<PathBuf>) = paths.iter().cloned().partition(|p| p.fs_is_dir());
         let (md, other): (Vec<PathBuf>, Vec<PathBuf>) = files.into_iter().partition(|p| is_markdown_path(p));
         if !other.is_empty() { self.import_paths(&other, None, true, window, cx); }
@@ -371,6 +371,7 @@ impl Incoming {
     /// Hand waiting files and links to the front main window, now and whenever more arrive.
     /// A link waits until the window has listed its folders: what it names may be in one.
     pub fn deliver(self, cx: &mut App) {
+        DELIVERING.with(|d| *d.borrow_mut() = Some(self.clone()));
         cx.spawn(async move |cx| loop {
             #[cfg(any(windows, target_os = "linux"))]
             self.push_args(crate::single_instance::take());
@@ -396,7 +397,7 @@ impl Incoming {
                     let _ = target.update(cx, |w, window, cx| {
                         // a script never takes the keyboard or the front
                         if !w.for_files && !markdown && !crate::devtools::scripted() { window.activate_window(); }
-                        if !paths.is_empty() { w.open_paths(&paths, window, cx); }
+                        if !paths.is_empty() { w.open_paths(&paths, Landing::Window, window, cx); }
                         if w.store.loading() { return }
                         for link in std::mem::take(&mut self.0.borrow_mut().1) { w.open_link(&link, window, cx); }
                     });
@@ -411,6 +412,22 @@ impl Incoming {
     }
 }
 
+/// Where a file opened goes when no tab shows it yet.
+#[derive(Clone, Copy, PartialEq, Debug)]
+#[allow(dead_code)]
+pub(crate) enum Landing {
+    Tab,
+    Window,
+    Here,
+}
+
+thread_local! { static DELIVERING: std::cell::RefCell<Option<Incoming>> = const { std::cell::RefCell::new(None) }; }
+
+/// `file://` and `qingyumd://` links handed over as the system hands them (`on_open_urls`): a
+/// script's `openfile`.
+#[cfg(feature = "devtools")]
+#[allow(dead_code)]
+pub(crate) fn hand_over(urls: Vec<String>) { DELIVERING.with(|d| if let Some(i) = &*d.borrow() { i.push_urls(urls) }) }
 /// Wakes `Incoming::deliver` when files or links arrive (from any thread).
 static ARRIVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static WAITER: std::sync::Mutex<Option<std::task::Waker>> = std::sync::Mutex::new(None);

@@ -1042,6 +1042,8 @@ fn geometry(width: Option<f32>, height: Option<f32>, crop: Option<[f32; 4]>, sha
         (_, _, Some((nw, nh))) if nw > 0. && nh > 0. => (nw * frw, nh * frh),
         _ => FALLBACK,
     };
+    // A share short of the whole column ends where 分栏's columns do (#737), not a gap's width past them.
+    let share = share.map(|s| if !in_row && s > 0. && s < 1. && container > 0. { (super::grid::column_span(s, container) / container).max(s * 0.5) } else { s });
     let dw = fdl_core::picture::shown_width(Some(w), share, None, container, in_row).unwrap_or(w);
     let dh = h * dw / w;
     Geo { w: dw, h: dh, fw: dw / frw, fh: dh / frh, crop: c }
@@ -1594,7 +1596,7 @@ impl Editor {
     /// #639: the picture `frac` of the room it has (the page, or its column), keeping its shape; one undo step.
     pub(super) fn set_image_fraction(&mut self, id: BlockId, frac: f32, window: &mut Window, cx: &mut Context<Self>) {
         let Some((g, container)) = self.image_geo(id) else { return };
-        let w = clampf((container * frac).round(), MIN, container.max(MIN));
+        let w = clampf(super::grid::column_span(frac, container).round(), MIN, container.max(MIN));
         let kept = matches!(self.core.kind_of(id), Some(BlockKind::Image { share: Some(s), .. }) if (s - frac).abs() < 1e-4);
         if kept || g.w <= 0. { return }
         let h = w * g.h / g.w;

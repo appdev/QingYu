@@ -1,22 +1,14 @@
 name: CI
 
-# Pushes to main run only the quick job (clippy for Linux, the Windows cfg and the web build, a few
-# minutes). The full jobs (tests, packages, self-tests on macOS, Windows and Linux)
-# run on pull requests, every night and on workflow_dispatch (run it before a release).
+# Start CI manually, or run the full package checks from the manual Release workflow.
 on:
-  push:
-    branches: [main]
-    # Docs-only pushes skip CI. Pull requests run all required check jobs,
-    # but skip expensive compilation and packaging if only docs/site files changed.
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-      - 'site/**'
-  pull_request:
-  schedule:
-    # 07:00 UTC, 03:00 in UTC-4. The agent loop on the maintainer's machine reads it at 10:00.
-    - cron: '0 7 * * *'
   workflow_dispatch:
+    inputs:
+      scope:
+        description: Checks to run
+        type: choice
+        options: [full, quick]
+        default: full
   workflow_call:
     inputs:
       release:
@@ -41,16 +33,14 @@ permissions:
   contents: read
 
 concurrency:
-  # Per event, so a push to main never cancels the nightly or a manual full run.
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  # Pushes and PRs cancel superseded runs; the nightly and manual full runs always finish.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   quick:
     # GitHub appends the matrix values: "quick (Linux clippy, …)"; a skipped run shows just "quick".
     name: quick
-    if: github.event_name == 'push' && !inputs.release
+    if: inputs.scope == 'quick'
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     strategy:
@@ -100,38 +90,9 @@ jobs:
           cargo clippy --workspace --locked --all-targets --target ${{ matrix.target }} -- -D warnings
           cargo clippy --workspace --locked --all-targets --target ${{ matrix.target }} --features devtools -- -D warnings
 
-  # Decides whether the full jobs run: always on PRs and manual runs; the nightly
-  # skips when main has not moved since the last nightly that finished.
-  gate:
-    name: full run gate
-    if: github.event_name != 'push' || inputs.release
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-    outputs:
-      full: ${{ steps.gate.outputs.full }}
-    steps:
-      - id: gate
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ "$GITHUB_EVENT_NAME" != schedule ]; then
-            echo "full=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          full=true
-          last=$(gh run list --repo "${{ github.repository }}" --workflow ci.yml --event schedule --branch main --status completed -L 20 \
-            --json headSha,conclusion --jq '[.[] | select(.conclusion != "cancelled")][0].headSha // ""')
-          echo "Last finished nightly: ${last:-none}"
-          if [ "$last" = "$GITHUB_SHA" ]; then
-            full=false; echo "No new commits since the last nightly; skipping."
-          fi
-          echo "full=$full" >> "$GITHUB_OUTPUT"
-
   check:
     name: test + clippy
-    needs: gate
-    if: needs.gate.outputs.full == 'true' && (!inputs.release || inputs.macos)
+    if: inputs.scope != 'quick' && (!inputs.release || inputs.macos)
     # Exercise AppKit and Metal on macOS; Windows checks run separately.
     runs-on: macos-15
     # Packaging is two fat-LTO `dist` builds (Apple Silicon, then Intel), close to an hour each since
@@ -144,46 +105,28 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Check for code changes
-        id: filter
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            CHANGED=$(gh pr diff ${{ github.event.pull_request.number }} --name-only || true)
-            if [ -n "$CHANGED" ] && ! echo "$CHANGED" | grep -q -v -E '^(.*\.md$|docs/|site/)' && ! echo "$CHANGED" | grep -q '^skills/'; then
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-              echo "Only docs/site/markdown changed; skipping build."
-            fi
-          fi
-
       # rust-toolchain.toml pins the channel and asks for clippy; rustup
       # installs both here, so local and CI use the same compiler.
       - name: Install toolchain
-        if: steps.filter.outputs.skip != 'true'
         run: |
           rustup component add clippy
           rustup target add x86_64-apple-darwin
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: steps.filter.outputs.skip != 'true'
         with:
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
           env-vars: MACOSX_DEPLOYMENT_TARGET
 
       - name: Build application
-        if: steps.filter.outputs.skip != 'true'
         run: cargo build --release --locked
 
       - name: Tests, bundled guides and clippy
-        if: steps.filter.outputs.skip != 'true'
         run: scripts/check.sh --full
 
       # Three devices syncing through a bad network, many more seeds than check.sh's four
       # (docs/testing/cloud-sync-matrix.md).
       - name: Sync fuzz (multi-device, faulty network)
-        if: steps.filter.outputs.skip != 'true'
         env:
           FDL_FUZZ_SEEDS: "200"
         run: cargo test --release --locked -p fdl_core devices_converge_through_a_bad_network
@@ -216,11 +159,9 @@ jobs:
           echo "NOTARY_PROFILE=QingYu" >> "$GITHUB_ENV"
 
       - name: Package Apple Silicon
-        if: steps.filter.outputs.skip != 'true'
         run: scripts/release.sh
 
       - name: Cross-compile and package Intel
-        if: steps.filter.outputs.skip != 'true'
         env:
           MACOS_TARGET: x86_64-apple-darwin
         run: scripts/release.sh
@@ -230,7 +171,6 @@ jobs:
         run: security delete-keychain "$RUNNER_TEMP/release.keychain-db"
 
       - name: Test Intel update validation under Rosetta
-        if: steps.filter.outputs.skip != 'true'
         run: |
           sudo softwareupdate --install-rosetta --agree-to-license
           cargo test --release --locked --no-fail-fast --target x86_64-apple-darwin --bin quiet_md update::tests
@@ -239,7 +179,6 @@ jobs:
       # path with spaces and CJK, each runs its built-in scenarios on a
       # temporary library; Intel runs under Rosetta.
       - name: Release self-test of both packages
-        if: steps.filter.outputs.skip != 'true'
         run: |
           status=0
           for arch in arm64 x86_64; do
@@ -248,7 +187,7 @@ jobs:
           exit $status
 
       - name: Upload self-test reports
-        if: always() && steps.filter.outputs.skip != 'true'
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: self-test-macos
@@ -272,7 +211,7 @@ jobs:
           retention-days: 7
 
       - name: Upload macOS validation packages
-        if: steps.filter.outputs.skip != 'true' && !inputs.release
+        if: ${{ !inputs.release }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: macos-validation-packages
@@ -284,39 +223,21 @@ jobs:
 
   windows-build:
     name: Windows x64 build
-    needs: gate
-    if: needs.gate.outputs.full == 'true'
+    if: inputs.scope != 'quick'
     runs-on: windows-2022
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Check for code changes
-        id: filter
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            CHANGED=$(gh pr diff ${{ github.event.pull_request.number }} --name-only || true)
-            if [ -n "$CHANGED" ] && ! echo "$CHANGED" | grep -q -v -E '^(.*\.md$|docs/|site/)' && ! echo "$CHANGED" | grep -q '^skills/'; then
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-              echo "Only docs/site/markdown changed; skipping build."
-            fi
-          fi
-
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: steps.filter.outputs.skip != 'true'
         with:
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install toolchain
-        if: steps.filter.outputs.skip != 'true'
         run: rustup component add clippy
 
       - name: Build and check with Windows SDK
-        if: steps.filter.outputs.skip != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -336,7 +257,6 @@ jobs:
       # silently into a path with spaces and CJK, the app runs its built-in
       # scenarios on a temporary library, then it is uninstalled.
       - name: Release self-test of the installer
-        if: steps.filter.outputs.skip != 'true'
         shell: pwsh
         run: |
           $setup = Get-ChildItem dist/windows/unsigned/quiet-md-*-windows-x64-setup.exe | Select-Object -First 1
@@ -344,7 +264,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Release self-test failed' }
 
       - name: Upload self-test report
-        if: always() && steps.filter.outputs.skip != 'true'
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: self-test-windows
@@ -355,7 +275,6 @@ jobs:
           retention-days: 7
 
       - name: Upload Windows installer
-        if: steps.filter.outputs.skip != 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-x64-package
@@ -367,67 +286,45 @@ jobs:
 
   linux-build:
     name: Linux x64 build + checks
-    needs: gate
-    if: needs.gate.outputs.full == 'true'
+    if: inputs.scope != 'quick'
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Check for code changes
-        id: filter
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            CHANGED=$(gh pr diff ${{ github.event.pull_request.number }} --name-only || true)
-            if [ -n "$CHANGED" ] && ! echo "$CHANGED" | grep -q -v -E '^(.*\.md$|docs/|site/)' && ! echo "$CHANGED" | grep -q '^skills/'; then
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-              echo "Only docs/site/markdown changed; skipping build."
-            fi
-          fi
-
       - name: Install dependencies
-        if: steps.filter.outputs.skip != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev libfreetype6-dev libwayland-dev libx11-xcb-dev libvulkan-dev libssl-dev python3 imagemagick fonts-noto-core fonts-noto-cjk xvfb xauth mesa-vulkan-drivers zsync
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: steps.filter.outputs.skip != 'true'
         with:
           cache-on-failure: true
 
       - name: Build application
-        if: steps.filter.outputs.skip != 'true'
         run: cargo build --release --locked
 
       - name: Install clippy
-        if: steps.filter.outputs.skip != 'true'
         # check.py lints the website's wasm32 build (web/README.md) when the target is installed.
         run: rustup component add clippy && rustup target add wasm32-unknown-unknown
 
       - name: Tests, bundled guides and clippy
-        if: steps.filter.outputs.skip != 'true'
         run: python3 scripts/check.py --full
 
       # The website's demo uses this wasm32 build.
       - name: Web (wasm32) check
-        if: steps.filter.outputs.skip != 'true'
         run: |
           rustup target add wasm32-unknown-unknown
           cargo check --locked --target wasm32-unknown-unknown --bin quiet_md
 
       - name: Verify Linux package
-        if: steps.filter.outputs.skip != 'true'
         run: scripts/package-linux.sh
 
       - name: Release self-test under Xvfb
-        if: steps.filter.outputs.skip != 'true'
         run: xvfb-run -a -s '-screen 0 1280x960x24' target/release/quiet_md --self-test self-test/linux-x64
 
       - name: Upload Linux self-test report
-        if: always() && steps.filter.outputs.skip != 'true'
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: self-test-linux
@@ -437,11 +334,9 @@ jobs:
           if-no-files-found: ignore
 
       - name: Build and inspect AppImage
-        if: steps.filter.outputs.skip != 'true'
         run: scripts/package-appimage.sh
 
       - name: Upload Linux packages
-        if: steps.filter.outputs.skip != 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-x86_64-packages
@@ -452,58 +347,38 @@ jobs:
   # Release signs the unsigned APK in a separate job. Regular CI keeps its debug build.
   android-build:
     name: Android build
-    needs: gate
-    if: needs.gate.outputs.full == 'true'
+    if: inputs.scope != 'quick'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Check for code changes
-        id: filter
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            CHANGED=$(gh pr diff ${{ github.event.pull_request.number }} --name-only || true)
-            if [ -n "$CHANGED" ] && ! echo "$CHANGED" | grep -q -v -E '^(.*\.md$|docs/|site/)'; then
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-              echo "Only docs/site/markdown changed; skipping build."
-            fi
-          fi
-
       - name: Install toolchains
-        if: steps.filter.outputs.skip != 'true'
         run: |
           sudo apt-get update && sudo apt-get install -y zsh
           rustup target add aarch64-linux-android
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.1.12297006" "platforms;android-36" "build-tools;36.0.0" > /dev/null
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        if: steps.filter.outputs.skip != 'true'
         with:
           distribution: temurin
           java-version: '17'
           cache: gradle
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: steps.filter.outputs.skip != 'true'
         with:
           key: android
           cache-on-failure: true
 
       - name: Clippy (Android)
-        if: steps.filter.outputs.skip != 'true'
         run: zsh -c 'source packaging/android/env.sh; cargo clippy --locked --target aarch64-linux-android -p quiet_md -p fdl_core -- -D warnings'
 
       - name: Rust library
-        if: steps.filter.outputs.skip != 'true'
         env:
           PROFILE: ${{ inputs.release && 'dist' || 'release' }}
         run: CARGO_BUILD_JOBS=4 packaging/android/build-rust.sh
 
       - name: APK
-        if: steps.filter.outputs.skip != 'true'
         env:
           TASK: ${{ inputs.release && 'assembleRelease' || 'assembleDebug' }}
         run: |
@@ -525,7 +400,6 @@ jobs:
           echo "APK_PATH=packaging/android/$f" >> "$GITHUB_ENV"
 
       - name: Upload APK
-        if: steps.filter.outputs.skip != 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ inputs.release && 'android-arm64-unsigned-apk' || 'android-arm64-debug-apk' }}

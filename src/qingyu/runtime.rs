@@ -145,10 +145,17 @@ fn resolve_avatar_url(raw: &str) -> Option<String> {
     None
 }
 
+fn avatar_cache_hash(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.is_empty() { return None; }
+    if s.starts_with("data:") { return Some(sha256_hex(s.as_bytes())); }
+    resolve_avatar_url(s).map(|u| sha256_hex(u.as_bytes()))
+}
+
 /// 若已缓存过该头像地址的本机文件，直接返回路径（启动时无需等网络）。
 fn cached_avatar_for(profile: Option<&Profile>) -> Option<String> {
-    let url = resolve_avatar_url(profile?.avatar.as_deref()?)?;
-    let prefix = format!("avatar-{}.", &sha256_hex(url.as_bytes())[..16]);
+    let hash = avatar_cache_hash(profile?.avatar.as_deref()?)?;
+    let prefix = format!("avatar-{}.", &hash[..16]);
     fs::read_dir(avatars_dir()).ok()?.flatten().find_map(|e| {
         let name = e.file_name().to_string_lossy().into_owned();
         (name.starts_with(&prefix) && e.path().is_file()).then(|| e.path().to_string_lossy().into_owned())
@@ -299,6 +306,7 @@ enum Cmd {
     Unlock { key: UnlockKey, resume_sync: bool, reply: Sender<Result<(), String>> },
     Redeem { code: String },
     RefreshAccount,
+    UpdateProfile { display_name: Option<String>, avatar: Option<String>, reply: Sender<Result<(), String>> },
     Share { account: String, source: String, action: Box<share::Action>, control: Arc<share::Control>, reply: Sender<anyhow::Result<share::State>> },
     ShareSaved { account: String, source: String, note: Arc<share::SavedNote>, control: Arc<share::Control> },
     ShareRevoked { account: String, source: String },
@@ -508,6 +516,20 @@ pub fn redeem(code: String, cx: &mut App) {
 
 pub fn refresh_account(cx: &mut App) {
     send(Cmd::RefreshAccount, cx);
+}
+
+pub fn update_profile(display_name: Option<String>, avatar: Option<String>, cx: &App) -> Receiver<Result<(), String>> {
+    let (reply, rx) = channel();
+    if let Some(runtime) = cx.try_global::<Runtime>() {
+        if runtime.tx.send(Cmd::UpdateProfile { display_name, avatar, reply }).is_err() {
+            let (tx, err_rx) = channel();
+            let _ = tx.send(Err(tr("同步服务未就绪。", "Sync service is not ready.").into()));
+            return err_rx;
+        }
+    } else {
+        let _ = reply.send(Err(tr("尚未登录轻羽账号。", "Not signed in to QingYu Cloud.").into()));
+    }
+    rx
 }
 
 pub fn activate(backend: SyncBackend, cx: &mut App) {
@@ -1366,6 +1388,39 @@ impl Worker {
         }
     }
 
+    fn handle_update_profile(&mut self, display_name: Option<String>, avatar: Option<String>, reply: Sender<Result<(), String>>) {
+        let Some(api) = self.api.clone() else {
+            let _ = reply.send(Err(tr("尚未登录轻羽账号。", "Not signed in to QingYu Cloud.").into()));
+            return;
+        };
+        match api.update_profile(display_name.as_deref(), avatar.as_deref()) {
+            Ok(profile) => {
+                self.state.profile = Some(profile.clone());
+                self.view.avatar_path = fetch_avatar_for(Some(&profile));
+                self.view.profile = Some(profile);
+                save_state(&self.state);
+                self.emit();
+                let _ = reply.send(Ok(()));
+            }
+            Err(e) => {
+                if e.is_auth_expired() {
+                    self.view.error = Some(tr("登录已过期，请重新登录轻羽账号。", "Your session expired. Sign in to QingYu again.").into());
+                    if self.active() == Some(Backend::Official) { self.stop_active(); }
+                    self.view.profile = None;
+                    self.view.avatar_path = None;
+                    self.view.subscription = None;
+                    self.view.usage = None;
+                    self.state.profile = None;
+                    self.state.subscription = None;
+                    self.state.usage = None;
+                    save_state(&self.state);
+                    self.emit();
+                }
+                let _ = reply.send(Err(e.to_string()));
+            }
+        }
+    }
+
     fn handle_set_workspace(&mut self, ws: BoundFolder) {
         self.workspace = Some(ws);
         if self.ensure_workspace_bound() {
@@ -1905,6 +1960,7 @@ fn worker_loop(rx: Receiver<Cmd>, cmd_tx: Sender<Cmd>, tx: Sender<Update>, initi
             Ok(Cmd::Unlock { key, resume_sync, reply }) => w.handle_unlock(key, resume_sync, reply),
             Ok(Cmd::Redeem { code }) => w.handle_redeem(code),
             Ok(Cmd::RefreshAccount) => w.refresh_account_inner(true),
+            Ok(Cmd::UpdateProfile { display_name, avatar, reply }) => w.handle_update_profile(display_name, avatar, reply),
             Ok(Cmd::Share { account, source, action, control, reply }) => {
                 let key = (account.clone(), source.clone());
                 let publish = matches!(&*action, share::Action::Publish { .. });

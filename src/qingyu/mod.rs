@@ -245,6 +245,11 @@ impl QingYu {
     }
 
     #[cfg(not(target_family = "wasm"))]
+    pub fn update_profile(display_name: Option<String>, avatar: Option<String>, cx: &App) -> std::sync::mpsc::Receiver<Result<(), String>> {
+        runtime::update_profile(display_name, avatar, cx)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
     pub fn set_workspace(key: String, name: String, path: PathBuf, cx: &mut App) { runtime::set_workspace(key, name, path, cx); }
 
     #[cfg(not(target_family = "wasm"))]

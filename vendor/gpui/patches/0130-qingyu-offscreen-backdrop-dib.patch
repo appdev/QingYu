@@ -1,0 +1,1966 @@
+QingYu custom GPUI 0.3.0 patches ported from vendor/zed (0103 offscreen-element-desktop, 0105 windows-clipboard-dib, 0111 metal-backdrop-blur, 0112 offscreen-element-metal, 0113 offscreen-resource-readiness, 0114 offscreen-text-session).
+
+diff --git a/crates/gpui/src/asset_cache.rs b/crates/gpui/src/asset_cache.rs
+index 8973e47fc57b4f15d1cfb99e498fd41c0d208649..fc7c3989bcb970c9ea47a928322eea1948faf7be 100644
+--- a/crates/gpui/src/asset_cache.rs
++++ b/crates/gpui/src/asset_cache.rs
+@@ -18,13 +18,13 @@ pub(crate) struct CachedLoad<T> {
+ }
+ 
+ enum CachedLoadState<T> {
+-    Loading(FxHashSet<EntityId>),
++    Loading(FxHashSet<EntityId>, Vec<futures::channel::oneshot::Sender<()>>),
+     Loaded(T),
+ }
+ 
+ impl<T: Clone + Send + 'static> CachedLoad<T> {
+     pub(crate) fn new(future: impl Future<Output = T> + Send + 'static, cx: &App) -> Self {
+-        let state = Rc::new(RefCell::new(CachedLoadState::Loading(FxHashSet::default())));
++        let state = Rc::new(RefCell::new(CachedLoadState::Loading(FxHashSet::default(), Vec::new())));
+         let task = cx.background_executor().spawn(future);
+         let task = cx.spawn({
+             let state = Rc::downgrade(&state);
+@@ -35,9 +35,10 @@ impl<T: Clone + Send + 'static> CachedLoad<T> {
+                 };
+                 let previous =
+                     mem::replace(&mut *state.borrow_mut(), CachedLoadState::Loaded(result));
+-                let CachedLoadState::Loading(views) = previous else {
++                let CachedLoadState::Loading(views, waiters) = previous else {
+                     unreachable!("a cached load completes only once");
+                 };
++                for waiter in waiters { let _ = waiter.send(()); }
+                 cx.update(|cx| {
+                     for view in views {
+                         cx.notify(view);
+@@ -50,7 +51,7 @@ impl<T: Clone + Send + 'static> CachedLoad<T> {
+ 
+     pub(crate) fn get(&self) -> Option<T> {
+         match &*self.state.borrow() {
+-            CachedLoadState::Loading(_) => None,
++            CachedLoadState::Loading(..) => None,
+             CachedLoadState::Loaded(result) => Some(result.clone()),
+         }
+     }
+@@ -58,15 +59,19 @@ impl<T: Clone + Send + 'static> CachedLoad<T> {
+     /// Takes the views waiting for this load, for a caller that is about to drop it.
+     pub(crate) fn take_waiting_views(&self) -> FxHashSet<EntityId> {
+         match &mut *self.state.borrow_mut() {
+-            CachedLoadState::Loading(views) => mem::take(views),
++            CachedLoadState::Loading(views, _) => mem::take(views),
+             CachedLoadState::Loaded(_) => FxHashSet::default(),
+         }
+     }
+ 
+-    pub(crate) fn use_by(&self, view: EntityId) -> Option<T> {
++    pub(crate) fn use_by(&self, view: EntityId, wait: impl FnOnce() -> Option<futures::channel::oneshot::Sender<()>>) -> Option<T> {
+         match &mut *self.state.borrow_mut() {
+-            CachedLoadState::Loading(views) => {
++            CachedLoadState::Loading(views, waiters) => {
+                 views.insert(view);
++                if let Some(waiter) = wait() {
++                    waiters.retain(|waiter| !waiter.is_canceled());
++                    waiters.push(waiter);
++                }
+                 None
+             }
+             CachedLoadState::Loaded(result) => Some(result.clone()),
+@@ -232,17 +237,17 @@ mod tests {
+             (first_entity, second_entity)
+         });
+ 
+-        assert_eq!(load.use_by(first_entity.entity_id()), None);
+-        assert_eq!(load.use_by(first_entity.entity_id()), None);
+-        assert_eq!(load.use_by(second_entity.entity_id()), None);
++        assert_eq!(load.use_by(first_entity.entity_id(), || None), None);
++        assert_eq!(load.use_by(first_entity.entity_id(), || None), None);
++        assert_eq!(load.use_by(second_entity.entity_id(), || None), None);
+ 
+         assert!(sender.send(42).is_ok());
+         cx.run_until_parked();
+ 
+         assert_eq!(first_notification_count.get(), 1);
+         assert_eq!(second_notification_count.get(), 1);
+-        assert_eq!(load.use_by(first_entity.entity_id()), Some(42));
+-        assert_eq!(load.use_by(second_entity.entity_id()), Some(42));
++        assert_eq!(load.use_by(first_entity.entity_id(), || None), Some(42));
++        assert_eq!(load.use_by(second_entity.entity_id(), || None), Some(42));
+     }
+ 
+     #[gpui::test]
+diff --git a/crates/gpui/src/color.rs b/crates/gpui/src/color.rs
+index 3bd893f99357051e1936f52e22c4c40d6dd24887..ac8f195db3a71d8d992bf874a5309426699589ea 100644
+--- a/crates/gpui/src/color.rs
++++ b/crates/gpui/src/color.rs
+@@ -747,6 +747,7 @@ pub(crate) enum BackgroundTag {
+     LinearGradient = 1,
+     PatternSlash = 2,
+     Checkerboard = 3,
++    BackdropBlur = 4,
+ }
+ 
+ /// A color space for color interpolation.
+@@ -805,6 +806,7 @@ impl std::fmt::Debug for Background {
+                 "Checkerboard({:?}, {})",
+                 self.solid, self.gradient_angle_or_pattern_height
+             ),
++            BackgroundTag::BackdropBlur => write!(f, "BackdropBlur"),
+         }
+     }
+ }
+@@ -908,6 +910,20 @@ impl LinearColorStop {
+ }
+ 
+ impl Background {
++    /// Blur and tint previously painted content. The top `solid` of the height (0 to 1) is
++    /// fully frosted; below it the blur and the tint ease out together to the crisp scene.
++    pub fn backdrop_blur(tint: Hsla, solid: f32) -> Self {
++        Self {
++            tag: BackgroundTag::BackdropBlur,
++            solid: white(),
++            colors: [linear_color_stop(tint, 0.), linear_color_stop(Hsla::default(), solid.clamp(0., 0.98))],
++            ..Self::default()
++        }
++    }
++
++    /// Whether this background needs the renderer to sample earlier paint.
++    pub fn is_backdrop_blur(&self) -> bool { self.tag == BackgroundTag::BackdropBlur }
++
+     /// Returns the solid color if this is a solid background, None otherwise.
+     pub fn as_solid(&self) -> Option<Hsla> {
+         if self.tag == BackgroundTag::Solid {
+@@ -929,10 +945,10 @@ impl Background {
+     pub fn opacity(&self, factor: f32) -> Self {
+         let mut background = *self;
+         background.solid = background.solid.opacity(factor);
+-        background.colors = [
+-            self.colors[0].opacity(factor),
+-            self.colors[1].opacity(factor),
+-        ];
++        // The backdrop shader uses solid.a for the opacity of the whole effect.
++        if !self.is_backdrop_blur() {
++            background.colors = [self.colors[0].opacity(factor), self.colors[1].opacity(factor)];
++        }
+         background
+     }
+ 
+@@ -943,6 +959,7 @@ impl Background {
+             BackgroundTag::LinearGradient => self.colors.iter().all(|c| c.color.is_transparent()),
+             BackgroundTag::PatternSlash => self.solid.is_transparent(),
+             BackgroundTag::Checkerboard => self.solid.is_transparent(),
++            BackgroundTag::BackdropBlur => self.solid.is_transparent(),
+         }
+     }
+ }
+diff --git a/crates/gpui/src/elements/image_cache.rs b/crates/gpui/src/elements/image_cache.rs
+index 316c4099b91496585ad2fbada8c1b20eb369308e..cc6666994e7ff97c70eb726b2e4be99f63aeada5 100644
+--- a/crates/gpui/src/elements/image_cache.rs
++++ b/crates/gpui/src/elements/image_cache.rs
+@@ -200,7 +200,7 @@ impl ImageCacheItem {
+ 
+     /// Returns the cached result or subscribes the current view to completion.
+     pub fn use_image(&self, window: &Window) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+-        self.0.use_by(window.current_view())
++        self.0.use_by(window.current_view(), || window.watch_offscreen_resource())
+     }
+ }
+ 
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index 6ebef802be964fc58c6e551954d32e8fe2b7ba9f..9dc2919c135753eaa55059af802b8bc12d41e443 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -1579,6 +1579,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     fn render_to_image(&self, _scene: &Scene) -> Result<RgbaImage> {
+         anyhow::bail!("render_to_image not implemented for this platform")
+     }
++
++    /// Renders into an independent target of the given physical size.
++    fn render_to_image_at(&self, _scene: &Scene, _size: Size<DevicePixels>) -> Result<RgbaImage> {
++        anyhow::bail!("sized offscreen rendering is unavailable on this platform")
++    }
+ }
+ 
+ /// A renderer for headless windows that can produce real rendered output.
+diff --git a/crates/gpui/src/scene.rs b/crates/gpui/src/scene.rs
+index 81d9afebde48138a148d5d4dccdd16182c12da82..f06d9826ea230f485ea1682f44ff8ee5bf73bd9b 100644
+--- a/crates/gpui/src/scene.rs
++++ b/crates/gpui/src/scene.rs
+@@ -874,6 +874,15 @@ pub struct Quad {
+     pub border_widths: Edges<ScaledPixels>,
+ }
+ 
++impl Quad {
++    /// Rows of the viewport to copy before painting this backdrop quad.
++    pub fn backdrop_rows(&self, height: u32) -> Range<u32> {
++        let top = (self.bounds.top().0.floor() as u32).min(height);
++        let bottom = (self.bounds.bottom().0.ceil() as u32).min(height);
++        top..bottom
++    }
++}
++
+ impl From<Quad> for Primitive {
+     fn from(quad: Quad) -> Self {
+         Primitive::Quad(quad)
+diff --git a/crates/gpui/src/style.rs b/crates/gpui/src/style.rs
+index 1dfe749f13157365aa9f05825414fe8ff529e6ad..9ef58362c8682e8167255819009814e2373ddb36 100644
+--- a/crates/gpui/src/style.rs
++++ b/crates/gpui/src/style.rs
+@@ -720,7 +720,8 @@ impl Style {
+                 Some(color) => match color.tag {
+                     BackgroundTag::Solid
+                     | BackgroundTag::PatternSlash
+-                    | BackgroundTag::Checkerboard => color.solid,
++                    | BackgroundTag::Checkerboard
++                    | BackgroundTag::BackdropBlur => color.solid,
+ 
+                     BackgroundTag::LinearGradient => color
+                         .colors
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index cdf4e9f941705f1fa33996e852911657a15c7a40..797605c7aa934d864ef6b30d8563b5819e3e0150 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -1510,8 +1510,31 @@ impl WindowGlyphCache {
+     }
+ }
+ 
++/// Text layouts shared by the offscreen passes of one export. Every tile
++/// lays out the whole element again; with a session the lines the first pass
++/// shaped are found in its cache instead of being shaped once per tile.
++/// Drop it when the export ends, which frees the cache.
++#[derive(Clone)]
++pub struct OffscreenSession(Rc<WindowTextSystem>);
++
++impl OffscreenSession {
++    /// A session with an empty layout cache.
++    pub fn new(cx: &App) -> Self {
++        Self(Rc::new(WindowTextSystem::new(cx.text_system().clone())))
++    }
++}
++
++/// The outcome of one offscreen render pass.
++pub enum OffscreenImage {
++    /// Pixels rendered without presenting a frame.
++    Ready(image::RgbaImage),
++    /// Dependencies to await before retrying the pass.
++    Pending(Vec<oneshot::Receiver<()>>),
++}
++
+ /// Holds the state for a specific window.
+ pub struct Window {
++    offscreen_waits: RefCell<Option<Vec<oneshot::Receiver<()>>>>,
+     pub(crate) handle: AnyWindowHandle,
+     pub(crate) invalidator: WindowInvalidator,
+     pub(crate) removed: bool,
+@@ -2759,6 +2782,7 @@ impl Window {
+             content_mask_stack: Vec::new(),
+             element_opacity: 1.0,
+             requested_autoscroll: None,
++            offscreen_waits: RefCell::new(None),
+             last_text_input_configuration: None,
+             focused_text_input: None,
+             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
+@@ -3622,6 +3646,122 @@ impl Window {
+         image
+     }
+ 
++    /// Measures a passive element at a fixed logical width and raster scale.
++    /// If dependencies are pending, wait for their signals before measuring again.
++    pub fn measure_offscreen_element(
++        &mut self,
++        session: &OffscreenSession,
++        viewport: Size<Pixels>,
++        scale: f32,
++        cx: &mut App,
++        build: impl FnOnce(&mut Self, &mut App) -> AnyElement,
++    ) -> (Size<Pixels>, Vec<oneshot::Receiver<()>>) {
++        self.with_offscreen_frame(session, viewport, scale, cx, |window, cx| {
++            build(window, cx).layout_as_root(
++                size(AvailableSpace::Definite(viewport.width), AvailableSpace::MaxContent),
++                window,
++                cx,
++            )
++        })
++    }
++
++    /// Renders a logical region of a passive element using this window's atlas.
++    /// Call between frames. Keep the viewport and scale constant across tiles.
++    pub fn render_element_offscreen(
++        &mut self,
++        session: &OffscreenSession,
++        viewport: Size<Pixels>,
++        tile: Bounds<Pixels>,
++        scale: f32,
++        cx: &mut App,
++        build: impl FnOnce(&mut Self, &mut App) -> AnyElement,
++    ) -> anyhow::Result<OffscreenImage> {
++        let physical_size = tile.size.to_device_pixels(scale);
++        anyhow::ensure!(physical_size.width.0 > 0 && physical_size.height.0 > 0, "empty offscreen tile");
++        let (image, waits) = self.with_offscreen_frame(session, viewport, scale, cx, |window, cx| -> anyhow::Result<_> {
++            let mut element = build(window, cx);
++            let mask = Some(ContentMask { bounds: Bounds::new(Point::default(), tile.size) });
++            window.with_content_mask(mask, |window| {
++                element.prepaint_as_root(
++                    Point::default() - tile.origin,
++                    size(AvailableSpace::Definite(viewport.width), AvailableSpace::MaxContent),
++                    window,
++                    cx,
++                );
++                window.prepaint_deferred_draws(cx);
++            });
++            window.invalidator.set_phase(DrawPhase::Paint);
++            window.with_content_mask(mask, |window| {
++                element.paint(window, cx);
++                window.paint_deferred_draws(cx);
++            });
++            if !window.offscreen_waits.get_mut().as_ref().unwrap().is_empty() { return Ok(None); }
++            window.next_frame.scene.finish();
++            window.platform_window.render_to_image_at(&window.next_frame.scene, physical_size).map(Some)
++        });
++        Ok(match image? {
++            Some(image) => OffscreenImage::Ready(image),
++            None => OffscreenImage::Pending(waits),
++        })
++    }
++
++    /// Register a dependency of the current offscreen pass. Signal or drop the
++    /// sender after publishing its result, including a terminal loading error.
++    pub fn watch_offscreen_resource(&self) -> Option<oneshot::Sender<()>> {
++        let mut waits = self.offscreen_waits.borrow_mut();
++        let waits = waits.as_mut()?;
++        let (send, recv) = oneshot::channel();
++        waits.push(recv);
++        Some(send)
++    }
++
++    fn with_offscreen_frame<R>(
++        &mut self,
++        session: &OffscreenSession,
++        viewport: Size<Pixels>,
++        scale: f32,
++        cx: &mut App,
++        draw: impl FnOnce(&mut Self, &mut App) -> R,
++    ) -> (R, Vec<oneshot::Receiver<()>>) {
++        assert!(self.invalidator.not_drawing());
++        assert!(scale.is_finite() && scale > 0.);
++        let new_frame = || Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone()));
++        let rendered = mem::replace(&mut self.rendered_frame, new_frame());
++        let next = mem::replace(&mut self.next_frame, new_frame());
++        let layout = self.layout_engine.replace(TaffyLayoutEngine::new());
++        // Lines laid out in the session's previous pass stay cached for this one.
++        session.0.finish_frame();
++        let text = mem::replace(&mut self.text_system, session.0.clone());
++        let viewport = mem::replace(&mut self.viewport_size, viewport);
++        let scale = mem::replace(&mut self.scale_factor, scale);
++        let hit_test = mem::take(&mut self.mouse_hit_test);
++        let autoscroll = self.requested_autoscroll.take();
++        let frame_callbacks = self.next_frame_callbacks.take();
++        let a11y = mem::replace(&mut self.a11y, A11y::new(Arc::default(), true, None));
++        let arena = Rc::clone(&cx.element_arena);
++        let scope = ElementArenaScope::enter(&arena);
++        *self.offscreen_waits.get_mut() = Some(Vec::new());
++        self.invalidator.set_phase(DrawPhase::Prepaint);
++        let output = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw(self, cx)));
++        self.invalidator.set_phase(DrawPhase::None);
++        self.rendered_frame = rendered;
++        self.next_frame = next;
++        self.layout_engine = layout;
++        self.text_system = text;
++        self.viewport_size = viewport;
++        self.scale_factor = scale;
++        self.mouse_hit_test = hit_test;
++        self.requested_autoscroll = autoscroll;
++        self.next_frame_callbacks.replace(frame_callbacks);
++        self.a11y = a11y;
++        let waits = self.offscreen_waits.take().unwrap();
++        scope.exit(&arena).clear(cx);
++        match output {
++            Ok(value) => (value, waits),
++            Err(panic) => std::panic::resume_unwind(panic),
++        }
++    }
++
+     /// quiet.md: hollow images (`RenderImage::hollow`) this window could not
+     /// draw since the last call: their owner should decode them again.
+     pub fn take_missing_images(&mut self) -> Vec<crate::ImageId> {
+@@ -5200,7 +5340,7 @@ impl Window {
+     /// Note that the multiple calls to this method will only result in one `Asset::load` call at a
+     /// time.
+     pub fn use_asset<A: Asset>(&mut self, source: &A::Source, cx: &mut App) -> Option<A::Output> {
+-        cx.asset_entry::<A>(source).use_by(self.current_view())
++        cx.asset_entry::<A>(source).use_by(self.current_view(), || self.watch_offscreen_resource())
+     }
+ 
+     /// Asynchronously load an asset, if the asset hasn't finished loading or doesn't exist this will return None.
+diff --git a/crates/gpui_platform_apple/src/metal_renderer.rs b/crates/gpui_platform_apple/src/metal_renderer.rs
+index eb4ea925ba2368c4856075d4000d74512dd07a86..df9ca5538693dc147a8bc4d61e9229955345563a 100644
+--- a/crates/gpui_platform_apple/src/metal_renderer.rs
++++ b/crates/gpui_platform_apple/src/metal_renderer.rs
+@@ -130,6 +130,12 @@ pub struct MetalRenderer {
+     shadows_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     quads_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     opaque_quads_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    backdrop_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    backdrop_kawase_down_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    backdrop_kawase_up_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    backdrop_present_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    /// [color, snapshot (1x), half (1/2), quarter (1/4), eighth (1/8), sixteenth (1/16), up_eighth (1/8), up_quarter (1/4)]
++    backdrop_textures: Option<[Retained<ProtocolObject<dyn MTLTexture>>; 8]>,
+     underlines_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     monochrome_sprites_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     polychrome_sprites_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+@@ -385,7 +391,6 @@ impl MetalRenderer {
+         let core_video_texture_cache = unsafe { CFRetained::from_raw(cache) };
+ 
+         Ok(Self {
+-            device,
+             layer,
+             presents_with_transaction: false,
+             is_apple_gpu,
+@@ -397,6 +402,12 @@ impl MetalRenderer {
+             shadows_pipeline_state,
+             quads_pipeline_state,
+             opaque_quads_pipeline_state,
++            backdrop_pipeline_state: build_pipeline_state(&device, &library, "backdrop", "quad_vertex", "backdrop_fragment", MTLPixelFormat::BGRA8Unorm, false)?,
++            backdrop_kawase_down_state: build_pipeline_state(&device, &library, "backdrop_kawase_down", "backdrop_present_vertex", "backdrop_kawase_down_fragment", MTLPixelFormat::BGRA8Unorm, false)?,
++            backdrop_kawase_up_state: build_pipeline_state(&device, &library, "backdrop_kawase_up", "backdrop_present_vertex", "backdrop_kawase_up_fragment", MTLPixelFormat::BGRA8Unorm, false)?,
++            backdrop_present_state: build_pipeline_state(&device, &library, "backdrop_present", "backdrop_present_vertex", "backdrop_present_fragment", MTLPixelFormat::BGRA8Unorm, false)?,
++            backdrop_textures: None,
++            device,
+             underlines_pipeline_state,
+             monochrome_sprites_pipeline_state,
+             polychrome_sprites_pipeline_state,
+@@ -603,7 +614,7 @@ impl MetalRenderer {
+ 
+     /// Renders a scene into a new offscreen texture of `size` and reads it
+     /// back, without presenting anything.
+-    fn render_offscreen(&mut self, scene: &Scene, size: Size<DevicePixels>) -> Result<RgbaImage> {
++    pub fn render_offscreen(&mut self, scene: &Scene, size: Size<DevicePixels>) -> Result<RgbaImage> {
+         if size.width.0 <= 0 || size.height.0 <= 0 {
+             anyhow::bail!("Invalid size for render_offscreen: {:?}", size);
+         }
+@@ -713,37 +724,28 @@ impl MetalRenderer {
+             .commandBuffer()
+             .context("creating command buffer")?;
+         let alpha = if self.opaque { 1. } else { 0. };
++        let mut backdrops = scene.quads.iter().enumerate()
++            .filter_map(|(i, quad)| quad.background.is_backdrop_blur().then_some(i)).peekable();
++        let textures = if backdrops.peek().is_some() {
++            let strip_height = backdrops.clone().map(|i| scene.quads[i].backdrop_rows(texture.height() as u32).len()).max().unwrap_or(0).max(1);
++            Some(self.backdrop_textures_matching(texture, strip_height)?)
++        } else { None };
++        let color = textures.as_ref().map_or(texture, |textures| &*textures[0]);
+         let depth_texture = self.depth_texture_matching(texture)?;
+-
+-        let command_encoder = new_command_encoder_for_texture(
+-            &command_buffer,
+-            texture,
+-            &depth_texture,
+-            viewport_size,
+-            MTLClearColor {
+-                red: 0.,
+-                green: 0.,
+-                blue: 0.,
+-                alpha,
+-            },
+-        )?;
++        let clear = MTLClearColor { red: 0., green: 0., blue: 0., alpha };
+         let depth_scale = quad_depth_scale(scene.quads.len());
+-        // SAFETY: Metal copies both values, which match every vertex shader's
+-        // `GlobalInputIndex_ViewportSize` and `GlobalInputIndex_DepthScale` arguments.
+-        unsafe {
+-            command_encoder.setVertexBytes_length_atIndex(
+-                ptr::NonNull::from(&viewport_size).cast(),
+-                mem::size_of_val(&viewport_size),
+-                GlobalInputIndex::ViewportSize as usize,
+-            );
+-            command_encoder.setVertexBytes_length_atIndex(
+-                ptr::NonNull::from(&depth_scale).cast(),
+-                mem::size_of_val(&depth_scale),
+-                GlobalInputIndex::DepthScale as usize,
+-            );
+-        }
++        let pass = |load| {
++            let encoder = new_command_encoder_for_texture(&command_buffer, color, &depth_texture, viewport_size, clear, load)?;
++            // SAFETY: Metal copies the values, which match the shaders' argument layouts.
++            unsafe {
++                encoder.setVertexBytes_length_atIndex(ptr::NonNull::from(&viewport_size).cast(), mem::size_of_val(&viewport_size), GlobalInputIndex::ViewportSize as usize);
++                encoder.setVertexBytes_length_atIndex(ptr::NonNull::from(&depth_scale).cast(), mem::size_of_val(&depth_scale), GlobalInputIndex::DepthScale as usize);
++            }
++            Ok::<_, anyhow::Error>(encoder)
++        };
++        let mut command_encoder = pass(MTLLoadAction::Clear)?;
+ 
+-        self.draw_opaque_quads(scene.quads.len(), instance_bindings, &command_encoder);
++        self.draw_opaque_quads(0..backdrops.peek().copied().unwrap_or(scene.quads.len()), instance_bindings, &command_encoder);
+         command_encoder.setDepthStencilState(Some(&self.depth_test_state));
+ 
+         let mut quad_cursor: u32 = 0;
+@@ -770,8 +772,41 @@ impl MetalRenderer {
+                 PrimitiveBatch::Shadows(range) => {
+                     self.draw_shadows(range, instance_bindings, &command_encoder)
+                 }
+-                PrimitiveBatch::Quads(range) => {
++                PrimitiveBatch::Quads(mut range) => {
+                     quad_cursor += range.len() as u32;
++                    while let Some(&i) = backdrops.peek().filter(|&&i| range.contains(&i)) {
++                        let btex = textures.as_ref().expect("backdrop textures");
++                        let snapshot = &btex[1];
++                        let half = &btex[2];
++                        let quarter = &btex[3];
++                        let eighth = &btex[4];
++                        let sixteenth = &btex[5];
++                        let up_eighth = &btex[6];
++                        let far = &btex[7];
++                        self.draw_quads(range.start..i, instance_bindings, &command_encoder);
++                        command_encoder.endEncoding();
++                        Self::copy_backdrop(&command_buffer, &scene.quads[i], color, snapshot)?;
++                        // 4-level Dual Kawase pyramid: 1x -> 1/2 -> 1/4 -> 1/8 -> 1/16 -> up 1/8 -> up 1/4
++                        // Gives true ~20-24pt Retina frosted glass blur; mid uses quarter (1/4), far uses up_quarter.
++                        Self::run_backdrop_pass(&command_buffer, &self.backdrop_kawase_down_state, snapshot, half)?;
++                        Self::run_backdrop_pass(&command_buffer, &self.backdrop_kawase_down_state, half, quarter)?;
++                        Self::run_backdrop_pass(&command_buffer, &self.backdrop_kawase_down_state, quarter, eighth)?;
++                        Self::run_backdrop_pass(&command_buffer, &self.backdrop_kawase_down_state, eighth, sixteenth)?;
++                        Self::run_backdrop_pass(&command_buffer, &self.backdrop_kawase_up_state, sixteenth, up_eighth)?;
++                        Self::run_backdrop_pass(&command_buffer, &self.backdrop_kawase_up_state, up_eighth, far)?;
++                        command_encoder = pass(MTLLoadAction::Load)?;
++                        command_encoder.setRenderPipelineState(&self.backdrop_pipeline_state);
++                        unsafe {
++                            command_encoder.setFragmentTexture_atIndex(Some(snapshot), 0);
++                            command_encoder.setFragmentTexture_atIndex(Some(quarter), 1);
++                            command_encoder.setFragmentTexture_atIndex(Some(far), 2);
++                        }
++                        Self::encode_quads(i..i + 1, instance_bindings, &command_encoder);
++                        backdrops.next();
++                        range.start = i + 1;
++                        self.draw_opaque_quads(range.start..backdrops.peek().copied().unwrap_or(scene.quads.len()), instance_bindings, &command_encoder);
++                        command_encoder.setDepthStencilState(Some(&self.depth_test_state));
++                    }
+                     self.draw_quads(range, instance_bindings, &command_encoder)
+                 }
+                 PrimitiveBatch::Paths(range) => {
+@@ -824,9 +859,108 @@ impl MetalRenderer {
+ 
+         command_encoder.endEncoding();
+ 
++        if textures.is_some() {
++            let present = new_command_encoder_for_texture(&command_buffer, texture, &depth_texture, viewport_size, clear, MTLLoadAction::DontCare)?;
++            present.setRenderPipelineState(&self.backdrop_present_state);
++            unsafe {
++                present.setFragmentTexture_atIndex(Some(color), 0);
++                present.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 0, 4);
++            }
++            present.endEncoding();
++        }
++
+         Ok(command_buffer)
+     }
+ 
++    fn backdrop_textures_matching(&mut self, target: &ProtocolObject<dyn MTLTexture>, strip_height: usize) -> Result<[Retained<ProtocolObject<dyn MTLTexture>>; 8]> {
++        if let Some(textures) = &self.backdrop_textures
++            && textures[0].width() == target.width() && textures[0].height() == target.height() && textures[1].height() == strip_height {
++            return Ok(textures.clone());
++        }
++        let alloc = |w: usize, h: usize| -> Result<Retained<ProtocolObject<dyn MTLTexture>>> {
++            let descriptor = MTLTextureDescriptor::new();
++            unsafe {
++                descriptor.setWidth(w.max(1));
++                descriptor.setHeight(h.max(1));
++            }
++            descriptor.setPixelFormat(target.pixelFormat());
++            descriptor.setStorageMode(MTLStorageMode::Private);
++            descriptor.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
++            self.device.newTextureWithDescriptor(&descriptor).context("allocating backdrop texture")
++        };
++        let w = target.width();
++        let h = target.height();
++        let w2 = w.div_ceil(2);
++        let h2 = strip_height.div_ceil(2);
++        let w4 = w2.div_ceil(2);
++        let h4 = h2.div_ceil(2);
++        let w8 = w4.div_ceil(2);
++        let h8 = h4.div_ceil(2);
++        let w16 = w8.div_ceil(2);
++        let h16 = h8.div_ceil(2);
++        let textures = [
++            alloc(w, h)?,
++            alloc(w, strip_height)?,
++            alloc(w2, h2)?,
++            alloc(w4, h4)?,
++            alloc(w8, h8)?,
++            alloc(w16, h16)?,
++            alloc(w8, h8)?,
++            alloc(w4, h4)?,
++        ];
++        self.backdrop_textures = Some(textures.clone());
++        Ok(textures)
++    }
++
++    fn run_backdrop_pass(
++        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
++        pipeline: &ProtocolObject<dyn MTLRenderPipelineState>,
++        src: &ProtocolObject<dyn MTLTexture>,
++        dst: &ProtocolObject<dyn MTLTexture>,
++    ) -> Result<()> {
++        let render_pass_descriptor = MTLRenderPassDescriptor::new();
++        let color_attachment = unsafe {
++            render_pass_descriptor
++                .colorAttachments()
++                .objectAtIndexedSubscript(0)
++        };
++        color_attachment.setTexture(Some(dst));
++        color_attachment.setLoadAction(MTLLoadAction::DontCare);
++        color_attachment.setStoreAction(MTLStoreAction::Store);
++        let encoder = command_buffer
++            .renderCommandEncoderWithDescriptor(&render_pass_descriptor)
++            .context("creating backdrop blur pass encoder")?;
++        encoder.setViewport(MTLViewport {
++            originX: 0.0,
++            originY: 0.0,
++            width: dst.width() as f64,
++            height: dst.height() as f64,
++            znear: 0.0,
++            zfar: 1.0,
++        });
++        encoder.setRenderPipelineState(pipeline);
++        unsafe {
++            encoder.setFragmentTexture_atIndex(Some(src), 0);
++            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 0, 4);
++        }
++        encoder.endEncoding();
++        Ok(())
++    }
++
++    fn copy_backdrop(command_buffer: &ProtocolObject<dyn MTLCommandBuffer>, quad: &gpui::Quad,
++        color: &ProtocolObject<dyn MTLTexture>, snapshot: &ProtocolObject<dyn MTLTexture>) -> Result<()> {
++        let rows = quad.backdrop_rows(color.height() as u32);
++        if !rows.is_empty() {
++            let blit = command_buffer.blitCommandEncoder().context("copying the backdrop")?;
++            let origin = MTLOrigin { x: 0, y: rows.start as usize, z: 0 };
++            let size = MTLSize { width: color.width(), height: rows.len(), depth: 1 };
++            let destination = MTLOrigin { x: 0, y: 0, z: 0 };
++            unsafe { blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(color, 0, 0, origin, size, snapshot, 0, 0, destination); }
++            blit.endEncoding();
++        }
++        Ok(())
++    }
++
+     fn depth_texture_matching(
+         &mut self,
+         target: &ProtocolObject<dyn MTLTexture>,
+@@ -862,14 +996,14 @@ impl MetalRenderer {
+ 
+     fn draw_opaque_quads(
+         &self,
+-        quad_count: usize,
++        quads: Range<usize>,
+         instance_bindings: &InstanceBindings,
+         command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+     ) {
+-        if quad_count == 0 {
++        if quads.is_empty() {
+             return;
+         }
+-        let quad_count_value = quad_count as u32;
++        let quad_count_value = quads.end as u32;
+ 
+         command_encoder.setRenderPipelineState(&self.opaque_quads_pipeline_state);
+         command_encoder.setDepthStencilState(Some(&self.depth_write_state));
+@@ -890,7 +1024,7 @@ impl MetalRenderer {
+                 MTLPrimitiveType::TriangleStrip,
+                 0,
+                 4,
+-                quad_count,
++                quads.len(),
+                 0,
+             );
+         }
+@@ -1019,6 +1153,10 @@ impl MetalRenderer {
+         }
+ 
+         command_encoder.setRenderPipelineState(&self.quads_pipeline_state);
++        Self::encode_quads(quads, instance_bindings, command_encoder);
++    }
++
++    fn encode_quads(quads: Range<usize>, instance_bindings: &InstanceBindings, command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>) {
+         // SAFETY: The scene's quad range matches the uploaded shader layouts and slots.
+         // Metal retains the buffers, and writer.finish publishes their writes.
+         unsafe {
+@@ -1288,6 +1426,7 @@ fn new_command_encoder_for_texture(
+     depth_texture: &ProtocolObject<dyn MTLTexture>,
+     viewport_size: Size<DevicePixels>,
+     clear_color: MTLClearColor,
++    load: MTLLoadAction,
+ ) -> Result<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>> {
+     let render_pass_descriptor = MTLRenderPassDescriptor::new();
+     // SAFETY: Index zero is within the render pass's color attachment array.
+@@ -1298,7 +1437,7 @@ fn new_command_encoder_for_texture(
+     };
+     color_attachment.setTexture(Some(texture));
+     color_attachment.setStoreAction(MTLStoreAction::Store);
+-    color_attachment.setLoadAction(MTLLoadAction::Clear);
++    color_attachment.setLoadAction(load);
+     color_attachment.setClearColor(clear_color);
+ 
+     let depth_attachment = render_pass_descriptor.depthAttachment();
+diff --git a/crates/gpui_platform_apple/src/shaders.metal b/crates/gpui_platform_apple/src/shaders.metal
+index d27eca23367af631513dc7874f3b851b76cae839..b479b6c05dadee4d0a596abb2561449e52f9b258 100644
+--- a/crates/gpui_platform_apple/src/shaders.metal
++++ b/crates/gpui_platform_apple/src/shaders.metal
+@@ -396,6 +396,85 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
+   return color * float4(1.0, 1.0, 1.0, saturate(antialias_threshold - outer_sdf));
+ }
+ 
++// Dual Kawase Downsample (5-tap) & Upsample (8-tap) with wide 1.5px offset for true 20pt+ frosted glass.
++fragment float4 backdrop_kawase_down_fragment(float4 p [[position]], texture2d<float> source [[texture(0)]]) {
++  constexpr sampler sample_linear(coord::normalized, address::clamp_to_edge, filter::linear);
++  float2 src_size = float2(source.get_width(), source.get_height());
++  float2 dst_size = max(ceil(src_size * 0.5), float2(1.));
++  float2 uv = p.xy / dst_size;
++  float2 hp = 1.5 / src_size;
++  float4 sum = source.sample(sample_linear, uv) * 4.0;
++  sum += source.sample(sample_linear, uv + float2(-hp.x, -hp.y));
++  sum += source.sample(sample_linear, uv + float2( hp.x, -hp.y));
++  sum += source.sample(sample_linear, uv + float2(-hp.x,  hp.y));
++  sum += source.sample(sample_linear, uv + float2( hp.x,  hp.y));
++  return sum * 0.125;
++}
++
++fragment float4 backdrop_kawase_up_fragment(float4 p [[position]], texture2d<float> source [[texture(0)]]) {
++  constexpr sampler sample_linear(coord::normalized, address::clamp_to_edge, filter::linear);
++  float2 src_size = float2(source.get_width(), source.get_height());
++  float2 dst_size = max(src_size * 2.0, float2(1.));
++  float2 uv = p.xy / dst_size;
++  float2 hp = 1.5 / src_size;
++  float4 sum = float4(0.);
++  sum += source.sample(sample_linear, uv + float2(-hp.x * 2.0, 0.0));
++  sum += source.sample(sample_linear, uv + float2(-hp.x,  hp.y)) * 2.0;
++  sum += source.sample(sample_linear, uv + float2( 0.0,  hp.y * 2.0));
++  sum += source.sample(sample_linear, uv + float2( hp.x,  hp.y)) * 2.0;
++  sum += source.sample(sample_linear, uv + float2( hp.x * 2.0, 0.0));
++  sum += source.sample(sample_linear, uv + float2( hp.x, -hp.y)) * 2.0;
++  sum += source.sample(sample_linear, uv + float2( 0.0, -hp.y * 2.0));
++  sum += source.sample(sample_linear, uv + float2(-hp.x, -hp.y)) * 2.0;
++  return sum / 12.0;
++}
++
++fragment float4 backdrop_fragment(QuadFragmentInput input [[stage_in]],
++                                  constant Quad *quads [[buffer(QuadInputIndex_Quads)]],
++                                  texture2d<float> source [[texture(0)]],
++                                  texture2d<float> blur_mid [[texture(1)]],
++                                  texture2d<float> blur_far [[texture(2)]]) {
++  constexpr sampler sample_linear(coord::normalized, address::clamp_to_edge, filter::linear);
++  Quad quad = quads[input.quad_id];
++  float2 origin = float2(quad.bounds.origin.x, quad.bounds.origin.y);
++  float2 size = max(float2(quad.bounds.size.width, quad.bounds.size.height), float2(1.));
++  float2 p = input.position.xy;
++  float2 strip = float2(0., max(0., floor(origin.y)));
++  float2 tex_size = max(float2(source.get_width(), source.get_height()), float2(1.));
++  float2 uv = clamp((p - strip) / tex_size, float2(0.), float2(1.));
++
++  float u = clamp((p.y - origin.y) / size.y, 0., 1.);
++  // 上面 solid 那段整块磨砂；往下模糊和洗色一起用 smoothstep 退回清晰，两端导数为零，看不出边
++  float solid = quad.background.colors[1].percentage;
++  // 模糊顶上最强，到顶栏底边减到四成，再在渐隐段里退回清晰：越靠上的字越看不出形
++  float ramp = 1.0 - 0.6 * min(u / max(solid, 1e-3), 1.0);
++  float blur_t = ramp * (1.0 - smoothstep(solid, 1.0, u));
++  float wash_t = 1.0 - smoothstep(solid, 1.0, u);
++  float4 sharp = source.sample(sample_linear, uv);
++  // 模糊图是整行拷下来再缩的，贴着左右边取会把旁边侧栏的颜色晕进来；离边一个模糊半径以内取半径处的值
++  float reach = min(48.0, size.x * 0.5);
++  float2 inner = float2(clamp(p.x, origin.x + reach, origin.x + size.x - reach), p.y);
++  float2 blur_uv = clamp((inner - strip) / tex_size, float2(0.), float2(1.));
++  float4 mid = blur_mid.sample(sample_linear, blur_uv);
++  float4 far = blur_far.sample(sample_linear, blur_uv);
++
++  float4 blurred = blur_t < 0.25
++      ? mix(sharp, mid, blur_t / 0.25)
++      : mix(mid, far, (blur_t - 0.25) / 0.75);
++
++  float4 tint = hsla_to_rgba(quad.background.colors[0].color);
++  float4 frosted = mix(blurred, float4(tint.rgb, 1.), tint.a * wash_t);
++  return mix(sharp, frosted, quad.background.solid.a);
++}
++
++vertex float4 backdrop_present_vertex(uint id [[vertex_id]]) {
++  return float4(float(id & 1u) * 2. - 1., float(id >> 1u) * 2. - 1., 0., 1.);
++}
++
++fragment float4 backdrop_present_fragment(float4 p [[position]], texture2d<float> source [[texture(0)]]) {
++  return source.read(uint2(p.xy));
++}
++
+ // Returns the dash velocity of a corner given the dash velocity of the two
+ // sides, by returning the slower velocity (larger dashes).
+ //
+diff --git a/crates/gpui_platform_linux/Cargo.toml b/crates/gpui_platform_linux/Cargo.toml
+index fdc8afe88a6927cf03d0c9d39587bf3026b58a1f..e4fca09d99f923ecfdbf60e95f869996d1df6ba2 100644
+--- a/crates/gpui_platform_linux/Cargo.toml
++++ b/crates/gpui_platform_linux/Cargo.toml
+@@ -65,6 +65,7 @@ gpui.workspace = true
+ gpui_util.workspace = true
+ gpui_renderer_wgpu = { workspace = true, optional = true, features = ["font-kit"] }
+ http_client.workspace = true
++image = { version = "0.25.1", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "pnm", "rayon", "tiff", "webp"] }
+ libc.workspace = true
+ log.workspace = true
+ parking_lot.workspace = true
+diff --git a/crates/gpui_platform_linux/src/linux/wayland/window.rs b/crates/gpui_platform_linux/src/linux/wayland/window.rs
+index d3df641e19c1717b94cf0fd83d1de8899c7b6546..375639c94580e3f8dbb221de9a98966d688ba06d 100644
+--- a/crates/gpui_platform_linux/src/linux/wayland/window.rs
++++ b/crates/gpui_platform_linux/src/linux/wayland/window.rs
+@@ -2065,6 +2065,16 @@ impl PlatformWindow for WaylandWindow {
+         self.0.callbacks.borrow_mut().button_layout_changed = Some(callback);
+     }
+ 
++    fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
++        self.render_to_image_at(scene, self.content_size().to_device_pixels(self.scale_factor()))
++    }
++
++    fn render_to_image_at(&self, scene: &Scene, size: Size<DevicePixels>) -> anyhow::Result<image::RgbaImage> {
++        self.borrow_mut().renderer.as_mut()
++            .ok_or_else(|| anyhow::anyhow!("Wayland renderer unavailable"))?
++            .render_to_image_at(scene, size)
++    }
++
+     fn draw(&self, scene: &Scene) {
+         let mut state = self.borrow_mut();
+         let state = &mut *state;
+diff --git a/crates/gpui_platform_linux/src/linux/x11/window.rs b/crates/gpui_platform_linux/src/linux/x11/window.rs
+index f86d6094cd213bc77a9b78c1454277b3b5632d88..70ffb2acf2e27fd07852b081f0765a6fd1e9a5f9 100644
+--- a/crates/gpui_platform_linux/src/linux/x11/window.rs
++++ b/crates/gpui_platform_linux/src/linux/x11/window.rs
+@@ -1778,6 +1778,15 @@ impl PlatformWindow for X11Window {
+         self.0.callbacks.borrow_mut().button_layout_changed = Some(callback);
+     }
+ 
++    fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
++        self.render_to_image_at(scene, self.content_size().to_device_pixels(self.scale_factor()))
++    }
++
++    fn render_to_image_at(&self, scene: &Scene, size: Size<DevicePixels>) -> anyhow::Result<image::RgbaImage> {
++        self.0.state.borrow_mut().renderer.as_mut().context("X11 renderer unavailable")?
++            .render_to_image_at(scene, size)
++    }
++
+     fn draw(&self, scene: &Scene) {
+         let mut inner = self.0.state.borrow_mut();
+         let inner = &mut *inner;
+diff --git a/crates/gpui_platform_macos/src/window.rs b/crates/gpui_platform_macos/src/window.rs
+index 925c1cad1fd68c3537bc137ebe2ab40466f040c0..6631329688a378272e918bf2f01f542c910d6cc0 100644
+--- a/crates/gpui_platform_macos/src/window.rs
++++ b/crates/gpui_platform_macos/src/window.rs
+@@ -2662,6 +2662,10 @@ impl PlatformWindow for MacWindow {
+         this.renderer.render_to_image(scene)
+     }
+ 
++    fn render_to_image_at(&self, scene: &gpui::Scene, size: Size<gpui::DevicePixels>) -> Result<RgbaImage> {
++        autoreleasepool(|_| self.0.lock().renderer.render_offscreen(scene, size))
++    }
++
+     fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
+         let mut lock = self.0.lock();
+ 
+diff --git a/crates/gpui_platform_windows/src/clipboard.rs b/crates/gpui_platform_windows/src/clipboard.rs
+index 594cd06e0544c566c31455d11a802b5b52ed9696..65978857d5816add3eba012bde7afd410cbba1bb 100644
+--- a/crates/gpui_platform_windows/src/clipboard.rs
++++ b/crates/gpui_platform_windows/src/clipboard.rs
+@@ -8,8 +8,8 @@ use windows::Win32::{
+     System::{
+         DataExchange::{
+             CloseClipboard, CountClipboardFormats, EmptyClipboard, EnumClipboardFormats,
+-            GetClipboardData, GetClipboardFormatNameW, IsClipboardFormatAvailable, OpenClipboard,
+-            RegisterClipboardFormatW, SetClipboardData,
++            GetClipboardData, GetClipboardFormatNameW, GetClipboardSequenceNumber,
++            IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+         },
+         Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
+         Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT},
+@@ -71,24 +71,34 @@ fn get_clipboard_data(format: u32) -> Option<LockedGlobal> {
+ }
+ 
+ pub(crate) fn write_to_clipboard(item: ClipboardItem) {
+-    let Some(_clip) = ClipboardGuard::open() else {
+-        return;
++    let written = {
++        let Some(_clip) = ClipboardGuard::open() else {
++            return;
++        };
++        (|| -> Result<()> {
++            unsafe { EmptyClipboard()? };
++            for entry in item.entries() {
++                match entry {
++                    ClipboardEntry::String(string) => write_string(string)?,
++                    ClipboardEntry::Image(image) => write_image(image)?,
++                    ClipboardEntry::ExternalPaths(_) => {}
++                }
++            }
++            Ok(())
++        })()
+     };
+ 
+-    let result: Result<()> = (|| {
+-        unsafe { EmptyClipboard()? };
+-        for entry in item.entries() {
+-            match entry {
+-                ClipboardEntry::String(string) => write_string(string)?,
+-                ClipboardEntry::Image(image) => write_image(image)?,
+-                ClipboardEntry::ExternalPaths(_) => {}
++    match written {
++        Ok(()) => {
++            let bitmap = item.entries().iter().find_map(|entry| match entry {
++                ClipboardEntry::Image(image) if image.format != ImageFormat::Svg => Some(image.clone()),
++                _ => None,
++            });
++            if let Some(image) = bitmap {
++                add_bitmap_later(image);
+             }
+         }
+-        Ok(())
+-    })();
+-
+-    if let Err(e) = result {
+-        log::error!("Failed to write to clipboard: {e}");
++        Err(e) => log::error!("Failed to write to clipboard: {e}"),
+     }
+ }
+ 
+@@ -318,6 +328,94 @@ fn write_image(item: &Image) -> Result<()> {
+     Ok(())
+ }
+ 
++/// quiet.md: Paint and many chat apps paste only CF_DIB. Decoding a tall
++/// picture and filling its bitmap takes long enough to stall the window, so
++/// the copy returns with PNG and a worker adds the bitmap afterwards. If
++/// anything else reaches the clipboard meanwhile, the bitmap is dropped.
++fn add_bitmap_later(image: Image) {
++    let sequence = unsafe { GetClipboardSequenceNumber() };
++    let worker = std::thread::Builder::new().name("clipboard-bitmap".into()).spawn(move || {
++        let Some(format) = gpui_to_image_format(image.format) else { return };
++        let pixels = match image::load_from_memory_with_format(image.bytes(), format) {
++            Ok(decoded) => decoded.into_rgba8(),
++            Err(error) => {
++                log::warn!("Failed to decode clipboard bitmap: {error}");
++                return;
++            }
++        };
++        let Some(len) = dib_len(pixels.width(), pixels.height()) else { return };
++        // Filled before the clipboard is opened, so it is held only for the handover.
++        let global = match unsafe { GlobalAlloc(GMEM_MOVEABLE, len) } {
++            Ok(global) => unsafe { Owned::new(global) },
++            Err(error) => {
++                log::warn!("No memory for the clipboard bitmap ({len} bytes): {error}");
++                return;
++            }
++        };
++        unsafe {
++            let ptr = GlobalLock(*global);
++            if ptr.is_null() { return; }
++            write_dib(&pixels, std::slice::from_raw_parts_mut(ptr as *mut u8, len));
++            GlobalUnlock(*global).ok();
++        }
++        drop(pixels);
++        if unsafe { GetClipboardSequenceNumber() } != sequence { return; }
++        let Some(_clip) = ClipboardGuard::open() else { return };
++        if unsafe { GetClipboardSequenceNumber() } != sequence { return; }
++        match unsafe { SetClipboardData(CF_DIB.0 as u32, Some(HANDLE(global.0))) } {
++            // The system owns the memory now.
++            Ok(_) => std::mem::forget(global),
++            Err(error) => log::warn!("Failed to add the clipboard bitmap: {error}"),
++        }
++    });
++    if let Err(error) = worker {
++        log::warn!("Failed to start the clipboard bitmap worker: {error}");
++    }
++}
++
++/// Bytes in a 24-bit bottom-up CF_DIB of this size, header included.
++fn dib_len(width: u32, height: u32) -> Option<usize> {
++    let row = width.checked_mul(3)?.checked_next_multiple_of(4)?;
++    usize::try_from(row.checked_mul(height)?).ok()?.checked_add(40)
++}
++
++/// Writes `pixels` as a 24-bit CF_DIB (BITMAPINFOHEADER, then bottom-up BGR
++/// rows padded to four bytes) into `out`, which holds `dib_len` bytes.
++/// Transparent pixels are laid over white: the format has no alpha.
++fn write_dib(pixels: &image::RgbaImage, out: &mut [u8]) {
++    let (width, height) = pixels.dimensions();
++    let row = (width as usize * 3).next_multiple_of(4);
++    let (header, rows) = out.split_at_mut(40);
++    header[0..4].copy_from_slice(&40u32.to_le_bytes());
++    header[4..8].copy_from_slice(&(width as i32).to_le_bytes());
++    header[8..12].copy_from_slice(&(height as i32).to_le_bytes());
++    header[12..14].copy_from_slice(&1u16.to_le_bytes());
++    header[14..16].copy_from_slice(&24u16.to_le_bytes());
++    header[16..20].copy_from_slice(&0u32.to_le_bytes()); // BI_RGB
++    header[20..24].copy_from_slice(&((row * height as usize) as u32).to_le_bytes());
++    header[24..40].fill(0);
++    let over_white = |v: u8, a: u8| (255 - ((255 - u16::from(v)) * u16::from(a) + 127) / 255) as u8;
++    for (source, target) in pixels.as_raw().chunks_exact(width as usize * 4).zip(rows.chunks_exact_mut(row).rev()) {
++        for (rgba, bgr) in source.chunks_exact(4).zip(target.chunks_exact_mut(3)) {
++            let a = rgba[3];
++            bgr.copy_from_slice(&[over_white(rgba[2], a), over_white(rgba[1], a), over_white(rgba[0], a)]);
++        }
++        target[width as usize * 3..].fill(0);
++    }
++}
++
++#[cfg(test)]
++#[test]
++fn legacy_clipboard_bitmap_has_bottom_up_bgr_rows_and_padding() {
++    let pixels = image::RgbaImage::from_raw(1, 2, vec![1, 2, 3, 255, 100, 50, 0, 0]).unwrap();
++    let mut dib = vec![0; dib_len(1, 2).unwrap()];
++    write_dib(&pixels, &mut dib);
++    assert_eq!(&dib[40..], &[255, 255, 255, 0, 3, 2, 1, 0]);
++    let bmp = dib_to_bmp(&dib).unwrap();
++    let decoded = image::load_from_memory_with_format(&bmp, image::ImageFormat::Bmp).unwrap().into_rgb8();
++    assert_eq!(decoded.as_raw(), &[1, 2, 3, 255, 255, 255]);
++}
++
+ fn convert_to_png(bytes: &[u8], format: ImageFormat) -> Option<Vec<u8>> {
+     let img_format = gpui_to_image_format(format)?;
+     let image = image::load_from_memory_with_format(bytes, img_format)
+diff --git a/crates/gpui_platform_windows/src/window.rs b/crates/gpui_platform_windows/src/window.rs
+index 87245824d68d21c0e8e4936f44d4e7bbea8019c5..9640cb50f77c4b059ad9e6168fea76ccd7c4f222 100644
+--- a/crates/gpui_platform_windows/src/window.rs
++++ b/crates/gpui_platform_windows/src/window.rs
+@@ -1095,6 +1095,10 @@ impl PlatformWindow for WindowsWindow {
+             .render_to_image(scene, self.state.background_appearance.get())
+     }
+ 
++    fn render_to_image_at(&self, scene: &Scene, size: Size<DevicePixels>) -> anyhow::Result<image::RgbaImage> {
++        self.state.renderer.borrow_mut().render_to_image_at(scene, size)
++    }
++
+     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+         self.state.renderer.borrow().sprite_atlas()
+     }
+diff --git a/crates/gpui_renderer_d3d11/src/directx_renderer.rs b/crates/gpui_renderer_d3d11/src/directx_renderer.rs
+index 3769c2bd4af0c46ba82551986a78e9e43c766036..e9223d259921896154b82cb027f44f9e5f036290 100644
+--- a/crates/gpui_renderer_d3d11/src/directx_renderer.rs
++++ b/crates/gpui_renderer_d3d11/src/directx_renderer.rs
+@@ -602,6 +602,56 @@ impl D3D11Renderer {
+             .context("Failed to build RgbaImage from staging readback")
+     }
+ 
++    pub(crate) fn render_to_image_at(
++        &mut self,
++        scene: &Scene,
++        size: Size<DevicePixels>,
++    ) -> Result<image::RgbaImage> {
++        anyhow::ensure!(!self.skip_draws && self.pending_recovery.is_none(), "DirectX device recovering");
++        anyhow::ensure!(size.width.0 > 0 && size.height.0 > 0, "empty offscreen target");
++        let (width, height) = (size.width.0 as u32, size.height.0 as u32);
++        let devices = self.devices.as_ref().context("devices missing")?;
++        let device = &devices.device;
++        let swap_chain = self.resources.as_ref().context("resources missing")?.swap_chain.clone();
++        let mut color = None;
++        let desc = D3D11_TEXTURE2D_DESC {
++            Width: width,
++            Height: height,
++            MipLevels: 1,
++            ArraySize: 1,
++            Format: RENDER_TARGET_FORMAT,
++            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
++            Usage: D3D11_USAGE_DEFAULT,
++            BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
++            ..Default::default()
++        };
++        unsafe { device.CreateTexture2D(&desc, None, Some(&mut color))? };
++        let color = color.context("creating offscreen color texture")?;
++        let mut color_view = None;
++        unsafe { device.CreateRenderTargetView(&color, None, Some(&mut color_view))? };
++        let (depth_stencil_texture, depth_stencil_view) = create_depth_stencil_texture_and_view(device, width, height)?;
++        let resources = self.resources.replace(DirectXResources {
++            swap_chain,
++            render_target: Some(color),
++            render_target_view: color_view,
++            depth_stencil_texture,
++            depth_stencil_view,
++            viewport: D3D11_VIEWPORT { Width: width as f32, Height: height as f32, MaxDepth: 1.0, ..Default::default() },
++        });
++        let image = self.render_to_image(scene, WindowBackgroundAppearance::Opaque);
++        self.resources = resources;
++        if let (Some(devices), Some(resources)) = (&self.devices, &self.resources) {
++            unsafe {
++                devices.device_context.OMSetRenderTargets(
++                    Some(slice::from_ref(&resources.render_target_view)),
++                    resources.depth_stencil_view.as_ref(),
++                );
++                devices.device_context.RSSetViewports(Some(slice::from_ref(&resources.viewport)));
++            }
++        }
++        image
++    }
++
+     fn set_viewport_depth_range(&self, minimum_depth: f32, maximum_depth: f32) -> Result<()> {
+         let devices = self.devices.as_ref().context("devices missing")?;
+         let resources = self.resources.as_ref().context("resources missing")?;
+diff --git a/crates/gpui_renderer_wgpu/Cargo.toml b/crates/gpui_renderer_wgpu/Cargo.toml
+index 6f4fb9db22ac8554e2ee2a5464500c2fb661902b..da81ad659091ede7d4d839a002675d62ba2b059f 100644
+--- a/crates/gpui_renderer_wgpu/Cargo.toml
++++ b/crates/gpui_renderer_wgpu/Cargo.toml
+@@ -16,9 +16,9 @@ doctest = false
+ 
+ [features]
+ default = []
+-bench-support = ["gpui/bench-support", "dep:image"]
++bench-support = ["gpui/bench-support"]
+ font-kit = ["dep:font-kit"]
+-test-support = ["gpui/test-support", "dep:image"]
++test-support = ["gpui/test-support"]
+ # In the browser: the WebGL2 fallback (wgpu-core, wgpu-hal's GLES, naga turning WGSL into GLSL, glow).
+ # Off, only WebGPU, which draws through the browser's own implementation: 0.45 MB less brotli.
+ webgl = ["wgpu/webgl"]
+@@ -31,7 +31,7 @@ cosmic-text = "0.19.0"
+ unicode-script = "0.5"
+ etagere.workspace = true
+ itertools.workspace = true
+-image = { version = "0.25.1", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "pnm", "rayon", "tiff", "webp"], optional = true } # quiet.md: no dds, exr, ff, hdr, qoi or tga (0111)
++image = { version = "0.25.1", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "pnm", "rayon", "tiff", "webp"] }
+ log.workspace = true
+ parking_lot.workspace = true
+ profiling.workspace = true
+diff --git a/crates/gpui_renderer_wgpu/src/shaders.wgsl b/crates/gpui_renderer_wgpu/src/shaders.wgsl
+index e53175c7e657e5c4dddb650131c6a9aa3f5c430b..0cd659ae31beaaf081f7da3884bac357645fe44c 100644
+--- a/crates/gpui_renderer_wgpu/src/shaders.wgsl
++++ b/crates/gpui_renderer_wgpu/src/shaders.wgsl
+@@ -594,6 +594,60 @@ fn vs_quad(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) insta
+     return out;
+ }
+ 
++@fragment
++fn fs_backdrop(input: QuadVarying) -> @location(0) vec4<f32> {
++    let quad = load_quad(input.quad_id);
++    let origin = quad.bounds.origin;
++    let size = quad.bounds.size;
++    let p = input.position.xy;
++    let strip = vec2<f32>(0., max(0., floor(origin.y)));
++    let texture_size = vec2<f32>(textureDimensions(t_sprite));
++    let lo = max(origin, vec2<f32>(0.)) + 0.5;
++    let hi = min(origin + size, min(globals.viewport_size, strip + texture_size)) - 0.5;
++    let solid = quad.background.colors[1].percentage;
++    let u = clamp((p.y - origin.y) / max(size.y, 1.), 0., 1.);
++    let strength = 1. - smoothstep(solid, 1., u);
++    // Strongest at the top, down to 40% at the header's bottom edge, then clear through the feather.
++    let ramp = 1. - 0.6 * min(u / max(solid, 1e-3), 1.);
++    let sigma = size.y * 0.025 * strength * ramp;
++    let scale = -0.5 / max(sigma * sigma, 0.04);
++    var offsets: array<f32, 7>;
++    var weights: array<f32, 7>;
++    weights[0] = 1.;
++    var total = 1.;
++    // A linear sample combines each pair of adjacent Gaussian taps without gaps.
++    for (var i = 1u; i <= 3u; i++) {
++        let k = f32(2u * i - 1u);
++        let a = exp(scale * k * k);
++        let b = exp(scale * (k + 1.) * (k + 1.));
++        weights[i] = a + b;
++        weights[i + 3u] = a + b;
++        offsets[i] = k + b / max(a + b, 1e-10);
++        offsets[i + 3u] = -offsets[i];
++        total += 2. * (a + b);
++    }
++    var color = vec4<f32>(0.);
++    for (var y = 0u; y < 7u; y++) {
++        for (var x = 0u; x < 7u; x++) {
++            let pt = clamp(p + vec2<f32>(offsets[x], offsets[y]), lo, hi);
++            color += weights[x] * weights[y] * textureSampleLevel(t_sprite, s_sprite, (pt - strip) / texture_size, 0.);
++        }
++    }
++    let tint = hsla_to_rgba(quad.background.colors[0].color);
++    let frosted = mix(color / (total * total), vec4<f32>(tint.rgb, 1.), tint.a * strength);
++    return mix(textureSampleLevel(t_sprite, s_sprite, (p - strip) / texture_size, 0.), frosted, quad.background.solid.a);
++}
++
++@vertex
++fn vs_present_backdrop(@builtin(vertex_index) id: u32) -> @builtin(position) vec4<f32> {
++    return vec4<f32>(f32(id & 1u) * 2. - 1., f32(id >> 1u) * 2. - 1., 0., 1.);
++}
++
++@fragment
++fn fs_present_backdrop(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
++    return textureLoad(t_sprite, vec2<i32>(p.xy), 0);
++}
++
+ @fragment
+ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
+     if ((input.quad_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
+diff --git a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
+index ea91cbb6e39a52227ec731a34b62f081c46becb6..1d8dfd77cbb9cfa4f5bcd37731c388d91052eb01 100644
+--- a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
++++ b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
+@@ -125,6 +125,8 @@ pub struct WgpuSurfaceConfig {
+ struct WgpuPipelines {
+     quads: wgpu::RenderPipeline,
+     opaque_quads: wgpu::RenderPipeline,
++    backdrop: wgpu::RenderPipeline,
++    present_backdrop: wgpu::RenderPipeline,
+     shadows: wgpu::RenderPipeline,
+     path_tiles: wgpu::RenderPipeline,
+     underlines: wgpu::RenderPipeline,
+@@ -225,15 +227,19 @@ struct WgpuRendererCore {
+     transient_attachments: bool,
+     adapter_info: wgpu::AdapterInfo,
+     depth_texture: Option<DepthTexture>,
+-    /// Read by the headless renderer to create its render target.
+-    #[cfg(all(
+-        not(target_family = "wasm"),
+-        any(test, feature = "bench-support", feature = "test-support")
+-    ))]
+     target_format: wgpu::TextureFormat,
++    backdrop: Option<BackdropTextures>,
+     max_texture_size: u32,
+ }
+ 
++struct BackdropTextures {
++    color: wgpu::Texture,
++    color_view: wgpu::TextureView,
++    color_binding: wgpu::BindGroup,
++    snapshot: wgpu::Texture,
++    snapshot_binding: wgpu::BindGroup,
++}
++
+ /// GPU resources of a windowed renderer. A surface is only ever configured against the
+ /// device that owns `core`, so it cannot outlive it: there is no surface-only state.
+ enum RendererState {
+@@ -794,7 +800,7 @@ impl WgpuRendererCore {
+                                texture_layout: Option<&wgpu::BindGroupLayout>,
+                                topology: wgpu::PrimitiveTopology,
+                                color_targets: &[Option<wgpu::ColorTargetState>],
+-                               depth_write_enabled: bool,
++                               depth_write_enabled: Option<bool>,
+                                module: &wgpu::ShaderModule| {
+             let mut bind_group_layouts = vec![Some(globals_layout), Some(data_layout)];
+             bind_group_layouts.extend(texture_layout.map(Some));
+@@ -828,7 +834,7 @@ impl WgpuRendererCore {
+                     unclipped_depth: false,
+                     conservative: false,
+                 },
+-                depth_stencil: Some(wgpu::DepthStencilState {
++                depth_stencil: depth_write_enabled.map(|depth_write_enabled| wgpu::DepthStencilState {
+                     format: DEPTH_FORMAT,
+                     depth_write_enabled: Some(depth_write_enabled),
+                     depth_compare: Some(wgpu::CompareFunction::Greater),
+@@ -850,10 +856,15 @@ impl WgpuRendererCore {
+             None,
+             wgpu::PrimitiveTopology::TriangleStrip,
+             &[Some(color_target.clone())],
+-            false,
++            Some(false),
+             &shader_module,
+         );
+ 
++        let opaque_target = wgpu::ColorTargetState {
++            format: surface_format,
++            blend: None,
++            write_mask: wgpu::ColorWrites::ALL,
++        };
+         let opaque_quads = create_pipeline(
+             "opaque_quads",
+             "vs_opaque_quad",
+@@ -862,14 +873,20 @@ impl WgpuRendererCore {
+             &layouts.instances,
+             None,
+             wgpu::PrimitiveTopology::TriangleStrip,
+-            &[Some(wgpu::ColorTargetState {
+-                format: surface_format,
+-                blend: None,
+-                write_mask: wgpu::ColorWrites::ALL,
+-            })],
+-            true,
++            &[Some(opaque_target.clone())],
++            Some(true),
+             &shader_module,
+         );
++        let backdrop = create_pipeline(
++            "backdrop", "vs_quad", "fs_backdrop", &layouts.globals, &layouts.instances,
++            Some(&layouts.texture), wgpu::PrimitiveTopology::TriangleStrip,
++            &[Some(opaque_target.clone())], Some(false), &shader_module,
++        );
++        let present_backdrop = create_pipeline(
++            "present_backdrop", "vs_present_backdrop", "fs_present_backdrop", &layouts.globals, &layouts.instances,
++            Some(&layouts.texture), wgpu::PrimitiveTopology::TriangleStrip,
++            &[Some(opaque_target)], None, &shader_module,
++        );
+ 
+         let shadows = create_pipeline(
+             "shadows",
+@@ -880,7 +897,7 @@ impl WgpuRendererCore {
+             None,
+             wgpu::PrimitiveTopology::TriangleStrip,
+             &[Some(color_target.clone())],
+-            false,
++            Some(false),
+             &shader_module,
+         );
+ 
+@@ -893,7 +910,7 @@ impl WgpuRendererCore {
+             None,
+             wgpu::PrimitiveTopology::TriangleStrip,
+             &[Some(color_target.clone())],
+-            false,
++            Some(false),
+             &shader_module,
+         );
+ 
+@@ -906,7 +923,7 @@ impl WgpuRendererCore {
+             None,
+             wgpu::PrimitiveTopology::TriangleStrip,
+             &[Some(color_target.clone())],
+-            false,
++            Some(false),
+             &shader_module,
+         );
+ 
+@@ -919,7 +936,7 @@ impl WgpuRendererCore {
+             Some(&layouts.texture),
+             wgpu::PrimitiveTopology::TriangleStrip,
+             &[Some(color_target.clone())],
+-            false,
++            Some(false),
+             &shader_module,
+         );
+ 
+@@ -950,7 +967,7 @@ impl WgpuRendererCore {
+                     blend: Some(subpixel_blend),
+                     write_mask: wgpu::ColorWrites::COLOR,
+                 })],
+-                false,
++                Some(false),
+                 subpixel_module,
+             ))
+         } else {
+@@ -966,7 +983,7 @@ impl WgpuRendererCore {
+             Some(&layouts.texture),
+             wgpu::PrimitiveTopology::TriangleStrip,
+             &[Some(color_target.clone())],
+-            false,
++            Some(false),
+             &shader_module,
+         );
+ 
+@@ -979,13 +996,15 @@ impl WgpuRendererCore {
+             None,
+             wgpu::PrimitiveTopology::TriangleStrip,
+             &[Some(color_target)],
+-            false,
++            Some(false),
+             &shader_module,
+         );
+ 
+         WgpuPipelines {
+             quads,
+             opaque_quads,
++            backdrop,
++            present_backdrop,
+             shadows,
+             path_tiles,
+             underlines,
+@@ -1301,11 +1320,8 @@ impl WgpuRendererCore {
+             transient_attachments: context.supports_transient_attachments(),
+             adapter_info: context.adapter.get_info(),
+             depth_texture: None,
+-            #[cfg(all(
+-                not(target_family = "wasm"),
+-                any(test, feature = "bench-support", feature = "test-support")
+-            ))]
+             target_format,
++            backdrop: None,
+             max_texture_size,
+         }
+     }
+@@ -1319,6 +1335,10 @@ impl WgpuRendererCore {
+         surface_format: wgpu::TextureFormat,
+         alpha_mode: wgpu::CompositeAlphaMode,
+     ) {
++        if self.target_format != surface_format {
++            self.target_format = surface_format;
++            self.backdrop = None;
++        }
+         self.resources.pipelines = Self::create_pipelines(
+             &self.resources.device,
+             &self.resources.bind_group_layouts,
+@@ -1414,6 +1434,20 @@ impl WgpuRendererCore {
+         );
+         self.prepare_texture_bind_groups(scene);
+         self.ensure_depth_texture(size);
++        let mut backdrops = scene.quads.iter().enumerate()
++            .filter_map(|(i, quad)| quad.background.is_backdrop_blur().then_some(i))
++            .peekable();
++        let height = size.height.0 as u32;
++        let backdrop = if backdrops.peek().is_some() {
++            let strip_height = backdrops.clone()
++                .map(|i| scene.quads[i].backdrop_rows(height).len() as u32)
++                .max().unwrap_or(0).max(1);
++            self.ensure_backdrop_textures(size.width.0 as u32, height, strip_height);
++            self.backdrop.as_ref()
++        } else {
++            None
++        };
++        let color_view = backdrop.map_or(frame_view, |textures| &textures.color_view);
+         let depth_view = &self
+             .depth_texture
+             .as_ref()
+@@ -1431,17 +1465,15 @@ impl WgpuRendererCore {
+                     label: Some("main_encoder"),
+                 });
+ 
+-        {
++        let begin_pass = |encoder: &mut wgpu::CommandEncoder, load, mut queries: Option<&mut (dyn FrameQueries + 'static)>| {
+             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                 label: Some("main_pass"),
+-                timestamp_writes: queries
+-                    .as_deref_mut()
+-                    .and_then(|queries| queries.timestamp_writes()),
++                timestamp_writes: queries.as_deref_mut().and_then(|q| q.timestamp_writes()),
+                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+-                    view: frame_view,
++                    view: color_view,
+                     resolve_target: None,
+                     ops: wgpu::Operations {
+-                        load: wgpu::LoadOp::Clear(clear_color),
++                        load,
+                         store: wgpu::StoreOp::Store,
+                     },
+                     depth_slice: None,
+@@ -1449,22 +1481,36 @@ impl WgpuRendererCore {
+                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                     view: depth_view,
+                     depth_ops: Some(wgpu::Operations {
+-                        load: wgpu::LoadOp::Clear(0.0),
+-                        store: wgpu::StoreOp::Discard,
++                        load: if matches!(load, wgpu::LoadOp::Clear(_)) {
++                            wgpu::LoadOp::Clear(0.0)
++                        } else {
++                            wgpu::LoadOp::Load
++                        },
++                        store: wgpu::StoreOp::Store,
+                     }),
+                     stencil_ops: None,
+                 }),
+                 ..Default::default()
+-            });
+-            if let Some(queries) = queries.as_deref_mut() {
++            }).forget_lifetime();
++            if let Some(queries) = queries {
+                 queries.pass_began(&mut pass);
+             }
+             pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
++            pass
++        };
++        // The opaque shader visits quads front to back by reversing its instance indices.
++        let opaque_instances = |range: Range<usize>| {
++            let count = scene.quads.len();
++            instance_range(count - range.end..count - range.start)
++        };
++
++        {
++            let mut pass = begin_pass(&mut encoder, wgpu::LoadOp::Clear(clear_color), queries.as_deref_mut());
+ 
+             self.draw_instances(
+                 &instance_bindings.quads,
+                 &self.resources().pipelines.opaque_quads,
+-                instance_range(0..scene.quads.len()),
++                opaque_instances(0..backdrops.peek().copied().unwrap_or(scene.quads.len())),
+                 &mut pass,
+             );
+ 
+@@ -1491,8 +1537,51 @@ impl WgpuRendererCore {
+                 );
+ 
+                 match batch {
+-                    PrimitiveBatch::Quads(range) => {
++                    PrimitiveBatch::Quads(mut range) => {
+                         quad_cursor += range.len() as u32;
++                        while let Some(&i) = backdrops.peek().filter(|&&i| range.contains(&i)) {
++                            self.draw_instances(
++                                &instance_bindings.quads,
++                                &self.resources().pipelines.quads,
++                                instance_range(range.start..i),
++                                &mut pass,
++                            );
++                            let textures = backdrop.expect("backdrop textures");
++                            let rows = scene.quads[i].backdrop_rows(height);
++                            drop(pass);
++                            if !rows.is_empty() {
++                                encoder.copy_texture_to_texture(
++                                    wgpu::TexelCopyTextureInfo {
++                                        origin: wgpu::Origin3d { x: 0, y: rows.start, z: 0 },
++                                        ..textures.color.as_image_copy()
++                                    },
++                                    textures.snapshot.as_image_copy(),
++                                    wgpu::Extent3d {
++                                        width: size.width.0 as u32,
++                                        height: rows.len() as u32,
++                                        depth_or_array_layers: 1,
++                                    },
++                                );
++                            }
++                            pass = begin_pass(&mut encoder, wgpu::LoadOp::Load, None);
++                            if !rows.is_empty() {
++                                pass.set_bind_group(2, &textures.snapshot_binding, &[]);
++                                self.draw_instances(
++                                    &instance_bindings.quads,
++                                    &self.resources().pipelines.backdrop,
++                                    instance_range(i..i + 1),
++                                    &mut pass,
++                                );
++                            }
++                            backdrops.next();
++                            range.start = i + 1;
++                            self.draw_instances(
++                                &instance_bindings.quads,
++                                &self.resources().pipelines.opaque_quads,
++                                opaque_instances(range.start..backdrops.peek().copied().unwrap_or(scene.quads.len())),
++                                &mut pass,
++                            );
++                        }
+                         self.draw_instances(
+                             &instance_bindings.quads,
+                             &self.resources().pipelines.quads,
+@@ -1569,12 +1658,64 @@ impl WgpuRendererCore {
+             }
+         }
+ 
++        if let Some(textures) = backdrop {
++            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
++                label: Some("present_backdrop"),
++                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
++                    view: frame_view,
++                    resolve_target: None,
++                    ops: wgpu::Operations {
++                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
++                        store: wgpu::StoreOp::Store,
++                    },
++                    depth_slice: None,
++                })],
++                ..Default::default()
++            });
++            pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
++            pass.set_bind_group(2, &textures.color_binding, &[]);
++            self.draw_instances(
++                &instance_bindings.quads,
++                &self.resources().pipelines.present_backdrop,
++                0..1,
++                &mut pass,
++            );
++        }
++
+         self.resources()
+             .queue
+             .submit(std::iter::once(encoder.finish()));
+         Ok(())
+     }
+ 
++    fn ensure_backdrop_textures(&mut self, width: u32, height: u32, strip_height: u32) {
++        if self.backdrop.as_ref().is_some_and(|textures| {
++            textures.color.width() == width && textures.color.height() == height
++                && textures.snapshot.height() >= strip_height
++        }) {
++            return;
++        }
++        // Keep room for the feather to grow during scrolling without reallocating each frame.
++        let strip_height = strip_height.next_power_of_two().min(height);
++        let texture = |label, height, usage| self.resources().device.create_texture(&wgpu::TextureDescriptor {
++            label: Some(label),
++            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
++            mip_level_count: 1,
++            sample_count: 1,
++            dimension: wgpu::TextureDimension::D2,
++            format: self.target_format,
++            usage: usage | wgpu::TextureUsages::TEXTURE_BINDING,
++            view_formats: &[],
++            texture_binding_view_dimension: None,
++        });
++        let color = texture("backdrop_color", height, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC);
++        let color_view = color.create_view(&wgpu::TextureViewDescriptor::default());
++        let color_binding = self.create_texture_bind_group("backdrop_color", &color_view);
++        let snapshot = texture("backdrop_snapshot", strip_height, wgpu::TextureUsages::COPY_DST);
++        let snapshot_binding = self.create_texture_bind_group("backdrop_snapshot", &snapshot.create_view(&wgpu::TextureViewDescriptor::default()));
++        self.backdrop = Some(BackdropTextures { color, color_view, color_binding, snapshot, snapshot_binding });
++    }
++
+     fn ensure_depth_texture(&mut self, size: Size<DevicePixels>) {
+         let width = size.width.0 as u32;
+         let height = size.height.0 as u32;
+@@ -2515,57 +2656,57 @@ impl QueryPool {
+     }
+ }
+ 
++#[cfg(not(target_family = "wasm"))]
++struct HeadlessRenderTarget {
++    texture: wgpu::Texture,
++    view: wgpu::TextureView,
++}
++
+ #[cfg(all(
+     not(target_family = "wasm"),
+     any(test, feature = "bench-support", feature = "test-support")
+ ))]
+-impl WgpuHeadlessRenderer {
+-    pub fn new() -> anyhow::Result<Self> {
+-        let (context, target_format) = WgpuContext::new_headless()?;
+-        // The device may be shared with earlier renderers; observe only errors raised from
+-        // here on, including any while this renderer builds its pipelines.
+-        let observed_error_generation = context.errors().current_generation();
+-        #[cfg(feature = "bench-support")]
+-        let gpu_frame_profiler = GpuFrameProfiler::new(&context.device, &context.queue);
+-        let atlas = Arc::new(WgpuAtlas::from_context(&context));
+-        let core = WgpuRendererCore::new(
+-            &context,
+-            atlas,
+-            target_format,
+-            wgpu::CompositeAlphaMode::Opaque,
+-        );
++impl HeadlessRenderTarget {
++    fn size(&self) -> Size<DevicePixels> {
++        Size {
++            width: DevicePixels(self.texture.width() as i32),
++            height: DevicePixels(self.texture.height() as i32),
++        }
++    }
++}
+ 
+-        Ok(Self {
+-            context,
+-            core,
+-            render_target: None,
+-            observed_error_generation,
+-            #[cfg(feature = "bench-support")]
+-            gpu_frame_profiler,
+-        })
++#[cfg(not(target_family = "wasm"))]
++impl WgpuRenderer {
++    /// Reads a scene back using the current window's device and atlas.
++    pub fn render_to_image_at(&mut self, scene: &Scene, size: Size<DevicePixels>) -> anyhow::Result<image::RgbaImage> {
++        anyhow::ensure!(!self.device_lost(), "GPU device lost");
++        let mut generation = self.device_errors.current_generation();
++        let core = self.core_mut().context("window renderer unavailable")?;
++        let target = core.readback_target(size)?;
++        core.render_frame(scene, &target.view, size, wgpu::Color::BLACK, None)?;
++        let image = core.read_image(&target.texture)?;
++        anyhow::ensure!(!self.device_lost(), "GPU device lost during readback");
++        if let Some(error) = self.device_errors.observe_error(&mut generation) {
++            anyhow::bail!("GPU error during readback: {error}");
++        }
++        Ok(image)
+     }
++}
+ 
+-    fn ensure_render_target(&mut self, size: Size<DevicePixels>) -> anyhow::Result<()> {
++#[cfg(not(target_family = "wasm"))]
++impl WgpuRendererCore {
++    fn readback_target(&self, size: Size<DevicePixels>) -> anyhow::Result<HeadlessRenderTarget> {
+         anyhow::ensure!(
+             size.width.0 > 0 && size.height.0 > 0,
+             "invalid headless render target size: {size:?}"
+         );
+         anyhow::ensure!(
+-            size.width.0 as u32 <= self.core.max_texture_size
+-                && size.height.0 as u32 <= self.core.max_texture_size,
++            size.width.0 as u32 <= self.max_texture_size
++                && size.height.0 as u32 <= self.max_texture_size,
+             "headless render target size {size:?} exceeds maximum texture dimension {}",
+-            self.core.max_texture_size
++            self.max_texture_size
+         );
+-        if self
+-            .render_target
+-            .as_ref()
+-            .is_some_and(|target| target.size() == size)
+-        {
+-            return Ok(());
+-        }
+-
+         let texture = self
+-            .core
+             .resources
+             .device
+             .create_texture(&wgpu::TextureDescriptor {
+@@ -2578,83 +2719,18 @@ impl WgpuHeadlessRenderer {
+                 mip_level_count: 1,
+                 sample_count: 1,
+                 dimension: wgpu::TextureDimension::D2,
+-                format: self.core.target_format,
++                format: self.target_format,
+                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                 view_formats: &[],
+                 texture_binding_view_dimension: None,
+             });
+         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+-        self.render_target = Some(HeadlessRenderTarget { texture, view });
+-        Ok(())
+-    }
+-
+-    fn check_gpu_errors(&mut self) -> anyhow::Result<()> {
+-        anyhow::ensure!(
+-            !self.context.device_lost(),
+-            "GPU device was lost during headless rendering"
+-        );
+-        if let Some(error) = self
+-            .context
+-            .errors()
+-            .observe_error(&mut self.observed_error_generation)
+-        {
+-            anyhow::bail!("GPU error during headless rendering: {error}");
+-        }
+-        Ok(())
++        Ok(HeadlessRenderTarget { texture, view })
+     }
+ 
+-    fn render(
+-        &mut self,
+-        scene: &Scene,
+-        size: Size<DevicePixels>,
+-        time_on_gpu: bool,
+-    ) -> anyhow::Result<()> {
+-        self.check_gpu_errors()?;
+-        self.ensure_render_target(size)?;
+-        let view = self
+-            .render_target
+-            .as_ref()
+-            .ok_or_else(|| anyhow::anyhow!("Headless render target was not created"))?
+-            .view
+-            .clone();
+-        #[cfg(feature = "bench-support")]
+-        let recorded_frame = self.gpu_frame_profiler.is_some() && time_on_gpu;
+-        #[cfg(feature = "bench-support")]
+-        let queries = self
+-            .gpu_frame_profiler
+-            .as_mut()
+-            .filter(|_| time_on_gpu)
+-            .map(|profiler| {
+-                profiler.passes_per_frame.push(0);
+-                profiler as &mut (dyn FrameQueries + 'static)
+-            });
+-        #[cfg(not(feature = "bench-support"))]
+-        let queries = {
+-            _ = time_on_gpu;
+-            None
+-        };
+-        let result = self
+-            .core
+-            .render_frame(scene, &view, size, wgpu::Color::BLACK, queries);
+-        #[cfg(feature = "bench-support")]
+-        if result.is_err() && recorded_frame {
+-            if let Some(profiler) = &mut self.gpu_frame_profiler {
+-                profiler.passes_per_frame.pop();
+-            }
+-        }
+-        result?;
+-        Ok(())
+-    }
+-
+-    /// Copies the current render target back to the CPU. Dimensions come from the
+-    /// target texture itself, so the copy can never disagree with what was rendered.
+-    fn read_image(&mut self) -> anyhow::Result<image::RgbaImage> {
+-        let target = self
+-            .render_target
+-            .as_ref()
+-            .ok_or_else(|| anyhow::anyhow!("Headless render target was not created"))?;
+-        let width = target.texture.width();
+-        let height = target.texture.height();
++    fn read_image(&self, target: &wgpu::Texture) -> anyhow::Result<image::RgbaImage> {
++        let width = target.width();
++        let height = target.height();
+         let bytes_per_row = width
+             .checked_mul(4)
+             .ok_or_else(|| anyhow::anyhow!("Headless render target row size overflowed"))?;
+@@ -2665,12 +2741,11 @@ impl WgpuHeadlessRenderer {
+             .checked_mul(u64::from(height))
+             .ok_or_else(|| anyhow::anyhow!("Headless readback buffer size overflowed"))?;
+         anyhow::ensure!(
+-            buffer_size <= self.core.resources.device.limits().max_buffer_size,
++            buffer_size <= self.resources.device.limits().max_buffer_size,
+             "Headless readback buffer size {buffer_size} exceeds maximum buffer size {}",
+-            self.core.resources.device.limits().max_buffer_size
++            self.resources.device.limits().max_buffer_size
+         );
+         let readback_buffer = self
+-            .core
+             .resources
+             .device
+             .create_buffer(&wgpu::BufferDescriptor {
+@@ -2679,16 +2754,12 @@ impl WgpuHeadlessRenderer {
+                 usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                 mapped_at_creation: false,
+             });
+-        let mut encoder =
+-            self.core
+-                .resources
+-                .device
+-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+-                    label: Some("headless_readback_encoder"),
+-                });
++        let mut encoder = self.resources.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
++            label: Some("headless_readback_encoder"),
++        });
+         encoder.copy_texture_to_buffer(
+             wgpu::TexelCopyTextureInfo {
+-                texture: &target.texture,
++                texture: target,
+                 mip_level: 0,
+                 origin: wgpu::Origin3d::ZERO,
+                 aspect: wgpu::TextureAspect::All,
+@@ -2708,7 +2779,6 @@ impl WgpuHeadlessRenderer {
+             },
+         );
+         let submission = self
+-            .core
+             .resources
+             .queue
+             .submit(std::iter::once(encoder.finish()))
+@@ -2721,8 +2791,7 @@ impl WgpuHeadlessRenderer {
+                     log::error!("Headless readback receiver was dropped before mapping completed");
+                 }
+             });
+-        self.core
+-            .resources
++        self.resources
+             .device
+             .poll(wgpu::PollType::Wait {
+                 submission_index: Some(submission),
+@@ -2733,7 +2802,6 @@ impl WgpuHeadlessRenderer {
+             .recv_timeout(std::time::Duration::from_secs(30))
+             .map_err(|error| anyhow::anyhow!("Failed to receive headless mapping result: {error}"))?
+             .map_err(|error| anyhow::anyhow!("Failed to map headless readback buffer: {error}"))?;
+-        self.check_gpu_errors()?;
+ 
+         let mapped_data = readback_buffer.slice(..).get_mapped_range()?;
+         let pixel_capacity = usize::try_from(u64::from(bytes_per_row) * u64::from(height))
+@@ -2748,7 +2816,7 @@ impl WgpuHeadlessRenderer {
+         drop(mapped_data);
+         readback_buffer.unmap();
+ 
+-        if self.core.target_format == wgpu::TextureFormat::Bgra8Unorm {
++        if matches!(self.target_format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb) {
+             for pixel in pixels.chunks_exact_mut(4) {
+                 pixel.swap(0, 2);
+             }
+@@ -2759,6 +2827,127 @@ impl WgpuHeadlessRenderer {
+     }
+ }
+ 
++#[cfg(all(
++    not(target_family = "wasm"),
++    any(test, feature = "bench-support", feature = "test-support")
++))]
++pub struct WgpuHeadlessRenderer {
++    context: WgpuContext,
++    core: WgpuRendererCore,
++    render_target: Option<HeadlessRenderTarget>,
++    observed_error_generation: u64,
++    #[cfg(feature = "bench-support")]
++    gpu_frame_profiler: Option<GpuFrameProfiler>,
++}
++
++#[cfg(all(
++    not(target_family = "wasm"),
++    any(test, feature = "bench-support", feature = "test-support")
++))]
++impl WgpuHeadlessRenderer {
++    pub fn new() -> anyhow::Result<Self> {
++        let (context, target_format) = WgpuContext::new_headless()?;
++        // The device may be shared with earlier renderers; observe only errors raised from
++        // here on, including any while this renderer builds its pipelines.
++        let observed_error_generation = context.errors().current_generation();
++        #[cfg(feature = "bench-support")]
++        let gpu_frame_profiler = GpuFrameProfiler::new(&context.device, &context.queue);
++        let atlas = Arc::new(WgpuAtlas::from_context(&context));
++        let core = WgpuRendererCore::new(
++            &context,
++            atlas,
++            target_format,
++            wgpu::CompositeAlphaMode::Opaque,
++        );
++
++        Ok(Self {
++            context,
++            core,
++            render_target: None,
++            observed_error_generation,
++            #[cfg(feature = "bench-support")]
++            gpu_frame_profiler,
++        })
++    }
++
++    fn ensure_render_target(&mut self, size: Size<DevicePixels>) -> anyhow::Result<()> {
++        if self.render_target.as_ref().is_none_or(|target| target.size() != size) {
++            self.render_target = Some(self.core.readback_target(size)?);
++        }
++        Ok(())
++    }
++
++    fn check_gpu_errors(&mut self) -> anyhow::Result<()> {
++        anyhow::ensure!(
++            !self.context.device_lost(),
++            "GPU device was lost during headless rendering"
++        );
++        if let Some(error) = self
++            .context
++            .errors()
++            .observe_error(&mut self.observed_error_generation)
++        {
++            anyhow::bail!("GPU error during headless rendering: {error}");
++        }
++        Ok(())
++    }
++
++    fn render(
++        &mut self,
++        scene: &Scene,
++        size: Size<DevicePixels>,
++        time_on_gpu: bool,
++    ) -> anyhow::Result<()> {
++        self.check_gpu_errors()?;
++        self.ensure_render_target(size)?;
++        let view = self
++            .render_target
++            .as_ref()
++            .ok_or_else(|| anyhow::anyhow!("Headless render target was not created"))?
++            .view
++            .clone();
++        #[cfg(feature = "bench-support")]
++        let recorded_frame = self.gpu_frame_profiler.is_some() && time_on_gpu;
++        #[cfg(feature = "bench-support")]
++        let queries = self
++            .gpu_frame_profiler
++            .as_mut()
++            .filter(|_| time_on_gpu)
++            .map(|profiler| {
++                profiler.passes_per_frame.push(0);
++                profiler as &mut (dyn FrameQueries + 'static)
++            });
++        #[cfg(not(feature = "bench-support"))]
++        let queries = {
++            _ = time_on_gpu;
++            None
++        };
++        let result = self
++            .core
++            .render_frame(scene, &view, size, wgpu::Color::BLACK, queries);
++        #[cfg(feature = "bench-support")]
++        if result.is_err() && recorded_frame {
++            if let Some(profiler) = &mut self.gpu_frame_profiler {
++                profiler.passes_per_frame.pop();
++            }
++        }
++        result?;
++        Ok(())
++    }
++
++    /// Copies the current render target back to the CPU. Dimensions come from the
++    /// target texture itself, so the copy can never disagree with what was rendered.
++    fn read_image(&mut self) -> anyhow::Result<image::RgbaImage> {
++        let target = self
++            .render_target
++            .as_ref()
++            .ok_or_else(|| anyhow::anyhow!("Headless render target was not created"))?;
++        let image = self.core.read_image(&target.texture)?;
++        self.check_gpu_errors()?;
++        Ok(image)
++    }
++}
++
+ #[cfg(all(
+     not(target_family = "wasm"),
+     any(test, feature = "bench-support", feature = "test-support")

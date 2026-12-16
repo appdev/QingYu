@@ -3428,11 +3428,12 @@ impl Editor {
         cx.notify();
     }
 
-    /// The marquee's box (window coordinates), its first corner moving with the page.
+    /// The marquee's box (window coordinates), its first corner moving with the page,
+    /// clamped to the editor viewport so dragging into the sidebar or header never spills over them.
     pub(super) fn marquee_box(&self) -> Option<Bounds<Pixels>> {
         let m = self.marquee.filter(|m| m.on)?;
         let from = point(m.from.x, m.from.y + self.list.scroll_px_offset_for_scrollbar().y - m.scroll);
-        Some(Bounds::from_corners(point(from.x.min(m.at.x), from.y.min(m.at.y)), point(from.x.max(m.at.x), from.y.max(m.at.y))))
+        Some(clamp_marquee_box(from, m.at, self.list.viewport_bounds()))
     }
 
     /// A text drag held near the page's top or bottom edge (or past it) scrolls
@@ -3870,7 +3871,7 @@ impl EntityInputHandler for Editor {
         Some(t[r].to_string())
     }
 
-    /// The caret block's length: iOS (gpui_ios) brings up the keyboard only
+    /// The caret block's length: iOS (gpui_platform_ios) brings up the keyboard only
     /// for a handler that reports one.
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
         Some(self.head_text()?.encode_utf16().count())
@@ -4022,8 +4023,40 @@ fn new_table_file() -> Option<String> {
 #[cfg(all(target_family = "wasm", not(feature = "web-library")))]
 fn new_table_file() -> Option<String> { None }
 
+/// Clamps a marquee's box to the editor viewport so dragging past the page's left
+/// edge (into the sidebar) or top/bottom edges never paints outside the editor.
+fn clamp_marquee_box(from: Point<Pixels>, at: Point<Pixels>, view: Bounds<Pixels>) -> Bounds<Pixels> {
+    let clamp = |p: Point<Pixels>| point(p.x.clamp(view.left(), view.right()), p.y.clamp(view.top(), view.bottom()));
+    let (a, b) = (clamp(from), clamp(at));
+    Bounds::from_corners(point(a.x.min(b.x), a.y.min(b.y)), point(a.x.max(b.x), a.y.max(b.y)))
+}
+
 /// The (text colour, highlight) last applied in any note.
 pub(crate) fn last_color() -> (Option<ColorName>, Option<ColorName>) {
     let (t, b) = crate::settings::last_colors();
     (t.map(ColorName), b.map(ColorName))
+}
+
+#[cfg(test)]
+mod marquee_tests {
+    use super::clamp_marquee_box;
+    use gpui::{Bounds, point, px};
+
+    #[test]
+    fn clamp_marquee_box_stays_inside_editor_viewport() {
+        let view = Bounds::from_corners(point(px(260.), px(48.)), point(px(1200.), px(800.)));
+        // Dragging from the left margin into the sidebar and header clamps to viewport edges.
+        let b = clamp_marquee_box(point(px(300.), px(200.)), point(px(80.), px(10.)), view);
+        assert_eq!(b.left(), px(260.));
+        assert_eq!(b.right(), px(300.));
+        assert_eq!(b.top(), px(48.));
+        assert_eq!(b.bottom(), px(200.));
+        // A drag wholly inside the viewport is unchanged.
+        let inside = clamp_marquee_box(point(px(320.), px(100.)), point(px(350.), px(300.)), view);
+        assert_eq!(inside, Bounds::from_corners(point(px(320.), px(100.)), point(px(350.), px(300.))));
+        // A scrolled-off start corner above the viewport clamps to viewport.top().
+        let scrolled = clamp_marquee_box(point(px(320.), px(-50.)), point(px(340.), px(250.)), view);
+        assert_eq!(scrolled.top(), px(48.));
+        assert_eq!(scrolled.bottom(), px(250.));
+    }
 }

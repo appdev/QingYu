@@ -463,8 +463,13 @@ pub struct Workspace {
     pub quick_name_field: Entity<TextField>,
     /// 设置 › 网络与隐私 › 网络代理, saved as typed once it reads as a proxy's address.
     pub sync_proxy_field: Entity<TextField>,
-    /// 设置 › 编辑 › 评论署名.
+    /// 设置 › 通用 › 你的资料 › 昵称.
     pub profile_name_field: Entity<TextField>,
+    /// Last synced QingYu Cloud `(account_id, display_name)` shown in `profile_name_field`.
+    pub profile_name_synced: std::cell::RefCell<Option<(String, String)>>,
+    /// Debounced cloud save task for `profile_name_field`.
+    #[cfg(not(target_family = "wasm"))]
+    pub profile_name_save: Option<gpui::Task<()>>,
     /// 你的资料 › 头像: the picture being cut (`settings::AvatarCrop`).
     pub avatar_crop: Option<crate::profile_ui::AvatarCrop>,
     native_sidebar: crate::native_header::NativeSidebar,
@@ -763,7 +768,11 @@ impl Workspace {
             cx.subscribe(&settings_filter, |_, _, ev: &TextFieldEvent, cx| if matches!(ev, TextFieldEvent::Changed) { cx.notify(); }),
             cx.subscribe(&quick_path_field, |w, f, ev: &TextFieldEvent, cx| if matches!(ev, TextFieldEvent::Changed) { let t = f.read(cx).text.clone(); w.set_pref(|p| p.quick_note_path = t, cx); }),
             cx.subscribe(&quick_name_field, |w, f, ev: &TextFieldEvent, cx| if matches!(ev, TextFieldEvent::Changed) { let t = f.read(cx).text.clone(); w.set_pref(|p| p.quick_note_name = t, cx); }),
-            cx.subscribe(&profile_name_field, |w, f, ev: &TextFieldEvent, cx| if matches!(ev, TextFieldEvent::Changed) { let t = f.read(cx).text.trim().to_string(); w.set_pref(|p| p.profile_name = t, cx); crate::profile::sync_person(); }),
+            cx.subscribe(&profile_name_field, |w, f, ev: &TextFieldEvent, cx| match ev {
+                TextFieldEvent::Changed => w.profile_name_changed(f.read(cx).text.trim().to_string(), cx),
+                TextFieldEvent::Submit => w.commit_cloud_profile_name(cx),
+                _ => {}
+            }),
             cx.subscribe(&sync_proxy_field, |w, f, ev: &TextFieldEvent, cx| if matches!(ev, TextFieldEvent::Changed) { w.proxy_typed(f.read(cx).text.trim().to_string(), cx) }),
             // One opened unseen for files (`for_files`) has no frame of its own yet: Windows places a window only when it shows.
             cx.observe_window_bounds(window, |this, window, cx| if !this.for_files && !this.standalone() { crate::quick_note::remember(window, this.frame, cx) }),
@@ -860,9 +869,9 @@ impl Workspace {
         {
             let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
             let shake = tx.clone();
-            gpui_ios::ios::on_status_bar_tap(move || { crate::phone::TO_TOP.store(true, std::sync::atomic::Ordering::Relaxed); tx.unbounded_send(()).ok(); });
+            gpui_platform_ios::ios::on_status_bar_tap(move || { crate::phone::TO_TOP.store(true, std::sync::atomic::Ordering::Relaxed); tx.unbounded_send(()).ok(); });
             // And a shake undoes, as it does in every iOS text view.
-            gpui_ios::ios::on_shake(move || { crate::phone::SHAKEN.store(true, std::sync::atomic::Ordering::Relaxed); shake.unbounded_send(()).ok(); });
+            gpui_platform_ios::ios::on_shake(move || { crate::phone::SHAKEN.store(true, std::sync::atomic::Ordering::Relaxed); shake.unbounded_send(()).ok(); });
             cx.spawn(async move |this, cx| {
                 use futures::StreamExt;
                 while rx.next().await.is_some() { if this.update(cx, |_, cx| cx.notify()).is_err() { break } }
@@ -907,6 +916,9 @@ impl Workspace {
             quick_name_field,
             sync_proxy_field,
             profile_name_field,
+            profile_name_synced: std::cell::RefCell::new(None),
+            #[cfg(not(target_family = "wasm"))]
+            profile_name_save: None,
             avatar_crop: None,
             store,
             entries: entries.into(),
@@ -1723,6 +1735,20 @@ impl Workspace {
         self.sort();
         self.row_menu = None;
         self.show_toast(if on { crate::settings::text("已添加到“置顶”") } else { crate::settings::text("已从“置顶”移除") }, cx);
+        cx.notify();
+    }
+
+    /// 在文件夹内置顶 on or off (#735): the row goes first in its folder's page and the sidebar.
+    pub fn toggle_folder_pin(&mut self, id: &str, cx: &mut Context<Self>) {
+        let mut on = false;
+        if let Some(e) = self.entries.edit().iter_mut().find(|e| e.id == id) {
+            e.meta.folder_pinned = !e.meta.folder_pinned;
+            on = e.meta.folder_pinned;
+            let _ = self.store.set_folder_pinned(id, on);
+        }
+        self.sort();
+        self.row_menu = None;
+        self.show_toast(if on { crate::settings::tr("已在文件夹内置顶", "Pinned in its folder") } else { crate::settings::tr("已取消在文件夹内置顶", "Unpinned in its folder") }, cx);
         cx.notify();
     }
 
@@ -2938,7 +2964,7 @@ impl Workspace {
             // The image viewer is a black room whatever the look.
             let dark = (theme::dark() || self.view == View::Doc && self.editor.as_ref().is_some_and(|e| e.read(cx).viewer_open())) as u8;
             if SHOWN.swap(dark, Ordering::Relaxed) != dark {
-                gpui_ios::ios::set_status_bar_style(if dark == 1 { gpui_ios::StatusBarContentStyle::Light } else { gpui_ios::StatusBarContentStyle::Dark });
+                gpui_platform_ios::ios::set_status_bar_style(if dark == 1 { gpui_platform_ios::StatusBarContentStyle::Light } else { gpui_platform_ios::StatusBarContentStyle::Dark });
             }
         }
         // Android: the same for the status and navigation bars' icons.
@@ -3456,18 +3482,18 @@ struct SaveSafetyQa(Vec<(WindowHandle<Workspace>, String)>);
 impl Global for SaveSafetyQa {}
 
 #[cfg(feature = "devtools")]
-pub(crate) fn check_save_safety(phase: &str, cx: &mut App) {
+pub(crate) async fn check_save_safety(phase: &str, cx: &mut AsyncApp) {
     use crate::model::{Document, RichText};
     let doc = |title: &str| Document { title: RichText::plain(title), ..Default::default() };
     if phase == "setup" {
-        let mut store = cx.global::<SharedStore>().clone();
+        let mut store = cx.update(|cx| cx.global::<SharedStore>().clone());
         let mut windows = vec![];
         for name in ["A", "B", "C"] {
             let id = store.create_from(&doc(name)).unwrap();
             let open_id = id.clone();
-            let handle = cx.open_window(crate::devtools::parked(WindowOptions { focus: false, ..Default::default() }, cx), |window, cx| {
+            let handle = cx.update(|cx| cx.open_window(crate::devtools::parked(WindowOptions { focus: false, ..Default::default() }, cx), |window, cx| {
                 cx.new(|cx| Workspace::new_document_window(Some(open_id), None, window, cx))
-            }).unwrap();
+            })).await.unwrap();
             handle.update(cx, |ws, _, cx| {
                 ws.editor.as_ref().unwrap().update(cx, |e, cx| e.receive_document(&crate::editor::core::Core::new(doc(&format!("local-{name}"))), cx));
                 ws.unsaved = true;
@@ -3477,40 +3503,52 @@ pub(crate) fn check_save_safety(phase: &str, cx: &mut App) {
             }
             windows.push((handle, id));
         }
-        quit(cx);
-        for (handle, _) in &windows[..2] {
-            handle.update(cx, |ws, _, _| assert!(ws.unsaved && matches!(ws.confirm, Some(Confirm::SaveFailed)))).unwrap();
-        }
-        assert_eq!(store.load(&windows[2].1).unwrap().title.text, "local-C");
-        windows[0].0.update(cx, |ws, window, cx| {
-            ws.resolve_save_failed(true, window, cx);
-            assert!(ws.unsaved);
-            ws.confirm = None;
-            ws.resolve_save_failed(false, window, cx);
-            assert!(!ws.unsaved);
-            assert_eq!(ws.editor.as_ref().unwrap().read(cx).core.doc.title.text, "disk-A");
-        }).unwrap();
-        cx.set_global(SaveSafetyQa(windows));
-        eprintln!("save-safety: all windows checked; successful sibling saved; retry and reload checked");
+        cx.update(|cx| check_save_safety_setup(windows, store, cx));
     } else {
-        let windows = cx.global::<SaveSafetyQa>().0.clone();
-        windows[1].0.update(cx, |ws, window, cx| {
-            assert!(ws.unsaved && matches!(ws.confirm, Some(Confirm::SaveFailed)));
-            ws.after_save = None;
-            ws.save_failed_copy(window, cx);
-            assert!(!ws.unsaved);
-            assert_eq!(ws.editor.as_ref().unwrap().read(cx).core.doc.title.text, "disk-B");
-            assert!(ws.store.list().iter().any(|e| e.title.starts_with("local-B")));
-        }).unwrap();
-        windows[0].0.update(cx, |ws, _, cx| {
-            ws.editor.as_ref().unwrap().update(cx, |e, cx| e.receive_document(&crate::editor::core::Core::new(doc("after-reload")), cx));
-            ws.unsaved = true;
-            assert!(ws.flush(cx));
-            assert_eq!(ws.store.load(ws.current.as_ref().unwrap()).unwrap().title.text, "after-reload");
-        }).unwrap();
-        eprintln!("save-safety: PASS; remaining conflict blocked quit; copy preserved; edit after reload saved cleanly");
-        for (handle, _) in windows { handle.update(cx, |_, window, _| window.remove_window()).unwrap(); }
+        cx.update(check_save_safety_after);
     }
+}
+
+#[cfg(feature = "devtools")]
+fn check_save_safety_setup(windows: Vec<(WindowHandle<Workspace>, String)>, store: SharedStore, cx: &mut App) {
+    quit(cx);
+    for (handle, _) in &windows[..2] {
+        handle.update(cx, |ws, _, _| assert!(ws.unsaved && matches!(ws.confirm, Some(Confirm::SaveFailed)))).unwrap();
+    }
+    assert_eq!(store.load(&windows[2].1).unwrap().title.text, "local-C");
+    windows[0].0.update(cx, |ws, window, cx| {
+        ws.resolve_save_failed(true, window, cx);
+        assert!(ws.unsaved);
+        ws.confirm = None;
+        ws.resolve_save_failed(false, window, cx);
+        assert!(!ws.unsaved);
+        assert_eq!(ws.editor.as_ref().unwrap().read(cx).core.doc.title.text, "disk-A");
+    }).unwrap();
+    cx.set_global(SaveSafetyQa(windows));
+    eprintln!("save-safety: all windows checked; successful sibling saved; retry and reload checked");
+}
+
+#[cfg(feature = "devtools")]
+fn check_save_safety_after(cx: &mut App) {
+    use crate::model::{Document, RichText};
+    let doc = |title: &str| Document { title: RichText::plain(title), ..Default::default() };
+    let windows = cx.global::<SaveSafetyQa>().0.clone();
+    windows[1].0.update(cx, |ws, window, cx| {
+        assert!(ws.unsaved && matches!(ws.confirm, Some(Confirm::SaveFailed)));
+        ws.after_save = None;
+        ws.save_failed_copy(window, cx);
+        assert!(!ws.unsaved);
+        assert_eq!(ws.editor.as_ref().unwrap().read(cx).core.doc.title.text, "disk-B");
+        assert!(ws.store.list().iter().any(|e| e.title.starts_with("local-B")));
+    }).unwrap();
+    windows[0].0.update(cx, |ws, _, cx| {
+        ws.editor.as_ref().unwrap().update(cx, |e, cx| e.receive_document(&crate::editor::core::Core::new(doc("after-reload")), cx));
+        ws.unsaved = true;
+        assert!(ws.flush(cx));
+        assert_eq!(ws.store.load(ws.current.as_ref().unwrap()).unwrap().title.text, "after-reload");
+    }).unwrap();
+    eprintln!("save-safety: PASS; remaining conflict blocked quit; copy preserved; edit after reload saved cleanly");
+    for (handle, _) in windows { handle.update(cx, |_, window, _| window.remove_window()).unwrap(); }
 }
 
 #[cfg(test)]

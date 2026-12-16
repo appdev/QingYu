@@ -880,10 +880,12 @@ impl Editor {
             .child(row("bm-comment", "comment", crate::settings::text("评论"), false, false).on_mouse_move(set_sub(None)).on_mouse_down(MouseButton::Left, act(BlockAct::Comment)))
             .when(menu_json(&kind), |m| {
                 use fdl_core::editor::json::JsonFormat;
-                m.child(row("bm-json", "indent-increase", crate::settings::tr("格式化 JSON", "Format JSON"), false, false).on_mouse_move(set_sub(None)).on_mouse_down(MouseButton::Left, act(BlockAct::Json(JsonFormat::Pretty)))
-                        .tip_right(crate::settings::tr("格式化 JSON", "Format JSON"), Some(crate::shortcuts::hint("editor::FormatJson", "⌥ + Shift + M"))))
-                    .child(row("bm-json-min", "indent-decrease", crate::settings::tr("压缩 JSON", "Compact JSON"), false, false).on_mouse_move(set_sub(None)).on_mouse_down(MouseButton::Left, act(BlockAct::Json(JsonFormat::Compact)))
-                        .tip_right(crate::settings::tr("压缩 JSON", "Compact JSON"), Some(crate::shortcuts::hint("editor::CompactJson", "⌥ + Shift + N"))))
+                m.child(row("bm-json", "indent-increase", crate::settings::tr("格式化 JSON", "Format JSON"), false, false)
+                        .shortcut(crate::shortcuts::hint("editor::FormatJson", "⌥ + Shift + M"))
+                        .on_mouse_move(set_sub(None)).on_mouse_down(MouseButton::Left, act(BlockAct::Json(JsonFormat::Pretty))))
+                    .child(row("bm-json-min", "indent-decrease", crate::settings::tr("压缩 JSON", "Compact JSON"), false, false)
+                        .shortcut(crate::shortcuts::hint("editor::CompactJson", "⌥ + Shift + N"))
+                        .on_mouse_move(set_sub(None)).on_mouse_down(MouseButton::Left, act(BlockAct::Json(JsonFormat::Compact))))
             })
             .when(menu_downloads(&kind), |m| m.child(row("bm-download", "download", crate::settings::text("下载"), false, false).on_mouse_move(set_sub(None)).on_mouse_down(MouseButton::Left, act(BlockAct::Download))))
             .child(row("bm-del", "trash-2", crate::settings::text("删除"), false, false).destructive(true).on_mouse_move(set_sub(None)).on_mouse_down(MouseButton::Left, act(BlockAct::Delete)))
@@ -893,7 +895,7 @@ impl Editor {
         let sub_el: Option<AnyElement> = match sub {
             Some(BlockSub::Indent) => {
                 // Order: the three alignments, a divider, then indent /
-                // outdent. Shortcuts show as tooltips on the right; indent items
+                // outdent. Shortcuts show on the right; indent items
                 // are greyed out when they wouldn't apply.
                 let align = b.align;
                 let can_in = self.core.can_indent(block);
@@ -901,14 +903,14 @@ impl Editor {
                 let align_row = |id: &'static str, ic: &'static str, label: &'static str, keys: &'static str, a: Align| {
                     row(id, ic, label, false, false)
                         .checked(align == a)
-                        .tip_right(label, Some(keys))
+                        .shortcut(keys)
                         .on_mouse_down(MouseButton::Left, act(BlockAct::Align(a)))
                 };
                 let indent_row = |id: &'static str, ic: &'static str, label: &'static str, keys: Option<&'static str>, enabled: bool, a: BlockAct| {
                     if enabled {
                         let r = row(id, ic, label, false, false).on_mouse_down(MouseButton::Left, act(a));
                         match keys {
-                            Some(k) => r.tip_right(label, Some(k)),
+                            Some(k) => r.shortcut(k),
                             None => r,
                         }
                     } else {
@@ -1682,7 +1684,7 @@ impl Editor {
                 Some(drop(Menu::TurnInto, x_turn).child(list).into_any_element())
             }
             Some(Menu::Align) => {
-                let list = Popover::new("tb-align-menu").menu().w(px(crate::design::menu_w::SM)).children(self.align_rows(s.block).into_iter().map(|a| self.align_row(a, cx)));
+                let list = Popover::new("tb-align-menu").menu().w(px(MENU_W)).children(self.align_rows(s.block).into_iter().map(|a| self.align_row(a, cx)));
                 Some(drop(Menu::Align, x_align).child(list).into_any_element())
             }
             Some(Menu::Color) => Some(drop(Menu::Color, x_color).child(self.color_panel(None, cx)).into_any_element()),
@@ -1706,7 +1708,7 @@ impl Editor {
             Align::Right => ("ta-r", "align-right", crate::settings::text("右对齐"), crate::shortcuts::hint("editor::AlignRight", "⌘ + Shift + R")),
             Align::Justify => ("ta-j", "align-justify", crate::settings::text("两端对齐"), crate::shortcuts::hint("editor::AlignJustify", "⌘ + Shift + J")),
         };
-        row(id, ic, label, false, false).checked(self.current_align() == a).tip_above(label, Some(keys)).on_mouse_down(
+        row(id, ic, label, false, false).checked(self.current_align() == a).shortcut(keys).on_mouse_down(
             MouseButton::Left,
             cx.listener(move |e, _, window, cx| {
                 cx.stop_propagation();
@@ -2018,7 +2020,7 @@ impl Editor {
                 let item = |id: &'static str, ic: &'static str, label: &'static str, active: bool, keys: Option<&'static str>| {
                     let r = row(id, ic, label, false, false).checked(active);
                     match keys {
-                        Some(k) => r.tip_right(label, Some(k)),
+                        Some(k) => r.shortcut(k),
                         None => r,
                     }
                 };
@@ -2045,7 +2047,7 @@ impl Editor {
                 };
                 let list = Popover::new("ttb-align-menu")
                     .menu()
-                    .w(px(crate::design::menu_w::SM))
+                    .w(px(MENU_W))
                     .child(h("tta-l", "align-left", crate::settings::text("左对齐"), crate::shortcuts::hint("editor::AlignLeft", "⌘ + Shift + L"), Align::Left))
                     .child(h("tta-c", "align-center", crate::settings::text("居中对齐"), crate::shortcuts::hint("editor::AlignCenter", "⌘ + Shift + E"), Align::Center))
                     .child(h("tta-r", "align-right", crate::settings::text("右对齐"), crate::shortcuts::hint("editor::AlignRight", "⌘ + Shift + R"), Align::Right))
@@ -2146,7 +2148,7 @@ impl Editor {
                 if enabled {
                     let r = row(id, ic, label, false, false).on_mouse_down(MouseButton::Left, act(a));
                     match keys {
-                        Some(k) => r.tip_right(label, Some(k)),
+                        Some(k) => r.shortcut(k),
                         None => r,
                     }
                 } else {

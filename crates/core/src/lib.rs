@@ -51,5 +51,7 @@ pub mod versions;
 pub mod vfs;
 pub mod whiteboard;
 pub mod top_folders;
+#[cfg(not(target_family = "wasm"))]
+pub mod zip_export;
 
 pub use fdl_document::{comments, emoji, lang, model, palette, paste, picture, props, share_theme, time};

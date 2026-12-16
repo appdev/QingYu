@@ -750,17 +750,18 @@ impl Workspace {
         cx.notify();
     }
 
-    /// What 原位打开 and 导入一份副本 do, as two rows under the vault they are about.
+    /// What 原位打开 and 导入一份副本 do, as two rows under the vault they are about. Android can
+    /// only copy a picked folder in, so there 原位打开 is left out (#740).
     fn vault_rows(&self, place: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use crate::design::MenuItem;
-        vec![
-            MenuItem::new("vault-in-place").icon("folder").label(crate::settings::tr("原位打开（推荐）", "Open where it is (recommended)"))
+        let in_place = !cfg!(target_os = "android");
+        in_place.then(|| MenuItem::new("vault-in-place").icon("folder").label(crate::settings::tr("原位打开（推荐）", "Open where it is (recommended)"))
                 .description(crate::settings::tr("和 Obsidian 共用同一份文件", "Shared with Obsidian"))
-                .ml(px(24.)).on_click(cx.listener(|w, _, window, cx| w.choose_vault(true, window, cx))).into_any_element(),
+                .ml(px(24.)).on_click(cx.listener(|w, _, window, cx| w.choose_vault(true, window, cx))).into_any_element()).into_iter().chain([
             MenuItem::new("vault-copy").icon("copy").label(crate::settings::tr("导入一份副本", "Import a copy"))
                 .description(crate::localized_format!("复制到「{}」", "Copies into “{}”", place))
                 .ml(px(24.)).on_click(cx.listener(|w, _, window, cx| w.choose_vault(false, window, cx))).into_any_element(),
-        ]
+        ]).collect()
     }
 
     /// Where an import into `parent` lands, by name (None: the top-level folder in front).

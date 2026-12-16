@@ -863,11 +863,11 @@ pub enum Haptic {
 /// A tap of the Taptic Engine (Android: the vibrator's haptic feedback); nothing on the desktop.
 pub fn haptic(kind: Haptic) {
     #[cfg(target_os = "ios")]
-    gpui_ios::ios::haptic(match kind {
-        Haptic::Light => gpui_ios::ios::Haptic::Light,
-        Haptic::Medium => gpui_ios::ios::Haptic::Medium,
-        Haptic::Selection => gpui_ios::ios::Haptic::Selection,
-        Haptic::Warning => gpui_ios::ios::Haptic::Warning,
+    gpui_platform_ios::ios::haptic(match kind {
+        Haptic::Light => gpui_platform_ios::ios::Haptic::Light,
+        Haptic::Medium => gpui_platform_ios::ios::Haptic::Medium,
+        Haptic::Selection => gpui_platform_ios::ios::Haptic::Selection,
+        Haptic::Warning => gpui_platform_ios::ios::Haptic::Warning,
     });
     #[cfg(target_os = "android")]
     gpui_android::haptic(match kind {
@@ -892,7 +892,7 @@ pub fn system() -> System {
         thread_local! { static SEEN: std::cell::Cell<Option<(Instant, System)>> = const { std::cell::Cell::new(None) }; }
         if let Some((at, s)) = SEEN.get() && at.elapsed() < Duration::from_secs(1) { return s }
         // Dynamic Type's accessibility sizes go past 3x; a page of text stays usable up to 2x.
-        let s = System { text_scale: gpui_ios::ios::text_scale().clamp(0.8, 2.), bold: gpui_ios::ios::bold_text_enabled(), reduce_motion: gpui_ios::ios::reduce_motion_enabled() };
+        let s = System { text_scale: gpui_platform_ios::ios::text_scale().clamp(0.8, 2.), bold: gpui_platform_ios::ios::bold_text_enabled(), reduce_motion: gpui_platform_ios::ios::reduce_motion_enabled() };
         if SEEN.replace(Some((Instant::now(), s))).is_some_and(|(_, was)| was != s) { crate::themes::touch(); }
         s
     }

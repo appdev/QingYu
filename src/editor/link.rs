@@ -756,7 +756,7 @@ impl Editor {
     /// The toolbar's 更多 menu: what a narrow pane left off the bar (`folded`), 文档库内搜索, 网页搜索.
     pub(super) fn tb_more_menu(&self, folded: &[Tool], block: BlockId, room: f32, cx: &Context<Self>) -> Popover {
         let mark = |id: &'static str, ic: &'static str, label: &'static str, keys: &'static str, mark: Mark, get: fn(&Marks) -> bool| {
-            row(id, ic, label, false, false).checked(self.mark_active(get)).tip_above(label, Some(keys))
+            row(id, ic, label, false, false).checked(self.mark_active(get)).shortcut(keys)
                 .on_mouse_down(MouseButton::Left, cx.listener(move |e, _, window, cx| { cx.stop_propagation(); e.menu = None; e.toggle_mark(mark, window, cx); }))
         };
         let mut rows: Vec<MenuItem> = vec![];
@@ -768,18 +768,18 @@ impl Editor {
                 Tool::Italic => rows.push(mark("tm-i", "italic", text("斜体"), hint("editor::Italic", "⌘ + I"), Mark::Italic, |m| m.italic)),
                 Tool::Underline => rows.push(mark("tm-u", "underline", text("下划线"), hint("editor::Underline", "⌘ + U"), Mark::Underline, |m| m.underline)),
                 Tool::Code => rows.push(mark("tm-code", "code", text("代码"), hint("editor::InlineCode", "⌘ + Control + C"), Mark::Code, |m| m.code)),
-                Tool::Link => rows.push(row("tm-link", "link", text("链接"), false, false).tip_above(text("链接"), Some(hint("editor::Link", "⌘ + K")))
+                Tool::Link => rows.push(row("tm-link", "link", text("链接"), false, false).shortcut(hint("editor::Link", "⌘ + K"))
                     .on_mouse_down(MouseButton::Left, cx.listener(|e, _, window, cx| { cx.stop_propagation(); e.menu = None; e.link_from_selection(window, cx); }))),
                 Tool::Equation => rows.push(row("tm-equation", "sigma", text("转为公式"), false, false)
                     .on_mouse_down(MouseButton::Left, cx.listener(|e, _, window, cx| { cx.stop_propagation(); e.menu = None; e.selection_to_equation(window, cx); }))),
-                Tool::Comment => rows.push(row("tm-comment", "comment", text("评论"), false, false).tip_above(text("评论"), Some(hint("editor::AddComment", "⌘ + Option + M")))
+                Tool::Comment => rows.push(row("tm-comment", "comment", text("评论"), false, false).shortcut(hint("editor::AddComment", "⌘ + Option + M"))
                     .on_mouse_down(MouseButton::Left, cx.listener(|e, _, window, cx| { cx.stop_propagation(); e.menu = None; e.start_comment(window, cx); }))),
                 Tool::Turn | Tool::Color | Tool::More | Tool::Rule => {}
             }
         }
         Popover::new("tb-more-menu")
             .menu()
-            .w(px(SUBMENU_W))
+            .w(px(if rows.is_empty() { SUBMENU_W } else { crate::design::menu_w::MD }))
             .when(!rows.is_empty(), |d| d.fit(room).on_scroll(|_, _, cx| cx.stop_propagation()).children(rows).child(MenuSeparator::new()))
             .on_hover(cx.listener(|e, h: &bool, _, cx| e.tb_drop_over(Menu::TbMore, 1, *h, cx)))
             .child(menu_item("tm-search", "search", crate::settings::text("文档库内搜索")).on_click(cx.listener(|e, _, _, cx| {

@@ -699,7 +699,8 @@ impl Workspace {
                     if open { w.row_menu = None; cx.notify(); return; }
                     // Hung from the measured button, never the pointer; above it when there's no room below.
                     let Some(b) = lookup.borrow().get(&slot2).copied() else { return };
-                    let menu_h = row_menu_height(ROW_ITEMS + usize::from(w.takes_children(&id)), ROW_DIVIDERS);
+                    let in_folder = w.entries.iter().any(|e| e.id == id && e.meta.parent.is_some());
+                    let menu_h = row_menu_height(ROW_ITEMS + usize::from(w.takes_children(&id)) + usize::from(in_folder), ROW_DIVIDERS);
                     let (pos, corner) = crate::design::hang(b, crate::design::Align::Start, Some(menu_h));
                     w.row_menu = Some(RowMenu { id: id.clone(), pos, corner, sub: false, batch: false, from: Some(from.clone()) });
                     window.focus(&w.focus, cx);
@@ -814,7 +815,11 @@ impl Workspace {
                 .mr(px(give))
                 .text_color(if heading { Theme::sidebar_section() } else if drop_target || selected { Theme::sidebar_text_on() } else { Theme::sidebar_text() })
                 .when(heading, |d| d.font_weight(FontWeight::SEMIBOLD))
-                .child(ui_text(display_title(&e.title)))
+                // 在文件夹内置顶 (#735): a small pin after the name, in the tree (置顶's own list has none)
+                .when(key == "doc" && e.meta.folder_pinned, |d| d.flex().items_center().gap(px(4.))
+                    .child(div().min_w_0().overflow_hidden().text_ellipsis().child(ui_text(display_title(&e.title))))
+                    .child(icon("pin", 12., Theme::icon_muted()).flex_none()))
+                .when(!(key == "doc" && e.meta.folder_pinned), |d| d.child(ui_text(display_title(&e.title))))
                 .into_any_element(),
         };
         // A group heading stands out to the left of its rows (Codex's Projects): its name starts
@@ -913,9 +918,12 @@ impl Workspace {
                     .map(|d| match &e.icon {
                     _ if folder => {
                         let s = if key == "doc" { self.folder_drag.pop(&e.id) } else { 1. };
-                        d.child(div().absolute().inset_0().flex().items_center().justify_center().opacity(1. - chevron)
-                            .child(icon(if drop_target { "folder-input" } else { "folder" }, ROW_ICON, Theme::icon())
-                                .with_transformation(Transformation::scale(size(s, s)))))
+                        // Open, the open folder's icon, crossfading with the closed one as it opens and closes (#750).
+                        let o = if drop_target || !toggle { 0. } else if key == "doc" { self.folder_drag.open_icon(&e.id, open) } else if open { 1. } else { 0. };
+                        let face = |name: &'static str, a: f32| div().absolute().inset_0().flex().items_center().justify_center().opacity((1. - chevron) * a)
+                            .child(icon(name, ROW_ICON, Theme::icon()).with_transformation(Transformation::scale(size(s, s))));
+                        d.when(o < 0.995, |d| d.child(face(if drop_target { "folder-input" } else { "folder" }, 1. - o)))
+                            .when(o > 0.005, |d| d.child(face("folder-open", o)))
                         .when(chevron > 0.005, |d| d.child(div().absolute().inset_0().flex().items_center().justify_center().opacity(chevron)
                             .child(icon("disclosure", ROW_ICON, Theme::icon())
                                 .with_transformation(Transformation::rotate(radians(if open { std::f32::consts::FRAC_PI_2 } else { 0. }))))))
@@ -963,6 +971,9 @@ impl Workspace {
         let doc = self.note_or(&m.id);
         let child = !m.batch && !cfg!(mobile) && self.takes_children(&m.id);
         let Some((pinned, kind, markdown, html)) = self.entries.iter().find(|e| e.id == doc).map(|e| (e.meta.pinned, e.meta.kind, e.meta.markdown, e.meta.html())) else { return vec![] };
+        // 在文件夹内置顶 is the row's own (a folder with a 正文 pins the folder)
+        let (in_folder, folder_pinned) = self.entries.iter().find(|e| e.id == m.id).map_or((false, false), |e| (e.meta.parent.is_some(), e.meta.folder_pinned));
+        let folder_pin = m.id.clone();
         // 转换为 Markdown / 转换为 Quiet 文档: documents only, not a 画板, a 数据表, a folder's 正文 or an HTML page.
         let convertible = !m.batch && kind.is_doc() && !html && doc == m.id;
         let item = |id: &'static str, ic: &'static str, label: &'static str| MenuItem::new(id).icon(ic).label(crate::settings::label(label));
@@ -1073,6 +1084,12 @@ impl Workspace {
                     .on_hover(set_sub(false))
                     .on_click(cx.listener(move |w, _, _, cx| w.toggle_pin(&pin, cx))),
             )
+            // #735: first in its own folder, apart from 置顶 (which lists it above every folder)
+            .when(!m.batch && in_folder, |d| d.child(
+                item("rm-folder-pin", if folder_pinned { "pin-off" } else { "pin" }, if folder_pinned { crate::settings::tr("取消在文件夹内置顶", "Unpin in Folder") } else { crate::settings::tr("在文件夹内置顶", "Pin in Folder") })
+                    .on_hover(set_sub(false))
+                    .on_click(cx.listener(move |w, _, _, cx| w.toggle_folder_pin(&folder_pin, cx))),
+            ))
             .child(divider())
             .child(
                 item("rm-download", "export", crate::settings::text("下载"))
@@ -1123,9 +1140,9 @@ impl Workspace {
             let span = if let Some(row) = dl_bounds.get() {
                 Bounds::new(point(row.left() - pad, row.top() - pad), size(row.size.width + pad * 2., px(0.)))
             } else {
-                // Level the submenu's first item with 下载: only 新建子文档 comes before it
-                // (转换为 Markdown is after it).
-                let top = row_sub_top(menu_top + usize::from(child) as f32 * ROW_ITEM);
+                // Level the submenu's first item with 下载: only 新建子文档 and 在文件夹内置顶 (#735)
+                // come before it (转换为 Markdown is after it).
+                let top = row_sub_top(menu_top + (usize::from(child) + usize::from(in_folder)) as f32 * ROW_ITEM);
                 let left = match corner {
                     Anchor::TopRight | Anchor::BottomRight => origin.x - px(ROW_MENU_W),
                     _ => origin.x,

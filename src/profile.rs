@@ -22,15 +22,14 @@ pub fn set_account(a: Option<(String, Option<String>)>) {
 
 fn account() -> Option<(String, Option<String>)> { ACCOUNT.lock().unwrap().clone() }
 
-/// The account's name, signed in.
-pub fn account_name() -> Option<String> { account().map(|a| a.0).filter(|n| !n.trim().is_empty()) }
-/// The account's picture, signed in.
-pub fn account_picture() -> Option<String> { account().and_then(|a| a.1) }
-
-/// The name set here, or the account's: a name someone chose (the system account's is a fallback).
+/// The name set here, or the account's when signed in (the system account's is a fallback).
 pub fn chosen_name() -> Option<String> {
+    if let Some(a) = account() {
+        let n = a.0.trim().to_string();
+        return (!n.is_empty()).then_some(n);
+    }
     let own = crate::settings::prefs().profile_name.trim().to_string();
-    if own.is_empty() { account_name() } else { Some(own) }
+    (!own.is_empty()).then_some(own)
 }
 
 /// Who writes from this computer: the name chosen, else the system account's.
@@ -44,8 +43,11 @@ pub fn own_picture() -> Option<String> {
     p.is_file().then(|| p.to_string_lossy().into_owned())
 }
 
-/// The picture: the one set here, else the account's.
-pub fn picture() -> Option<String> { own_picture().or_else(account_picture) }
+/// The picture: the cloud account's when signed in, else the one set here.
+pub fn picture() -> Option<String> {
+    if let Some(a) = account() { return a.1; }
+    own_picture()
+}
 
 /// `author`'s picture, when it is this computer's writer.
 pub fn picture_of(author: &str) -> Option<String> { (author.trim() == name()).then(picture).flatten() }
@@ -61,6 +63,24 @@ pub fn image_size(path: &Path) -> Option<(u32, u32)> { image::image_dimensions(p
 
 /// The side of the picture kept.
 const SIDE: u32 = 512;
+
+/// Encodes the cropped square at `(x, y)` with width `side` as a PNG data URL (up to 256×256)
+/// for syncing to QingYu Cloud.
+#[cfg(not(target_family = "wasm"))]
+pub fn encode_avatar_data_url(src: &Path, x: f32, y: f32, side: f32) -> anyhow::Result<String> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let img = image::ImageReader::open(src)?.with_guessed_format()?.decode()?;
+    let (w, h) = (img.width() as f32, img.height() as f32);
+    let side = side.min(w).min(h).max(1.);
+    let (x, y) = (x.clamp(0., w - side), y.clamp(0., h - side));
+    let cut = img.crop_imm(x.round() as u32, y.round() as u32, side.round() as u32, side.round() as u32);
+    let target = 256u32.min(side.round() as u32).max(1);
+    let out = cut.resize_exact(target, target, image::imageops::FilterType::Lanczos3).to_rgba8();
+    let mut bytes = Vec::new();
+    let mut cursor = std::io::Cursor::new(&mut bytes);
+    image::DynamicImage::ImageRgba8(out).write_to(&mut cursor, image::ImageFormat::Png)?;
+    Ok(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
+}
 
 /// Cuts the square `side` pixels wide at `(x, y)` out of `src`, keeps it as the picture (its new file
 /// name), and returns that name; the last one's file goes.

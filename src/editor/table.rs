@@ -225,6 +225,7 @@ impl Editor {
         self.slash = None;
         self.toolbar_hidden = false;
         self.tables.danger = false;
+        self.tables.insert = None;
         let kind = if cols { CellSelKind::Cols } else { CellSelKind::Rows };
         let head = if cols { (0, i) } else { (i, 0) };
         if !shift
@@ -256,6 +257,7 @@ impl Editor {
         self.menu = None;
         self.slash = None;
         self.tables.danger = false;
+        self.tables.insert = None;
         let kind = if cols { CellSelKind::Cols } else { CellSelKind::Rows };
         let held = self.core.cell_sel.is_some_and(|s| s.kind == kind)
             && self.core.cell_range().is_some_and(|(t, r)| t == table && if cols { (r.left..=r.right).contains(&i) } else { (r.top..=r.bottom).contains(&i) });
@@ -465,12 +467,15 @@ impl Editor {
                 self.changed_preserving_viewport(window, cx);
                 self.hold_long_table(table);
             }
-            Drag::Move { started: true, drop, .. } => {
+            Drag::Move { table, cols, started: true, drop, .. } => {
                 self.toolbar_hidden = false;
                 if let Some(d) = drop
                     && self.core.table_move_selected(d.to)
                 {
-                    self.changed(window, cx);
+                    self.changed_preserving_viewport(window, cx);
+                    if cols {
+                        self.hold_long_table(table);
+                    }
                 }
             }
             Drag::Fill { to: Some(to), .. } => self.table_fill(to, fdl_core::table::fill::Fill::Series, window, cx),
@@ -557,6 +562,15 @@ fn fill_knob(table: BlockId, filled: Option<Filled>, cx: &mut Context<Editor>) -
 /// the boundary under the last row, the same distance from its bottom edge.
 fn place(d: Stateful<Div>, top: f32, h: f32, at_bottom: bool) -> Stateful<Div> {
     if at_bottom { d.bottom(px(-(top + h))).h(px(h)) } else { d.top(px(top)).h(px(h)) }
+}
+
+/// Column-insert hot zone `(left, top, w, h)` relative to a column-bar segment
+/// (`y = 0..BAR`) at boundary `bx`. Extends flush to `y = BAR` where the column
+/// resizer begins (no dead zone, no overlap), centered on `bx`, and stays within
+/// the 16px band above the column bar (`pt(16)` / `STICKY_TOP - BAR`).
+fn col_insert_zone(bx: f32, hovered: bool) -> (f32, f32, f32, f32) {
+    let w = if hovered { 22. } else { 16. };
+    (bx - w / 2., -16., w, 16. + BAR)
 }
 
 /// A line's grip, centred on its bar segment: a small card of six dots (three along the bar, two
@@ -647,6 +661,45 @@ impl Element for Sticky {
             window.paint_quad(fill(m, Theme::bg_body()));
         }
         self.child.paint(window, cx);
+    }
+}
+
+/// Visible vertical clip for table overlays (column resizers, insert/drop lines):
+/// starts `top_inset` below the pinned header offset `dy` and ends at the table's
+/// bottom, keeping horizontal bounds from `viewport` so outer resizers aren't cut.
+fn sticky_clip_bounds(grid: Bounds<Pixels>, viewport: Bounds<Pixels>, dy: Pixels, top_inset: f32) -> Bounds<Pixels> {
+    let top = (grid.top() + px(top_inset) + dy).min(grid.bottom());
+    Bounds::from_corners(point(viewport.left(), top), point(viewport.right(), grid.bottom()))
+}
+
+/// Clips its child's hitboxes and painting to the table below `st.dy`, so column
+/// resizers and vertical indicator lines never extend above a pinned header row
+/// over the column bar and its insert buttons.
+struct StickyClip {
+    child: AnyElement,
+    st: Rc<StickyState>,
+    top_inset: f32,
+}
+
+impl Element for StickyClip {
+    type RequestLayoutState = ();
+    type PrepaintState = Bounds<Pixels>;
+
+    fn id(&self) -> Option<ElementId> { None }
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> { None }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Bounds<Pixels> {
+        let clip = sticky_clip_bounds(bounds, window.content_mask().bounds, self.st.dy.get(), self.top_inset);
+        window.with_content_mask(Some(ContentMask { bounds: clip }), |window| self.child.prepaint(window, cx));
+        clip
+    }
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), clip: &mut Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        window.with_content_mask(Some(ContentMask { bounds: *clip }), |window| self.child.paint(window, cx));
     }
 }
 
@@ -898,24 +951,20 @@ impl R<'_> {
                             e.grip_down(id, true, c, ev.position, window, cx);
                         }),
                     )));
-                let ks: &[usize] = if c + 1 == n { &[c, c + 1] } else { &[c] };
-                for &k in ks {
-                    let bx = if k == c { 0. } else { widths[c] };
-                    let hovered = insert == Some((id, true, k));
-                    let dl = if k == 0 { 0.5 } else { bx - 2.5 };
-                    let zone = div().id(("tcol-ins", key(1, k))).absolute().cursor_control();
-                    // An unmarked zone 15 × 16 over the boundary, above the bar; hovered, it grows to
-                    // 22 × 24 with the round "+" on the boundary.
-                    let zone = if hovered {
-                        zone.left(px(bx - 11.)).top(px(-15.4)).w(px(22.)).h(px(24.)).child(plus(11., 9., key(1, k)))
-                    } else {
-                        zone.left(px(dl - 6.)).top(px(-14.)).w(px(15.)).h(px(16.))
-                    };
-                    seg = seg.child(
-                        zone.tip_above(crate::settings::text("插入列"), None)
-                            .on_hover(cx.listener(set_insert(true, k)))
-                            .on_mouse_down(MouseButton::Left, cx.listener(do_insert(true, k))),
-                    );
+                if moving.is_none() {
+                    let ks: &[usize] = if c + 1 == n { &[c, c + 1] } else { &[c] };
+                    for &k in ks {
+                        let bx = if k == c { 0. } else { widths[c] };
+                        let hovered = insert == Some((id, true, k));
+                        let (l, t, w, h) = col_insert_zone(bx, hovered);
+                        let zone = div().id(("tcol-ins", key(1, k))).absolute().left(px(l)).top(px(t)).w(px(w)).h(px(h)).cursor_control()
+                            .when(hovered, |d| d.child(plus(w / 2., 9., key(1, k))));
+                        seg = seg.child(
+                            zone.tip_above(crate::settings::text("插入列"), None)
+                                .on_hover(cx.listener(set_insert(true, k)))
+                                .on_mouse_down(MouseButton::Left, cx.listener(do_insert(true, k))),
+                        );
+                    }
                 }
             }
             col_segs.push(if sticky { pin_el(seg.into_any_element(), false) } else { seg.into_any_element() });
@@ -1000,9 +1049,12 @@ impl R<'_> {
         }
         grid = grid.children(lifted).children(head).children(head_lifted).children(col_segs);
 
-        // The blue line of a hovered column insert point.
+        // Column-insert indicator and column resizers: clipped to the cell grid
+        // below any pinned header row so blue lines and resize hitboxes never
+        // spill above the table over the column bar and "+" insert buttons.
+        let mut cell_overlays = div().absolute().inset_0();
         if let Some((_, true, k)) = insert {
-            grid = grid.child(div().absolute().left(px(BAR + x_of(k.min(n)) - 1.)).top(px(BAR + 1.)).bottom_0().w(px(2.)).bg(Theme::primary_500()));
+            cell_overlays = cell_overlays.child(div().absolute().left(px(BAR + x_of(k.min(n)) - 1.)).top(px(BAR + 1.)).bottom_0().w(px(2.)).bg(Theme::primary_500()));
         }
 
         if whole {
@@ -1018,7 +1070,7 @@ impl R<'_> {
             let bx = BAR + x_of(c + 1);
             let group = SharedString::from(format!("tres-{}", key(5, c)));
             let w0 = widths[c];
-            grid = grid.child(
+            cell_overlays = cell_overlays.child(
                 div()
                     .id(("tres", key(5, c)))
                     .absolute()
@@ -1034,23 +1086,30 @@ impl R<'_> {
                             .w(px(2.))
                             .h_full()
                             .when(resizing == Some(c), |d| d.bg(Theme::primary_500()))
-                            .when(resizing.is_none() && !ed.dragging, |d| d.group_hover(group, |s| s.bg(Theme::primary_500()))),
+                            .when(ed.tables.drag.is_none() && !ed.dragging && insert.is_none(), |d| d.group_hover(group, |s| s.bg(Theme::primary_500()))),
                     )
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |e, ev: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
+                            e.tables.insert = None;
                             e.tables.drag = Some(Drag::Resize { table: id, col: c, x0: f32::from(ev.position.x), w0, live: w0, avail });
                             cx.notify();
                         }),
                     ),
             );
         }
+        grid = grid.child(StickyClip { child: cell_overlays.into_any_element(), st: st.clone(), top_inset: BAR });
 
         // Where moving lines would go: a 2px line from the bar's outer edge.
         if let Some((cols, Some(d))) = moving {
             let line = div().absolute().bg(Theme::primary_500());
-            grid = grid.child(if cols { line.left(d.off).top_0().bottom_0().w(px(2.)) } else { line.top(d.off).left_0().right_0().h(px(2.)) });
+            if cols {
+                let wrap = div().absolute().inset_0().child(line.left(d.off).top_0().bottom_0().w(px(2.)));
+                grid = grid.child(StickyClip { child: wrap.into_any_element(), st: st.clone(), top_inset: 0. });
+            } else {
+                grid = grid.child(line.top(d.off).left_0().right_0().h(px(2.)));
+            }
         }
 
         // The scroller's padding leaves room for the bars and pins (its clip
@@ -1145,5 +1204,63 @@ impl R<'_> {
                     .child(super::scrollbar::table_scrollbar(scroll, bar).absolute().left(px(reach)).right(px(reach_r)).bottom_0().h(px(12.))),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BAR, STICKY_TOP, col_insert_zone, sticky_clip_bounds};
+    use crate::model::Table;
+    use gpui::{Bounds, point, px};
+
+    #[test]
+    fn sticky_clip_bounds_keeps_lines_within_visible_table() {
+        let grid = Bounds::from_corners(point(px(100.), px(-400.)), point(px(500.), px(600.)));
+        let view = Bounds::from_corners(point(px(0.), px(0.)), point(px(800.), px(700.)));
+        // Scrolled into the middle: sticky header sits at y = 26 (dy = 416).
+        let c = sticky_clip_bounds(grid, view, px(416.), BAR);
+        assert_eq!(c.top(), px(26.));
+        assert_eq!(c.bottom(), px(600.));
+        assert_eq!(c.left(), view.left());
+        assert_eq!(c.right(), view.right());
+
+        // Column-move drop indicator starts at the pinned column bar (y = 16).
+        let m = sticky_clip_bounds(grid, view, px(416.), 0.);
+        assert_eq!(m.top(), px(16.));
+        assert_eq!(m.bottom(), px(600.));
+
+        // Unscrolled: starts at grid.top() + BAR.
+        let top_grid = Bounds::from_corners(point(px(100.), px(50.)), point(px(500.), px(250.)));
+        let u = sticky_clip_bounds(top_grid, view, px(0.), BAR);
+        assert_eq!(u.top(), px(60.));
+        assert_eq!(u.bottom(), px(250.));
+
+        // Never inverted even if dy exceeds grid height.
+        let past = sticky_clip_bounds(top_grid, view, px(500.), BAR);
+        assert_eq!(past.top(), past.bottom());
+    }
+
+    #[test]
+    fn col_insert_zone_meets_resizer_without_gap_or_overlap() {
+        for hovered in [false, true] {
+            let (l, t, w, h) = col_insert_zone(120., hovered);
+            // Symmetrically centered on the column boundary.
+            assert_eq!(l + w / 2., 120.);
+            // Fits inside the 16px band above the column bar (STICKY_TOP - BAR).
+            assert!(t >= -(STICKY_TOP - BAR));
+            // Ends flush at BAR where the column resizer begins: zero dead zone, zero overlap.
+            assert_eq!(t + h, BAR);
+        }
+        // The 16px "+" circle (cy = 9 inside zone) stays clear of the blue line at y >= BAR.
+        let (_, t, _, _) = col_insert_zone(0., true);
+        let plus_bottom = t + 9. + 8.;
+        assert!(plus_bottom < BAR);
+        // Even at Table::MIN_WIDTH, hovered insert zones leave room for the 20px centered grip.
+        let (l0, _, w0, _) = col_insert_zone(0., true);
+        let (l1, _, _, _) = col_insert_zone(Table::MIN_WIDTH, true);
+        let grip_left = (Table::MIN_WIDTH - 20.) / 2.;
+        let grip_right = (Table::MIN_WIDTH + 20.) / 2.;
+        assert!(l0 + w0 < grip_left);
+        assert!(grip_right < l1);
     }
 }

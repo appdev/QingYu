@@ -17,6 +17,8 @@ pub struct Profile {
     #[serde(default)]
     pub avatar: Option<String>,
     #[serde(default)]
+    pub custom_avatar: bool,
+    #[serde(default)]
     pub session_expires_at: Option<u64>,
 }
 

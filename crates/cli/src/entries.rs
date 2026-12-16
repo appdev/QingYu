@@ -409,7 +409,7 @@ fn snake(s: &str) -> String { let mut o = String::new(); for (i, c) in s.chars()
 
 impl Session {
     /// 下载为 → Markdown (仅文本, or 所有内容 with `all`: pictures, files and 画板 beside it in
-    /// `<name>.assets/`); a 画板 as SVG or `.excalidraw`. Writes outside the library at once.
+    /// `assets/`); a 画板 as SVG or `.excalidraw`. Writes outside the library at once.
     pub(crate) fn export(&mut self, a: &Value) -> R<Value> {
         if self.sandbox { return Err(fail("sandbox", "a script cannot write files outside the library").hint("export from the shell: qingyu export DOC --to FILE")); }
         let it = self.item(a)?;
@@ -445,7 +445,7 @@ impl Session {
                 v["format"] = json!("md");
                 v["all"] = json!(all);
                 v["missing"] = json!(missing);
-                if all { v["assets"] = json!(to.with_file_name(format!("{}.assets", to.file_stem().and_then(|s| s.to_str()).unwrap_or("doc"))).display().to_string()); }
+                if all { v["assets"] = json!(to.with_file_name(fdl_core::markdown::EXPORT_ASSETS).display().to_string()); }
             }
             _ => return Err(fail("bad_args", format!("export to FILE.md: {ext:?} is not one QingYu writes")).hint("PDF and printing need the app (下载为 → PDF)")),
         }

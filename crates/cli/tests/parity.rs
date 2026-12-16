@@ -306,11 +306,15 @@ fn export_markdown_and_svg() {
     let v = json(&lib, &["export", "Plan", "--to", md.to_str().unwrap(), "--all"]);
     assert_eq!(v["missing"], 0, "{v}");
     let text = std::fs::read_to_string(&md).unwrap();
-    assert!(text.contains("Ship it.") && text.contains("](Plan.assets/"), "{text}");
-    assert_eq!(std::fs::read_dir(out.join("Plan.assets")).unwrap().count(), 1);
+    assert!(text.contains("Ship it.") && text.contains("](assets/"), "{text}");
+    assert_eq!(std::fs::read_dir(out.join("assets")).unwrap().count(), 1);
+    assert_eq!(v["assets"].as_str(), Some(out.join("assets").to_str().unwrap()), "{v}");
+    // again into the same folder: the same picture, not a second copy
+    ok(&lib, &["export", "Plan", "--to", out.join("Plan 2.md").to_str().unwrap(), "--all"]);
+    assert_eq!(std::fs::read_dir(out.join("assets")).unwrap().count(), 1);
     assert_eq!(fails(&lib, &["export", "Plan", "--to", md.to_str().unwrap()]).0, "exists");
     ok(&lib, &["export", "Plan", "--to", md.to_str().unwrap(), "--force"]);
-    assert!(!std::fs::read_to_string(&md).unwrap().contains("Plan.assets/"), "仅文本 leaves the pictures out");
+    assert!(!std::fs::read_to_string(&md).unwrap().contains("](assets/"), "仅文本 leaves the pictures out");
     ok(&lib, &["new", "Sketch", "--kind", "board"]);
     ok(&lib, &["board", "add", "Sketch", "--elements", r#"[{"type":"rectangle","x":0,"y":0,"width":40,"height":30}]"#]);
     let svg = out.join("s.svg");
