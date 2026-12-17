@@ -12,9 +12,9 @@ Quiet 的 Android 版还在测试，暂时不在 Google Play 上。装法是下�
 
 1. 在手机浏览器里打开下面的地址，下载安装包：
 
-   **https://download.quiet.md/latest/quiet-md-android-arm64.apk**
+   [轻羽最新版本](https://github.com/appdev/QingYu/releases/latest)
 
-   文件名是 `quiet-md-<版本号>-android-arm64.apk`，大小见发布说明。
+   文件名是 `QingYu-<版本号>-android-arm64.apk`，大小见发布说明。
 2. 下载完成后，在通知栏或浏览器的下载列表里点这个文件。
 3. 第一次安装时，系统会提示「出于安全考虑，你的手机不允许安装来自此来源的未知应用」：
    1. 点「设置」；
@@ -33,7 +33,7 @@ Quiet 的 Android 版还在测试，暂时不在 Google Play 上。装法是下�
 用电脑核对签名证书：
 
 ```sh
-apksigner verify --print-certs quiet-md-<版本号>-android-arm64.apk
+apksigner verify --print-certs QingYu-<版本号>-android-arm64.apk
 ```
 
 证书的 SHA-1 应为：

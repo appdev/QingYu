@@ -37,7 +37,7 @@ cp "$binary" "$cli" "$app/Contents/MacOS/"
 ln -s qingyu "$app/Contents/MacOS/quiet"
 # Kept beside the package, not in it: resolves the addresses a panic logs
 # (`atos -o <dSYM> -l <base> <addresses>`) and crash reports, matched by UUID.
-ditto -c -k --norsrc --noextattr --noqtn --keepParent "$binary.dSYM/" "$out/dSYM-quiet-md-$version-macos-$arch.zip"
+ditto -c -k --norsrc --noextattr --noqtn --keepParent "$binary.dSYM/" "$out/dSYM-QingYu-$version-macos-$arch.zip"
 cp LICENSE THIRD_PARTY.md "$app/Contents/Resources/"
 cp -R packaging/apple/*.lproj "$app/Contents/Resources/"
 icons="$out/AppIcon.iconset"
@@ -112,7 +112,7 @@ PYTHON
   xcrun stapler validate "$app"
   spctl --assess --type execute --verbose=2 "$app"
 fi
-archive="$out/quiet-md-$version-macos-$arch$suffix.zip"
+archive="$out/QingYu-$version-macos-$arch$suffix.zip"
 # No extended attributes: ditto stores them as `._*` entries, which unzip and
 # other tools unpack as real files inside the bundle, breaking its signature
 # ("damaged and can't be opened", #407). The bundle goes in as quiet.md.app, its name
@@ -128,7 +128,7 @@ if unzip -l "$archive" | grep '/\._' >/dev/null; then echo "AppleDouble entries 
 # The download people install from: the same stapled .app beside an /Applications link to drag it onto,
 # in a laid-out window (make-dmg.sh), about a fifth smaller than the zip.
 # The zip above stays the in-app updater's package (latest/update-*.json); both hold the same bundle.
-dmg="$out/quiet-md-$version-macos-$arch$suffix.dmg"
+dmg="$out/QingYu-$version-macos-$arch$suffix.dmg"
 SIGNING_IDENTITY="$SIGNING_IDENTITY" scripts/make-dmg.sh "$app" "$dmg"
 if [ "$SIGNING_IDENTITY" = - ]; then
   codesign --force --sign - "$dmg"
@@ -156,4 +156,4 @@ codesign --verify --deep --strict "$mount/Quiet.app" && [ -L "$mount/Application
 hdiutil detach -quiet "$mount"; rmdir "$mount"
 [ $check = 0 ] || { echo "$dmg: the app inside does not verify" >&2; exit 1; }
 (cd "$out" && shasum -a 256 "$(basename "$dmg")" > "$(basename "$dmg").sha256")
-printf 'Release artifacts: %s (download), %s (in-app update)\nDebug symbols (keep, do not publish): %s\n' "$dmg" "$archive" "$out/dSYM-quiet-md-$version-macos-$arch.zip"
+printf 'Release artifacts: %s (download), %s (in-app update)\nDebug symbols (keep, do not publish): %s\n' "$dmg" "$archive" "$out/dSYM-QingYu-$version-macos-$arch.zip"

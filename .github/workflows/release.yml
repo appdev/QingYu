@@ -105,7 +105,7 @@ jobs:
           keystore=$(mktemp)
           trap 'rm -f "$keystore"' EXIT
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
-          apk="quiet-md-$VERSION-android-arm64.apk"
+          apk="QingYu-$VERSION-android-arm64.apk"
           "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
             --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
             --out "$apk" app-release-unsigned.apk
@@ -116,8 +116,8 @@ jobs:
         with:
           name: android-arm64-release
           path: |
-            quiet-md-*-android-arm64.apk
-            quiet-md-*-android-arm64.apk.sha256
+            QingYu-*-android-arm64.apk
+            QingYu-*-android-arm64.apk.sha256
           if-no-files-found: error
           retention-days: 7
 

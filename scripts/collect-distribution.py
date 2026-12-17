@@ -20,7 +20,7 @@ INGEST = "https://nom.telemetrydeck.com/v2/namespace/qynotes.com/"
 ASSET = re.compile(r"QingYu_\d+\.\d+\.\d+_(?:darwin_(?:aarch64|x64)\.dmg|"
                    r"windows_x64-setup\.exe|linux_amd64\.(?:AppImage|deb)|android_arm64\.apk|docker_linux_(?:amd64|arm64)\.tar\.gz)")
 CDN_ASSET = re.compile(r"/download/files/[0-9a-f]{64}/" + ASSET.pattern)
-GPUI_ASSET = re.compile(r"/(?:qingyu|quiet-md)/(?:latest|v\d+\.\d+\.\d+(?:-r\d+)?)/quiet-md-(?:\d+\.\d+\.\d+-)?"
+GPUI_ASSET = re.compile(r"/(?:qingyu|quiet-md)/(?:latest|v\d+\.\d+\.\d+(?:-r\d+)?)/(?:QingYu|quiet-md)-(?:\d+\.\d+\.\d+-)?"
                         r"(?:macos-(?:arm64|x86_64)\.(?:dmg|zip)|windows-x64-setup\.exe|x86_64\.AppImage|android-arm64\.apk)")
 UPDATE = re.compile(r"/(?:qingyu|quiet-md)/latest/update-(macos-arm64|macos-x86_64|windows-x64|linux-x86_64)\.json")
 QUERY = """query Distribution($zone: String!, $host: String!, $from: Time!, $to: Time!) {

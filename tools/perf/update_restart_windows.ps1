@@ -1,7 +1,7 @@
 # Times 重启以更新 on Windows, from the click to the new version's first frame, in phases, and checks
 # the chain update → installer over it → uninstall. The Windows side of tools/perf/update_restart.py.
 #
-#   update_restart_windows.ps1 -Old <setup.exe> -New <quiet-md-9.9.9-windows-x64-setup.exe> -Out <dir>
+#   update_restart_windows.ps1 -Old <setup.exe> -New <QingYu-9.9.9-windows-x64-setup.exe> -Out <dir>
 #       [-Runs 4] [-Swap 1|0] [-Library <template>] [-Chain] [-Python <python.exe>]
 #
 # Both installers come from a devtools build made with a throwaway update key (docs/UPDATES.md,
@@ -22,7 +22,7 @@ param([Parameter(Mandatory)] [string]$Old, [Parameter(Mandatory)] [string]$New, 
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Out | Out-Null
 $version = '9.9.9'
-$name = "quiet-md-$version-windows-x64-setup.exe"
+$name = "QingYu-$version-windows-x64-setup.exe"
 $srv = Join-Path $Out 'srv'
 Remove-Item -Recurse -Force $srv -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$srv\latest", "$srv\v$version" | Out-Null

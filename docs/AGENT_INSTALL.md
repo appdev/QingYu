@@ -59,7 +59,7 @@ inside the QingYu app:
   beside `quiet_md`: link it into a folder on `PATH`, e.g.
   `mkdir -p ~/.local/bin && ln -sf <package>/bin/qingyu ~/.local/bin/qingyu`.
   The AppImage runs it when called through a link named `qingyu`:
-  `mkdir -p ~/.local/bin && ln -sf /path/to/quiet-md-*.AppImage ~/.local/bin/qingyu`.
+  `mkdir -p ~/.local/bin && ln -sf /path/to/QingYu-*.AppImage ~/.local/bin/qingyu`.
   If `~/.local/bin` is not on `PATH`, ask before adding it to the user's shell
   profile.
 

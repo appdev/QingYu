@@ -32,9 +32,9 @@ X-AppImage-Arch=x86_64
 X-AppImage-Homepage=https://github.com/appdev/QingYu
 X-AppImage-UpdateURL=https://github.com/appdev/QingYu
 DESKTOP
-update_info="gh-releases-zsync|appdev|QingYu|latest|quiet-md-*-x86_64.AppImage.zsync"
+update_info="gh-releases-zsync|appdev|QingYu|latest|QingYu-*-x86_64.AppImage.zsync"
 export APPIMAGE_EXTRACT_AND_RUN=1
-export OUTPUT="$out/quiet-md-$version-x86_64.AppImage"
+export OUTPUT="$out/QingYu-$version-x86_64.AppImage"
 export VERSION="$version"
 export LDAI_UPDATE_INFORMATION="$update_info"
 "$tool" --appdir "$appdir" --executable "${CARGO_TARGET_DIR:-target}/dist/quiet_md" --executable "${CARGO_TARGET_DIR:-target}/dist/qingyu" \

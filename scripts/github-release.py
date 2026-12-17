@@ -28,7 +28,7 @@ def collect(source, output, release, macos):
     output.mkdir()
     sums = []
     for suffix in suffixes:
-        name = f"quiet-md-{release}-{suffix}"
+        name = f"QingYu-{release}-{suffix}"
         matches = list(source.rglob(name))
         if len(matches) != 1 or not matches[0].is_file() or not matches[0].stat().st_size:
             raise SystemExit(f"Expected one nonempty {name}")

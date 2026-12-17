@@ -115,14 +115,14 @@ Importar desde otra app… (en el menú Archivo) busca en el ordenador tus bibli
 
 | Plataforma | Paquete | Requisitos |
 |---|---|---|
-| **macOS** (Apple Silicon) | [quiet-md-macos-arm64.dmg](https://qynotes.com/#download) | macOS 13 o posterior |
-| **Windows** (x64) | [quiet-md-windows-x64-setup.exe](https://qynotes.com/#download) | Windows 10 versión 1809 o posterior |
-| **Linux** (x86_64, experimental) | [quiet-md-x86_64.AppImage](https://qynotes.com/#download) | glibc 2.35 o posterior (Ubuntu 22.04 o más reciente) |
-| **macOS** (Intel) | [quiet-md-macos-x86_64.dmg](https://qynotes.com/#download) | macOS 13 o posterior |
+| **macOS** (Apple Silicon) | [QingYu-macos-arm64.dmg](https://qynotes.com/#download) | macOS 13 o posterior |
+| **Windows** (x64) | [QingYu-windows-x64-setup.exe](https://qynotes.com/#download) | Windows 10 versión 1809 o posterior |
+| **Linux** (x86_64, experimental) | [QingYu-x86_64.AppImage](https://qynotes.com/#download) | glibc 2.35 o posterior (Ubuntu 22.04 o más reciente) |
+| **macOS** (Intel) | [QingYu-macos-x86_64.dmg](https://qynotes.com/#download) | macOS 13 o posterior |
 
 - **macOS**: abre el `.dmg`, arrastra QingYu al acceso directo de Aplicaciones que hay al lado y ábrela desde Aplicaciones. La app y la imagen de disco están firmadas y notarizadas por Apple. El `.zip` de la página de Releases contiene la misma app; es lo que descargan las actualizaciones integradas. También puedes instalarla con Homebrew: `brew install --cask quiet-md` (también pone `quiet` en tu PATH).
 - **Windows**: ejecuta el instalador. Por defecto se instala solo para el usuario actual, y desinstalarla nunca borra tus notas. Si aparece SmartScreen en el primer arranque, haz clic en **Más información → Ejecutar de todas formas**.
-- **Linux** (experimental): `chmod +x quiet-md-*.AppImage` y ejecútala; sin FUSE, añade `--appimage-extract-and-run`. La AppImage admite actualizaciones desde la app a partir de la 0.1.10; las versiones de Linux anteriores necesitan una instalación manual una sola vez. Por ahora solo se ha probado a mano en Omarchy con Wayland; consulta las [notas para Linux](../../CONTRIBUTING.md#linux-experimental).
+- **Linux** (experimental): `chmod +x QingYu-*.AppImage` y ejecútala; sin FUSE, añade `--appimage-extract-and-run`. La AppImage admite actualizaciones desde la app a partir de la 0.1.10; las versiones de Linux anteriores necesitan una instalación manual una sola vez. Por ahora solo se ha probado a mano en Omarchy con Wayland; consulta las [notas para Linux](../../CONTRIBUTING.md#linux-experimental).
 
 También puedes descargarla desde [quiet.md](https://qynotes.com/en/). Todas las versiones y sus sumas SHA-256 están en [GitHub Releases](https://github.com/appdev/QingYu/releases).
 

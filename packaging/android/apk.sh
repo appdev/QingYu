@@ -1,7 +1,7 @@
 #!/bin/zsh
 # The signed release APK: builds the Rust library (PROFILE=dist, fat LTO, stripped; ABIS default
 # arm64-v8a), then Gradle's release APK signed with Quiet's key, then checks the signature and the
-# 16 KB alignment. Writes dist/android-<version>/quiet-md-<version>-android-arm64.apk and its .sha256
+# 16 KB alignment. Writes dist/android-<version>/QingYu-<version>-android-arm64.apk and its .sha256
 # (scripts/publish-downloads.sh takes it as it is).
 #
 # Explicit signing environment or a local signing file takes precedence over the login keychain.
@@ -29,8 +29,8 @@ certs=$("$bt/apksigner" verify --print-certs "$apk")
 printf '%s\n' "$certs" | grep -E 'certificate (DN|SHA-256)'
 out=dist/android-$version
 mkdir -p $out
-name=quiet-md-$version-android-${abis[1]/arm64-v8a/arm64}.apk
-(( ${#abis} > 1 )) && name=quiet-md-$version-android.apk
+name=QingYu-$version-android-${abis[1]/arm64-v8a/arm64}.apk
+(( ${#abis} > 1 )) && name=QingYu-$version-android.apk
 cp $apk $out/$name
 (cd $out && shasum -a 256 $name > $name.sha256)
 ls -l $out/$name

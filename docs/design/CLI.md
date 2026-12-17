@@ -249,7 +249,7 @@ qingyu comment delete DOC ID [--reply RID]
 
 - **macOS：** `.app` 里的 `Contents/MacOS/qingyu` 随应用签名、公证。「设置 › Agent › 安装命令行工具」创建 `~/.local/bin/qingyu`，也可以手动用 `ln -s`。包内保留 Homebrew cask 引用的 `Contents/MacOS/quiet`，指向同一程序。
 - **Windows：** `package-windows.ps1` 把 `qingyu.exe` 和 `quiet_md.exe` 一起放进安装包（签名时一起签）。安装包有一个默认勾选的任务「Add the qingyu command to PATH」：只改当前用户的 PATH（`HKCU\Environment`），已有就不重复加，取消勾选重装或卸载时去掉，`ChangesEnvironment=yes` 通知正在运行的程序。`self-test-windows.ps1` 检查装好后 `qingyu.exe version` 能跑、PATH 里有安装目录，卸载后没有。
-- **Linux：** tar 包里是 `bin/qingyu`。AppImage 也带 `usr/bin/qingyu`：以名为 `qingyu` 的软链接调用（`ln -s …/quiet-md-*.AppImage ~/.local/bin/qingyu`；AppImage 运行时把调用名放进 `ARGV0`），或 `quiet-md-*.AppImage --cli ARGS`，由 `AppRun` 转给 `qingyu`；`package-appimage.sh` 打包后两种都验证。
+- **Linux：** tar 包里是 `bin/qingyu`。AppImage 也带 `usr/bin/qingyu`：以名为 `qingyu` 的软链接调用（`ln -s …/QingYu-*.AppImage ~/.local/bin/qingyu`；AppImage 运行时把调用名放进 `ARGV0`），或 `QingYu-*.AppImage --cli ARGS`，由 `AppRun` 转给 `qingyu`；`package-appimage.sh` 打包后两种都验证。
 
 ## 数据表
 

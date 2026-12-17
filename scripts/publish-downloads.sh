@@ -3,8 +3,8 @@
 # (https://download.qynotes.com/qingyu, hosted on 45.39.190.241:/srv/qingyu-downloads):
 # an immutable copy under v<version>/ and the fixed latest/ link. Pass any of the packages
 # (Android's APK too), e.g. a Mac's DMG and ZIP and the installer:
-#   scripts/publish-downloads.sh dist-release.XXXX/quiet-md-0.2.4-macos-arm64.{dmg,zip} dist/windows/signed/quiet-md-0.2.4-windows-x64-setup.exe
-# On macOS the DMG is the download (latest/quiet-md-macos-<arch>.dmg) and the ZIP the updater's package: only the
+#   scripts/publish-downloads.sh dist-release.XXXX/QingYu-0.2.4-macos-arm64.{dmg,zip} dist/windows/signed/QingYu-0.2.4-windows-x64-setup.exe
+# On macOS the DMG is the download (latest/QingYu-macos-<arch>.dmg) and the ZIP the updater's package: only the
 # ZIP writes latest/update-macos-*.json, so publish both.
 # Each package is signed with minisign (MINISIGN_KEY, default ~/.minisign/qingyu.key) and checked against
 # packaging/update-key.pub; latest/update-<platform>.json, written last, is what the app's updater reads.
@@ -56,6 +56,9 @@ if [ -z "${DRY_RUN:-}" ]; then
 fi
 
 sign() {  # file trusted-comment signature
+  if [ -n "${DRY_RUN:-}" ]; then
+    echo "minisign -S -s $key -m $1 -x $3 -t '$2'"; : > "$3"; return
+  fi
   if [ -n "$password" ]; then printf '%s\n' "$password" | minisign -S -s "$key" -m "$1" -x "$3" -t "$2" >/dev/null
   else minisign -S -s "$key" -m "$1" -x "$3" -t "$2"; fi
   minisign -V -q -p "$pub" -m "$1" -x "$3" || { echo "$(basename "$1"): signature does not match $pub" >&2; exit 1; }
@@ -117,8 +120,7 @@ PYTHON
     echo "$platform: copies before $need update to $have"
   done
   comment="quiet-md-policy sha256:$(shasum -a 256 "$body" | cut -d' ' -f1)"
-  if [ -z "${DRY_RUN:-}" ]; then sign "$body" "$comment" "$body.minisig"
-  else echo "minisign -S -s $key -m $body -x $body.minisig -t '$comment'"; : > "$body.minisig"; fi
+  sign "$body" "$comment" "$body.minisig"
   python3 - "$body" "$body.minisig" > "$work/policy.json" <<'PYTHON'
 import json, sys
 print(json.dumps({"policy": open(sys.argv[1], encoding="utf-8").read(), "signature": open(sys.argv[2]).read()}, ensure_ascii=False, indent=2))
@@ -133,17 +135,17 @@ publish_fonts
 for file in "$@"; do
   name=$(basename "$file")
   case "$name" in
-    quiet-md-*-macos-arm64.dmg) platform=; latest=quiet-md-macos-arm64.dmg ;;
-    quiet-md-*-macos-x86_64.dmg) platform=; latest=quiet-md-macos-x86_64.dmg ;;
-    quiet-md-*-macos-arm64.zip) platform=macos-arm64; latest=quiet-md-macos-arm64.zip ;;
-    quiet-md-*-macos-x86_64.zip) platform=macos-x86_64; latest=quiet-md-macos-x86_64.zip ;;
-    quiet-md-*-windows-x64-setup.exe) platform=windows-x64; latest=quiet-md-windows-x64-setup.exe ;;
-    quiet-md-*-x86_64.AppImage) platform=linux-x86_64; latest=quiet-md-x86_64.AppImage ;;
+    QingYu-*-macos-arm64.dmg) platform=; latest=QingYu-macos-arm64.dmg ;;
+    QingYu-*-macos-x86_64.dmg) platform=; latest=QingYu-macos-x86_64.dmg ;;
+    QingYu-*-macos-arm64.zip) platform=macos-arm64; latest=QingYu-macos-arm64.zip ;;
+    QingYu-*-macos-x86_64.zip) platform=macos-x86_64; latest=QingYu-macos-x86_64.zip ;;
+    QingYu-*-windows-x64-setup.exe) platform=windows-x64; latest=QingYu-windows-x64-setup.exe ;;
+    QingYu-*-x86_64.AppImage) platform=linux-x86_64; latest=QingYu-x86_64.AppImage ;;
     # Android's signed APK (packaging/android/apk.sh): a download only, the app has no updater there.
-    quiet-md-*-android-arm64.apk) platform=; latest=quiet-md-android-arm64.apk ;;
+    QingYu-*-android-arm64.apk) platform=; latest=QingYu-android-arm64.apk ;;
     *) echo "Unrecognised package name: $name" >&2; exit 1 ;;
   esac
-  version=${name#quiet-md-}; version=${version%%-*}
+  version=${name#QingYu-}; version=${version%%-*}
   [ "$version" = "$expected" ] || { echo "$name is $version but Cargo.toml says $expected" >&2; exit 1; }
   [ -f "$file" ] || { echo "Missing $file" >&2; exit 1; }
   # Refuse a package that does not match the checksum written next to it by the build scripts.
@@ -152,11 +154,7 @@ for file in "$@"; do
   fi
   # The trusted comment is the file name: the app accepts the signature only for the version the manifest names.
   sig="$work/$name.minisig"
-  if [ -z "${DRY_RUN:-}" ]; then
-    sign "$file" "$name" "$sig"
-  else
-    echo "minisign -S -s $key -m $file -x $sig -t $name"; : > "$sig"
-  fi
+  sign "$file" "$name" "$sig"
   put "v$version/$name" "$file"
   [ -f "$file.sha256" ] && put "v$version/$name.sha256" "$file.sha256"
   put "v$version/$name.minisig" "$sig"
@@ -169,8 +167,13 @@ for file in "$@"; do
       || { echo "$name is not served as expected" >&2; exit 1; }
     echo "$host/latest/$latest -> $name ($size bytes)"; continue
   fi
+  # Installed clients through 0.2.5 require this exact URL basename and trusted comment.
+  update_name="quiet-md-${name#QingYu-}"
+  update_sig="$work/$update_name.minisig"
+  sign "$file" "$update_name" "$update_sig"
+  put "v$version/$update_name" "$file"
   manifest="$work/update-$platform.json"
-  python3 - "$version" "$host/v$version/$name" "$size" "$sig" > "$manifest" <<'PYTHON'
+  python3 - "$version" "$host/v$version/$update_name" "$size" "$update_sig" > "$manifest" <<'PYTHON'
 import json, sys
 version, url, size, sig = sys.argv[1:]
 print(json.dumps({"version": version, "url": url, "size": int(size), "signature": open(sig).read()}, indent=2))
@@ -180,6 +183,8 @@ PYTHON
     || { echo "latest/$latest did not update as expected" >&2; exit 1; }
   curl -sfI "$host/v$version/$name" | tr -d '\r' | grep -qi "^content-length: $size$" \
     || { echo "v$version/$name is not served" >&2; exit 1; }
+  curl -sfI "$host/v$version/$update_name" | tr -d '\r' | grep -qi "^content-length: $size$" \
+    || { echo "v$version/$update_name is not served" >&2; exit 1; }
   # Last: running copies see the new version only once the package it points at is served.
   put "latest/update-$platform.json" "$manifest"
   echo "$host/latest/$latest -> $name ($size bytes); $host/latest/update-$platform.json -> $version"

@@ -122,14 +122,14 @@ The `qingyu` command line tool lets an AI agent (Claude Code, Codex and others) 
 
 | Platform | Package | Requirements |
 |---|---|---|
-| **macOS** (Apple Silicon) | [quiet-md-macos-arm64.dmg](https://qynotes.com/#download) | macOS 13 or later |
-| **Windows** (x64) | [quiet-md-windows-x64-setup.exe](https://qynotes.com/#download) | Windows 10 version 1809 or later |
-| **Linux** (x86_64, experimental) | [quiet-md-x86_64.AppImage](https://qynotes.com/#download) | glibc 2.35 or later (Ubuntu 22.04 and newer) |
-| **macOS** (Intel) | [quiet-md-macos-x86_64.dmg](https://qynotes.com/#download) | macOS 13 or later |
+| **macOS** (Apple Silicon) | [QingYu-macos-arm64.dmg](https://qynotes.com/#download) | macOS 13 or later |
+| **Windows** (x64) | [QingYu-windows-x64-setup.exe](https://qynotes.com/#download) | Windows 10 version 1809 or later |
+| **Linux** (x86_64, experimental) | [QingYu-x86_64.AppImage](https://qynotes.com/#download) | glibc 2.35 or later (Ubuntu 22.04 and newer) |
+| **macOS** (Intel) | [QingYu-macos-x86_64.dmg](https://qynotes.com/#download) | macOS 13 or later |
 
 - **macOS**: open the `.dmg` and drag QingYu onto the Applications shortcut beside it, then open it from Applications. The app and the disk image are signed and notarized by Apple. The `.zip` on the Releases page holds the same app; it is what in-app updates download. Or install it with Homebrew: `brew install --cask quiet-md` (this also puts `qingyu` on your PATH).
 - **Windows**: run the installer. By default it installs for the current user only, and uninstalling never deletes your notes. If SmartScreen appears on first launch, click **More info → Run anyway**.
-- **Linux** (experimental): `chmod +x quiet-md-*.AppImage` and run it; without FUSE, add `--appimage-extract-and-run`. AppImage 0.1.10 and later support in-app updates; older Linux versions need a one-time manual install. Interactive testing so far covers Omarchy on Wayland; see the [Linux notes](CONTRIBUTING.md#linux-experimental).
+- **Linux** (experimental): `chmod +x QingYu-*.AppImage` and run it; without FUSE, add `--appimage-extract-and-run`. AppImage 0.1.10 and later support in-app updates; older Linux versions need a one-time manual install. Interactive testing so far covers Omarchy on Wayland; see the [Linux notes](CONTRIBUTING.md#linux-experimental).
 
 You can also download from [quiet.md](https://qynotes.com/en/). Every release and its SHA-256 checksums are on [GitHub Releases](https://github.com/appdev/QingYu/releases).
 

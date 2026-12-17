@@ -182,7 +182,7 @@ jobs:
         run: |
           status=0
           for arch in arm64 x86_64; do
-            scripts/self-test-macos.sh dist-release.*/quiet-md-*-macos-"$arch"*.zip "self-test/macos-$arch" || status=1
+            scripts/self-test-macos.sh dist-release.*/QingYu-*-macos-"$arch"*.zip "self-test/macos-$arch" || status=1
           done
           exit $status
 
@@ -203,10 +203,10 @@ jobs:
         with:
           name: macos-release
           path: |
-            dist-release.*/quiet-md-*-macos-*.dmg
-            dist-release.*/quiet-md-*-macos-*.dmg.sha256
-            dist-release.*/quiet-md-*-macos-*.zip
-            dist-release.*/quiet-md-*-macos-*.zip.sha256
+            dist-release.*/QingYu-*-macos-*.dmg
+            dist-release.*/QingYu-*-macos-*.dmg.sha256
+            dist-release.*/QingYu-*-macos-*.zip
+            dist-release.*/QingYu-*-macos-*.zip.sha256
           if-no-files-found: error
           retention-days: 7
 
@@ -216,8 +216,8 @@ jobs:
         with:
           name: macos-validation-packages
           path: |
-            dist-release.*/quiet-md-*-macos-*-unsigned.zip
-            dist-release.*/quiet-md-*-macos-*-unsigned.zip.sha256
+            dist-release.*/QingYu-*-macos-*-unsigned.zip
+            dist-release.*/QingYu-*-macos-*-unsigned.zip.sha256
           if-no-files-found: error
           retention-days: 7
 
@@ -259,7 +259,7 @@ jobs:
       - name: Release self-test of the installer
         shell: pwsh
         run: |
-          $setup = Get-ChildItem dist/windows/unsigned/quiet-md-*-windows-x64-setup.exe | Select-Object -First 1
+          $setup = Get-ChildItem dist/windows/unsigned/QingYu-*-windows-x64-setup.exe | Select-Object -First 1
           & scripts/self-test-windows.ps1 -Installer $setup.FullName -Output self-test/windows-x64
           if ($LASTEXITCODE -ne 0) { throw 'Release self-test failed' }
 
@@ -279,8 +279,8 @@ jobs:
         with:
           name: windows-x64-package
           path: |
-            dist/windows/unsigned/quiet-md-*-windows-x64-setup.exe
-            dist/windows/unsigned/quiet-md-*-windows-x64-setup.exe.sha256
+            dist/windows/unsigned/QingYu-*-windows-x64-setup.exe
+            dist/windows/unsigned/QingYu-*-windows-x64-setup.exe.sha256
           if-no-files-found: error
           retention-days: 14
 

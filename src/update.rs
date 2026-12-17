@@ -201,7 +201,7 @@ fn failed(cx: &mut App) {
 /// How much of `m` has arrived, 0–1, read off the partial file.
 pub fn progress(m: &Manifest) -> f32 {
     let Some(platform) = platform() else { return 0. };
-    let part = updates_dir().join(&m.version).join(part_name(&package_name(&m.version, platform)));
+    let part = updates_dir().join(&m.version).join(part_name(&m.package_name(platform)));
     let got = std::fs::metadata(part).map_or(0, |d| d.len());
     if m.size == 0 { 0. } else { (got as f32 / m.size as f32).clamp(0., 1.) }
 }
@@ -509,9 +509,19 @@ pub(crate) fn platform() -> Option<&'static str> {
 }
 
 pub(crate) fn package_name(version: &str, platform: &str) -> String {
-    if platform.starts_with("windows") { format!("quiet-md-{version}-{platform}-setup.exe") }
-    else if platform == "linux-x86_64" { format!("quiet-md-{version}-x86_64.AppImage") }
-    else { format!("quiet-md-{version}-{platform}.zip") }
+    if platform.starts_with("windows") { format!("QingYu-{version}-{platform}-setup.exe") }
+    else if platform == "linux-x86_64" { format!("QingYu-{version}-x86_64.AppImage") }
+    else { format!("QingYu-{version}-{platform}.zip") }
+}
+
+impl Manifest {
+    // The shared update feed and staged downloads can still use the old signed name.
+    fn package_name(&self, platform: &str) -> String {
+        let name = package_name(&self.version, platform);
+        if self.url.rsplit('/').next().is_some_and(|file| file.starts_with("quiet-md-")) {
+            name.replacen("QingYu-", "quiet-md-", 1)
+        } else { name }
+    }
 }
 
 /// The release self-test's local server and download folder (`selftest.rs`).
@@ -579,7 +589,7 @@ fn read_manifest(platform: &str) -> Result<Manifest, String> {
 /// The manifest names this platform's package for its version, over HTTPS,
 /// with a signature for that very file.
 fn validate(m: &Manifest, platform: &str, testing: bool) -> Result<(), String> {
-    let name = package_name(&m.version, platform);
+    let name = m.package_name(platform);
     let bad = |what: &str| Err(format!("{}: {what}", crate::settings::tr("更新信息无效", "Invalid update information")));
     if m.version.split('.').any(|p| p.parse::<u64>().is_err()) { return bad("version") }
     if !(m.url.starts_with(PACKAGES) || testing) || !m.url.ends_with(&format!("/{name}")) { return bad("url") }
@@ -629,7 +639,7 @@ fn fetch_package(m: &Manifest) -> Result<PathBuf, String> { stage(m, true) }
 
 fn stage(m: &Manifest, download: bool) -> Result<PathBuf, String> {
     let platform = platform().ok_or("platform")?;
-    let name = package_name(&m.version, platform);
+    let name = m.package_name(platform);
     let dir = updates_dir().join(&m.version);
     private_dir(&updates_dir())?;
     let failed = |what: &str| format!("{}: {what}", crate::settings::tr("更新包校验失败", "The update package failed verification"));
@@ -1476,6 +1486,21 @@ FuE4L1zQnqL1nA/5xffpEtZyK2ca882Q1joA5X11poZ1xezdAlEMfn/36MJc5C60clQFec4vQf66MoxP
         assert!(uncached("https://download.qynotes.com/qingyu/v1/a.zip").starts_with("https://download.qynotes.com/qingyu/v1/a.zip?nocache="));
         assert!(uncached("https://x.example/a.zip?sig=1").starts_with("https://x.example/a.zip?sig=1&nocache="));
         assert_ne!(uncached("u"), uncached("u"));
+    }
+
+    #[test]
+    fn qingyu_packages_require_the_matching_signed_name() {
+        for (platform, suffix) in [("macos-arm64", "macos-arm64.zip"), ("macos-x86_64", "macos-x86_64.zip"),
+            ("windows-x64", "windows-x64-setup.exe"), ("linux-x86_64", "x86_64.AppImage")] {
+            let name = format!("QingYu-0.2.6-{suffix}");
+            let old = format!("quiet-md-0.2.6-{suffix}");
+            assert_eq!(super::package_name("0.2.6", platform), name);
+            for (file, comment) in [(&name, &name), (&old, &old), (&name, &old), (&old, &name)] {
+                let m = manifest("0.2.6", &format!("{}v0.2.6/{file}", super::PACKAGES), comment);
+                assert_eq!(validate(&m, platform, false).is_ok(), file == comment);
+                assert_eq!(m.package_name(platform), *file);
+            }
+        }
     }
 
     #[test]

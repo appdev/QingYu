@@ -115,14 +115,14 @@
 
 | プラットフォーム | パッケージ | 要件 |
 |---|---|---|
-| **macOS**（Apple シリコン） | [quiet-md-macos-arm64.dmg](https://qynotes.com/#download) | macOS 13 以降 |
-| **Windows**（x64） | [quiet-md-windows-x64-setup.exe](https://qynotes.com/#download) | Windows 10 バージョン 1809 以降 |
-| **Linux**（x86_64、試験的） | [quiet-md-x86_64.AppImage](https://qynotes.com/#download) | glibc 2.35 以降（Ubuntu 22.04 以降） |
-| **macOS**（Intel） | [quiet-md-macos-x86_64.dmg](https://qynotes.com/#download) | macOS 13 以降 |
+| **macOS**（Apple シリコン） | [QingYu-macos-arm64.dmg](https://qynotes.com/#download) | macOS 13 以降 |
+| **Windows**（x64） | [QingYu-windows-x64-setup.exe](https://qynotes.com/#download) | Windows 10 バージョン 1809 以降 |
+| **Linux**（x86_64、試験的） | [QingYu-x86_64.AppImage](https://qynotes.com/#download) | glibc 2.35 以降（Ubuntu 22.04 以降） |
+| **macOS**（Intel） | [QingYu-macos-x86_64.dmg](https://qynotes.com/#download) | macOS 13 以降 |
 
 - **macOS**: `.dmg` を開き、QingYu を隣の「アプリケーション」へのショートカットにドラッグして、アプリケーションフォルダーから開きます。アプリとディスクイメージは Apple によって署名・公証されています。Releases ページの `.zip` は同じアプリで、アプリ内アップデートがダウンロードするものです。Homebrew でもインストールできます：`brew install --cask quiet-md`（`quiet` も PATH に入ります）。
 - **Windows**: インストーラーを実行します。デフォルトでは現在のユーザーだけにインストールされ、アンインストールしてもノートが削除されることはありません。初回の起動時に SmartScreen が表示された場合は、**詳細情報 → 実行** をクリックしてください。
-- **Linux**（試験的）: `chmod +x quiet-md-*.AppImage` を実行してから起動します。FUSE がない場合は `--appimage-extract-and-run` を付けてください。AppImage 0.1.10 以降はアプリ内更新に対応します。以前の Linux 版からは一度手動でインストールしてください。現在の対話的なテストは Wayland 上の Omarchy のみです。詳しくは [Linux の説明](../../CONTRIBUTING.md#linux-experimental)を参照してください。
+- **Linux**（試験的）: `chmod +x QingYu-*.AppImage` を実行してから起動します。FUSE がない場合は `--appimage-extract-and-run` を付けてください。AppImage 0.1.10 以降はアプリ内更新に対応します。以前の Linux 版からは一度手動でインストールしてください。現在の対話的なテストは Wayland 上の Omarchy のみです。詳しくは [Linux の説明](../../CONTRIBUTING.md#linux-experimental)を参照してください。
 
 [quiet.md](https://qynotes.com/en/) からもダウンロードできます。すべてのリリースとその SHA-256 チェックサムは [GitHub Releases](https://github.com/appdev/QingYu/releases) にあります。
 

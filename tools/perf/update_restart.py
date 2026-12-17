@@ -34,7 +34,7 @@ import json, os, re, shutil, socket, subprocess, sys, threading, time, http.serv
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 VERSION = '9.9.9'
-NAME = f'quiet-md-{VERSION}-macos-arm64.zip'
+NAME = f'QingYu-{VERSION}-macos-arm64.zip'
 
 
 def now(): return time.time() * 1e3

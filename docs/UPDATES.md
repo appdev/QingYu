@@ -4,6 +4,8 @@
 
 ## GitHub Releases
 
+New downloads use `QingYu-<version>-<platform>`, for example `QingYu-0.2.6-windows-x64-setup.exe`. Releases through v0.2.5 retain their original `quiet-md-` names.
+
 Set the same stable version in the root, `crates/core` and `crates/cli` manifests and commit the updated `Cargo.lock` on `main`. Optional notes go in `docs/releases/X.Y.Z.md`.
 
 In **Actions → Release → Run workflow**, select `main`. Leave the version empty to use the manifests, or enter the matching `X.Y.Z` or `vX.Y.Z`. The default `check` validates the source, version and signing configuration without building. Choose `draft` to review the downloads before publishing in GitHub, or `publish` to go live after all checks pass. Pushing a tag does not start a release. An existing release or draft stops the workflow. Review it in Releases before retrying.
@@ -14,6 +16,8 @@ The workflow collects the Windows x64 installer (unsigned), Linux x86_64 archive
 - To include both macOS architectures, set `MACOS_CERTIFICATE_BASE64` (Developer ID Application certificate and private key exported as PKCS#12), `MACOS_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD` (app-specific password). Without all five secrets the workflow omits macOS. With them, signing and notarization must succeed for both DMG and ZIP packages.
 
 ## Ordinary updates
+
+Desktop clients through v0.2.5 require a `quiet-md-` file name in both the URL and the minisign trusted comment. The publisher keeps a separately signed copy under that name for the shared update manifest. New clients accept either prefix only when the URL and signed name match the same version and platform.
 
 `scripts/publish-downloads.sh <packages…>` uploads the GPUI build over SSH to `45.39.190.241:/srv/qingyu-downloads`, served at `https://download.qynotes.com/qingyu/`. The publisher writes signed packages under `v<version>/` and publishes `latest/update-<platform>.json` last. The app reads the manifest after launch and every 12 hours while automatic checks are on. It accepts packages from `https://download.qynotes.com/qingyu/` whose signature includes the exact package name and version.
 

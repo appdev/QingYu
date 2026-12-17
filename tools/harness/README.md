@@ -204,8 +204,8 @@ The report records each scenario's result and time in milliseconds. A failed sce
 
 ```sh
 cargo build --release && target/release/quiet_md --self-test "$(mktemp -d)/run"   # Development build
-scripts/self-test-macos.sh dist-release.*/quiet-md-<version>-macos-arm64.zip       # A package: unzipped into a path with spaces and CJK
-scripts/self-test-windows.ps1 -Installer quiet-md-<version>-windows-x64-setup.exe  # Installs silently, runs, uninstalls
+scripts/self-test-macos.sh dist-release.*/QingYu-<version>-macos-arm64.zip       # A package: unzipped into a path with spaces and CJK
+scripts/self-test-windows.ps1 -Installer QingYu-<version>-windows-x64-setup.exe  # Installs silently, runs, uninstalls
 ```
 
 CI runs the macOS script on both packages, with Intel under Rosetta. It runs the Windows script on the installer, installing into a temporary folder whose path contains spaces and CJK. Both jobs upload `self-test/` (reports, logs and screenshots, without the library) as `self-test-macos` / `self-test-windows`. For a release, run the macOS script on each signed, notarized zip from `scripts/release.sh` before uploading it. A package signed with a team identity must also pass `spctl` (Gatekeeper).

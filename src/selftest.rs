@@ -553,13 +553,13 @@ const UPDATE_VERSION: &str = "99.0.0";
 const UPDATE_PACKAGE: &[u8] = b"quiet.md self-test package\n";
 /// A throwaway minisign key (not the release key) and its signatures of
 /// `UPDATE_PACKAGE` under each platform's package name for `UPDATE_VERSION`.
-const UPDATE_KEY: &str = "RWSAXatwncDz4nQwcTTXRM1RbeEkn/+LQLg5kPbhNrWytmawPGQTB7ha";
-const UPDATE_SIG: &str = "RUSAXatwncDz4j6nKamMtjGoHaCy11n2Iv+Ny4fuFOFJDVqup2A7n8yKuJ6ZWJKR3hU/sTtSUyC9G3PqntbEdU3nIpsmkajAsQc=";
+const UPDATE_KEY: &str = "RWTZg0eEV6H9iVk4fQZrysUxzGpyuB0pzlF61WQnC84i7Idnbkv3GCcj";
+const UPDATE_SIG: &str = "RUTZg0eEV6H9ieXeLGLKH4hqn8BbP2FG7sxtwZEaZ+i3blHn16yRFklUDWcwyAb+2oiNTcCjY8++WezS7vluXQE7LSQpDS03Tgs=";
 const UPDATE_GLOBAL: &[(&str, &str)] = &[
-    ("quiet-md-99.0.0-macos-arm64.zip", "RTMt7kbuSwZqUNc9Aqh3hasvD8vHz6kLEzykSVnF4UVRAStTBZB8weX87n+yzsLCNLOtPJTwgwXyBdYDJZ4KAw=="),
-    ("quiet-md-99.0.0-macos-x86_64.zip", "GjUIl9SPa5CJmv6cvRiXilWjKyTGcuAnZYAXWa8MfH9bqWxESYu4/wa2f1qOSWZsKNNtrtsQ2r9VjL8PNk/LDg=="),
-    ("quiet-md-99.0.0-windows-x64-setup.exe", "eufYxDk9CukTSPEeaoeMcgVauDpJis4/2ef0MLOBi87Xm3sRvwu7GcaXTxR5p3yosrrcmwKSb/frX7ew37EPDg=="),
-    ("quiet-md-99.0.0-x86_64.AppImage", "bR7dVffRIGbO0y0RBIpHtFqnhlADJcZF8fBkpYc0atxmO3ZIkbTXxITZJhHa+im0vx9rq7z9IcEftZXzGAe+Bg=="),
+    ("QingYu-99.0.0-macos-arm64.zip", "hDUIAmdPYB5/4J9HE1dwLnk5TjC4+UI8me/VO7XuVV9D226pg5VpC6+AxzJgKWf19a+H4sHLDb12Ur8y36YVDQ=="),
+    ("QingYu-99.0.0-macos-x86_64.zip", "yVQDJoBJaYY0cphAS/tXK/knEpJrdoRsGPlytTEk+91XJzkeFay/wXLRkPmpTCv5l6k/0LbwMMS9vf5ze5KfAA=="),
+    ("QingYu-99.0.0-windows-x64-setup.exe", "ot2bd/TmlBBfjAaKv5qMShnjwe00srEm8+dDLvVxvrltcOKHGOCGcnAUszfzbqiswdxRERNKSzeV+BKj3zO7CA=="),
+    ("QingYu-99.0.0-x86_64.AppImage", "36utK/Cs+Ek76w8xHvSJd9+SA6Gf8bhwi3p3Rq7E+L4KGsKWLX3bnxX4TxidjOVnDor4Df0jxBKyYLZ93gorAw=="),
 ];
 
 fn update_signature(name: &str) -> Option<String> {
