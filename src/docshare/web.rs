@@ -426,7 +426,7 @@ impl Workspace {
                 .child(Field::new("share-author").focused(author.read(cx).is_focused(window)).child(div().flex_1().min_w_0().child(author.clone())))
                 .child(share_hint(byline))
                 .child(Button::ghost("share-allow-import").w_full().justify_between()
-                    .label(tr("允许他人导入", "Allow others to import")).child(Switch::new(*importable))
+                    .label(tr("允许他人导入", "Allow others to import")).child(Switch::new("share-web-importable", *importable))
                     .on_click(cx.listener(|w, _, _, cx| {
                         if let Some(panel) = &mut w.share_panel && let Some(Confirm::Publish { importable, .. }) = &mut panel.web.confirm { *importable = !*importable; }
                         cx.notify();

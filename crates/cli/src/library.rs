@@ -32,7 +32,7 @@ impl Session {
         let path = self.docs[i].path.clone();
         if let Some(spec) = arg(a, "version") {
             let v = self.version(&id, spec)?;
-            let lines = self.lib_of(&id)?.version_diff(&id, &v.name, None).map_err(|e| fail("io", format!("{e:#}")))?;
+            let lines = self.lib_of(&id)?.version_diff(&id, &v.name, None).map_err(crate::fail::Fail::from)?;
             return Ok(json!({ "path": path, "version": v.name, "time": date_ms(v.ms), "label": v.label, "diff": diff_lines(&lines) }));
         }
         // What the save after each version changed: from it to the next newer one (or now).
@@ -56,7 +56,7 @@ impl Session {
             self.pending.push(Pending::RestoreTable { id, version: v.name.clone() });
             return Ok(json!({ "path": self.docs[i].path, "restore": v.name, "time": date_ms(v.ms) }));
         }
-        let doc = self.lib_of(&id)?.version_document(&id, &v.name).map_err(|e| fail("io", format!("{e:#}")))?;
+        let doc = self.lib_of(&id)?.version_document(&id, &v.name).map_err(crate::fail::Fail::from)?;
         let d = &mut self.docs[i];
         if d.doc != doc { d.doc = doc; d.dirty = true; d.keep_version = true; }
         Ok(json!({ "path": d.path, "restore": v.name, "time": date_ms(v.ms) }))
@@ -399,7 +399,7 @@ pub(crate) fn import_file(store: &mut Store, top: &Path, path: &Path, parent: Op
             store.create_board_in(&stem, &board, parent)
         }
     };
-    made.map_err(|e| fail("io", format!("{}: {e:#}", path.display())))
+    made.map_err(|e| crate::fail::Fail::at(e, &path.display().to_string()))
 }
 
 /// A picture a block shows from outside the library (`src` an absolute path

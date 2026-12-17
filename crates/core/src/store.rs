@@ -80,6 +80,10 @@ pub struct Meta {
     /// 阅读模式, remembered per document like the page width.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reading: bool,
+    /// 锁定: not to be edited, renamed, moved or deleted until unlocked (`Store::lock_of`); a
+    /// folder's holds for everything in it. Its files carry the system's mark too (`vfs::lock_flag`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
     /// The 文档信息 row under the title.
     #[serde(default, skip_serializing_if = "InfoRow::is_default")]
     pub info: InfoRow,
@@ -228,7 +232,7 @@ impl Default for Meta {
         Self {
             folder: None, top_order: None, created: 0, modified: 0, pinned: false, pin_order: None, pinned_at: 0, folder_pinned: false, opened: 0,
             width: None, catalogue_closed: true,
-            parent: None, order: 0, starred: 0, reading: false,
+            parent: None, order: 0, starred: 0, reading: false, locked: false,
             info: InfoRow::default(), refs_hidden: false, kept: false, table_widths: vec![], table_nowrap: vec![], table_merges: vec![], table_merge_keys: vec![], folds: vec![], wraps: vec![], unwraps: vec![], code_captions: vec![],
             markdown: false, path: None, name: None, rel: String::new(), kind: DocKind::Doc, source: None, web_share: None,
         }
@@ -561,6 +565,8 @@ pub struct Store {
     /// An editor's save that found its file changed outside and merged the two
     /// (`save_editor_since`): the merged document, for the editor to take up.
     outside: std::cell::RefCell<HashMap<String, OutsideMerge>>,
+    /// `Local::marked` as last read or written here (`None`: not read yet).
+    marks: std::cell::RefCell<Option<std::collections::BTreeSet<String>>>,
     /// FORMAT 6: where this computer saw each page's file (`meta::Here`).
     here: meta::Here,
     /// FORMAT 6: the day's clean-up (`clean_meta`) is due: `Some(false)`
@@ -755,6 +761,9 @@ mod across;
 mod reid;
 #[path = "guide_import.rs"]
 mod guide_import;
+#[path = "lock.rs"]
+mod lock;
+pub use lock::{Locked, LockedBy};
 pub use across::Place;
 
 #[derive(Serialize, Deserialize)]
@@ -798,6 +807,8 @@ struct Attached {
     catalogue_closed: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     reading: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    locked: bool,
     #[serde(default, skip_serializing_if = "InfoRow::is_default")]
     info: InfoRow,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -831,13 +842,13 @@ type DiskIndex = BTreeMap<String, Attached>;
 impl Attached {
     fn of(id: &str, m: &Meta) -> Self {
         Attached { id: id.to_string(), created: m.created, modified: m.modified, pinned: m.pinned, starred: 0, pin_order: m.pin_order.clone(), pinned_at: m.pinned_at, folder_pinned: m.folder_pinned, order: m.order, top_order: m.top_order,
-            width: m.width, catalogue_closed: m.catalogue_closed, reading: m.reading, info: m.info, refs_hidden: m.refs_hidden, kept: m.kept, table_widths: m.table_widths.clone(), table_nowrap: m.table_nowrap.clone(), table_merges: m.table_merges.clone(), table_merge_keys: m.table_merge_keys.clone(), folds: m.folds.clone(), wraps: m.wraps.clone(), unwraps: m.unwraps.clone(), code_captions: m.code_captions.clone(), source: m.source.clone(), web_share: m.web_share.clone() }
+            width: m.width, catalogue_closed: m.catalogue_closed, reading: m.reading, locked: m.locked, info: m.info, refs_hidden: m.refs_hidden, kept: m.kept, table_widths: m.table_widths.clone(), table_nowrap: m.table_nowrap.clone(), table_merges: m.table_merges.clone(), table_merge_keys: m.table_merge_keys.clone(), folds: m.folds.clone(), wraps: m.wraps.clone(), unwraps: m.unwraps.clone(), code_captions: m.code_captions.clone(), source: m.source.clone(), web_share: m.web_share.clone() }
     }
     /// `starred` is read (`take_star`), and `of` writes it no more: saving drops it from the disk.
     fn meta(&self) -> Meta {
         Meta { created: self.created, modified: self.modified, pinned: self.pinned || self.starred > 0, pin_order: self.pin_order.clone(),
             pinned_at: if self.pinned_at > 0 || self.pinned { self.pinned_at } else { self.starred }, folder_pinned: self.folder_pinned, order: self.order, top_order: self.top_order,
-            width: self.width, catalogue_closed: self.catalogue_closed, reading: self.reading, info: self.info, refs_hidden: self.refs_hidden, kept: self.kept, table_widths: self.table_widths.clone(), table_nowrap: self.table_nowrap.clone(), table_merges: self.table_merges.clone(), table_merge_keys: self.table_merge_keys.clone(), folds: self.folds.clone(), wraps: self.wraps.clone(), unwraps: self.unwraps.clone(), code_captions: self.code_captions.clone(), source: self.source.clone(), web_share: self.web_share.clone(), ..Default::default() }
+            width: self.width, catalogue_closed: self.catalogue_closed, reading: self.reading, locked: self.locked, info: self.info, refs_hidden: self.refs_hidden, kept: self.kept, table_widths: self.table_widths.clone(), table_nowrap: self.table_nowrap.clone(), table_merges: self.table_merges.clone(), table_merge_keys: self.table_merge_keys.clone(), folds: self.folds.clone(), wraps: self.wraps.clone(), unwraps: self.unwraps.clone(), code_captions: self.code_captions.clone(), source: self.source.clone(), web_share: self.web_share.clone(), ..Default::default() }
     }
 }
 
@@ -851,6 +862,10 @@ struct Local {
     /// 本机文件: their paths are this computer's.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     files: BTreeMap<String, Meta>,
+    /// The pages whose files this computer last left with 锁定's mark (`Store::mark_locks`): what
+    /// tells a mark changed outside (the Finder's 已锁定, `chflags`) from a lock another device set.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    marked: std::collections::BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     quick_note_size: Option<[f32; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1961,7 +1976,7 @@ impl Store {
         let v5 = !flat && Self::format_at(&root) >= 5;
         let v6 = v5 && Self::format_at(&root) >= 6;
         let mut store = Store { file_changes: vec![], top_dir: root, index: HashMap::new(), foreign: DiskIndex::new(), trash, flat, warnings, migrated: None, loaded: Default::default(), written: Default::default(), copied: Default::default(), comment_seen: Default::default(), parsed: HashMap::new(), checked: HashMap::new(), inodes: Default::default(), inodes_due: Default::default(), writes: Default::default(), batch: Default::default(), view: Default::default(),
-            v5, me, clock: Default::default(), seen: Default::default(), merged: Default::default(), key: key.to_string(), place_by_hand: true, v6, seen_trash: Default::default(), purging: Default::default(), synced: Default::default(), tables_kept: Default::default(), name_later: Default::default(), outside: Default::default() , here: Default::default() , clean_due: None, v4_stars: Default::default() };
+            v5, me, clock: Default::default(), seen: Default::default(), merged: Default::default(), key: key.to_string(), place_by_hand: true, v6, seen_trash: Default::default(), purging: Default::default(), synced: Default::default(), tables_kept: Default::default(), name_later: Default::default(), outside: Default::default(), marks: Default::default() , here: Default::default() , clean_due: None, v4_stars: Default::default() };
         if flat {
             store.index = load_json(&base.join("index.json"), "文档索引", &mut store.warnings);
             store.index.retain(|id, _| safe_entry_id(id));
@@ -3561,6 +3576,8 @@ impl Store {
         let mut inodes: BTreeMap<String, crate::file_ids::Seen> = self.inodes.iter().filter(|(id, _)| self.index.get(*id).is_some_and(|m| !m.local())).map(|(k, v)| (k.clone(), v.clone())).collect();
         let mut ids: Vec<String> = self.index.iter().filter(|(_, m)| m.folder.is_none()).map(|(k, _)| k.clone()).collect();
         ids.sort();
+        // Each page's 锁定 mark as found (`mark_locks`).
+        let mut marks: Vec<(String, bool)> = vec![];
         if let Some(p) = progress { p.total.fetch_add(ids.len(), std::sync::atomic::Ordering::Relaxed); }
         for id in ids {
             if let Some(p) = progress { p.done.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
@@ -3576,6 +3593,7 @@ impl Store {
                 continue;
             }
             let md = crate::vfs::metadata(&p).ok();
+            if !m.local() && let Some(md) = &md { marks.push((id.clone(), crate::vfs::lock_flag_of(md))); }
             if !m.local() && let Some(f) = md.as_ref().and_then(|md| crate::file_ids::look(self.inodes.get(&id), &m.rel, &p, md)) { inodes.insert(id.clone(), f); }
             let stamp = md.as_ref().and_then(|m| Some((m.modified().ok()?, m.len())));
             let parsed = match self.parsed.get(&id).filter(|c| stamp == Some((c.0, c.1))) {
@@ -3611,6 +3629,9 @@ impl Store {
         }
         if inodes != self.inodes { self.inodes = inodes; self.inodes_due.set(true); }
         self.save_inodes();
+        if !found.partial {
+            for (id, on) in self.mark_locks(&marks, _lock.is_some()) { if let Some(e) = out.iter_mut().find(|e| e.id == id) { e.meta.locked = on; } }
+        }
         subdocs::mark_notes(&self.folder_notes(), &mut out);
         let seen: HashSet<&str> = out.iter().map(|e| e.id.as_str()).collect();
         self.parsed.retain(|id, _| seen.contains(id.as_str()));
@@ -3824,6 +3845,12 @@ impl Store {
     /// changed outside), as a version first: `force`, whatever the interval; the same text as
     /// the newest adds nothing. Best-effort, as every snapshot. `budget`: the library's history
     /// is put back under its budget now, else by the caller once after many (`versions::fit_budget`).
+    /// `previous`, the text of `id` that a sync is about to write over (another device's change taken
+    /// in, or a clash the other side kept), as a version first: what the desktop's sync does in the
+    /// engine (`objects::before_sync`), for a client that writes the synced files itself (the web's
+    /// library worker, before it seeds them). As every snapshot: only with 本机版本历史 on.
+    pub fn keep_replaced(&self, id: &str, previous: &str) { self.keep_version(id, previous, true, true) }
+
     pub(crate) fn keep_version(&self, id: &str, previous: &str, force: bool, budget: bool) {
         // As a save keeps them: not a 本机文件's, a 数据表 its own way.
         if self.index.get(id).is_none_or(Meta::local) || self.kind(id) == DocKind::Table || self.is_read_only_file(id) { return }
@@ -3885,6 +3912,7 @@ impl Store {
     pub fn save_editor_since(&mut self, id: &str, doc: &Document, since: Option<web_time::SystemTime>) -> Result<Meta> {
         let _ = since;
         let _lock = self.begin_write()?;
+        self.ensure_unlocked(id)?;
         // an agent's save is remembered by file, so a page open in Quiet names who changed it (`outside_author`)
         #[cfg(not(target_family = "wasm"))]
         if crate::provenance::actor().kind.is_agent() && let Some(rel) = self.index.get(id).map(|m| m.rel.clone()) {
@@ -3969,6 +3997,7 @@ impl Store {
     pub fn follow_name(&mut self, id: &str, title: &str) -> Result<()> {
         let _lock = self.begin_write()?;
         anyhow::ensure!(self.index.contains_key(id), "文档不存在");
+        self.ensure_unlocked(id)?;
         let title = if self.named_by_file(id) { title.trim().to_string() } else { self.load(id)?.title.text.trim().to_string() };
         if title.is_empty() { return Ok(()); }
         self.follow_title(id, &title, true)
@@ -3996,6 +4025,7 @@ impl Store {
     /// `save_now`, a new id going into folder `parent`.
     fn save_in(&mut self, id: &str, doc: &Document, parent: Option<&str>) -> Result<Meta> {
         let new = !self.index.contains_key(id);
+        if !new { self.ensure_unlocked(id)?; }
         if new { self.register_document(id, &doc.title.text, parent); }
         let r = self.write_doc(id, doc);
         if r.is_err() && new { self.index.remove(id); }
@@ -4263,6 +4293,7 @@ impl Store {
     /// `edit` leaves the text as it is.
     pub fn rewrite_text(&mut self, id: &str, edit: impl FnOnce(&str) -> Option<String>) -> Result<bool> {
         if self.index.get(id).is_none_or(|m| m.folder.is_some()) { anyhow::bail!("no page {id}") }
+        self.ensure_unlocked(id)?;
         let path = self.path(id);
         let text = crate::vfs::read_to_string(&path)?;
         let Some(out) = edit(&text).filter(|o| *o != text) else { return Ok(false) };
@@ -4326,6 +4357,9 @@ impl Store {
     /// deletion takes it along (`None`: deleted itself). A folder takes what
     /// is in it along (deleting those afterwards does nothing more).
     pub fn delete(&mut self, id: &str, root: Option<&str>) -> Result<()> {
+        // Told as itself, not a warning: the window and the CLI say it as 已锁定.
+        self.ensure_unlocked(id)?;
+        self.ensure_none_locked_in(id)?;
         let before = self.warnings.len();
         let (_, r) = self.delete_many(&[(id.to_string(), root.map(str::to_string))]);
         // One page: what went wrong is the error, not a warning.
@@ -4358,6 +4392,8 @@ impl Store {
                 continue;
             }
             if !self.index.contains_key(id) { self.warnings.push("文档或文件夹不存在".into()); continue; }
+            // Locked, or a folder holding something locked: stays, as one that can't go does.
+            if let Err(e) = self.ensure_unlocked(id).and_then(|()| self.ensure_none_locked_in(id)) { self.warnings.push(e.to_string()); continue; }
             let ride = root.clone().unwrap_or_else(|| id.clone());
             let mut group = vec![];
             if self.index[id].folder.is_some() && !self.flat {
@@ -5019,6 +5055,7 @@ impl Store {
         // A folder with a 正文 is renamed through it, so the two keep one name.
         if let Some(note) = self.note_of(id) { return self.rename(&note, title); }
         let _lock = self.begin_write()?;
+        self.ensure_unlocked(id)?;
         let before = self.file_state(id);
         if self.index.get(id).is_some_and(|m| m.folder.is_some() || m.named_by_file()) {
             // A Markdown file or a 画板 is left as it is: only its name changes.
@@ -5050,6 +5087,7 @@ impl Store {
     pub fn convert(&mut self, id: &str, markdown: bool) -> Result<()> {
         let _lock = self.begin_write()?;
         let m = self.index.get(id).cloned().ok_or_else(|| anyhow::anyhow!("文档不存在"))?;
+        self.ensure_unlocked(id)?;
         anyhow::ensure!(!self.flat && m.folder.is_none() && m.kind.is_doc() && !m.local() && !m.rel.is_empty() && !m.read_only_file(), "这篇文档不能转换格式");
         if m.markdown == markdown { return Ok(()); }
         // A folder's 正文 is DocxXML (`subdocs::note_shape`): as Markdown it would be a page of its own.
@@ -5356,6 +5394,19 @@ mod tests {
         s.remember_scroll(&id, None);
         drop(s);
         assert_eq!(lib.open().scroll_top(&id), None);
+    }
+
+    #[test]
+    fn what_a_sync_replaces_is_kept_as_a_version() {
+        let lib = Lib::new("keep-replaced");
+        let mut s = lib.open();
+        let id = s.create_from(&doc_with("first", "mine")).unwrap();
+        let before = s.versions(&id).len();
+        let mine = String::from_utf8(crate::vfs::read(s.path(&id)).unwrap()).unwrap();
+        s.keep_replaced(&id, &mine);
+        let v = s.versions(&id);
+        assert_eq!(v.len(), before + 1);
+        assert!(s.version_text(&id, &v[0].name).unwrap().contains("mine"));
     }
 
     #[test]
@@ -9033,7 +9084,7 @@ mod tests {
         let index = crate::vfs::read(trash.join("index.json")).unwrap();
         crate::vfs::rename(&trash, lib.0.join(".quiet/trash-away")).unwrap();
         crate::vfs::write(&trash, b"").unwrap();
-        let mut s = Store { file_changes: vec![], top_dir: lib.0.to_path_buf(), index: HashMap::new(), foreign: DiskIndex::new(), flat: false, migrated: None, trash: serde_json::from_slice(&index).unwrap(), warnings: vec![], loaded: Default::default(), written: Default::default(), copied: Default::default(), comment_seen: Default::default(), parsed: HashMap::new(), checked: HashMap::new(), inodes: Default::default(), inodes_due: Default::default(), writes: Default::default(), batch: Default::default(), view: Default::default(), v5: false, me: device(), clock: Default::default(), seen: Default::default(), merged: Default::default(), key: library_key(&lib.0), place_by_hand: true, v6: false, seen_trash: Default::default(), purging: Default::default(), synced: Default::default(), tables_kept: Default::default(), name_later: Default::default(), outside: Default::default() , here: Default::default() , clean_due: None, v4_stars: Default::default() };
+        let mut s = Store { file_changes: vec![], top_dir: lib.0.to_path_buf(), index: HashMap::new(), foreign: DiskIndex::new(), flat: false, migrated: None, trash: serde_json::from_slice(&index).unwrap(), warnings: vec![], loaded: Default::default(), written: Default::default(), copied: Default::default(), comment_seen: Default::default(), parsed: HashMap::new(), checked: HashMap::new(), inodes: Default::default(), inodes_due: Default::default(), writes: Default::default(), batch: Default::default(), view: Default::default(), v5: false, me: device(), clock: Default::default(), seen: Default::default(), merged: Default::default(), key: library_key(&lib.0), place_by_hand: true, v6: false, seen_trash: Default::default(), purging: Default::default(), synced: Default::default(), tables_kept: Default::default(), name_later: Default::default(), outside: Default::default(), marks: Default::default() , here: Default::default() , clean_due: None, v4_stars: Default::default() };
         assert_eq!(s.list_trash().len(), 1);
         assert_eq!(s.trash.len(), 1);
     }

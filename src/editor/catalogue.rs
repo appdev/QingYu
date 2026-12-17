@@ -68,6 +68,18 @@ pub struct PageLayout {
     pub cat: CatMode,
     /// The outline sits in the right margin (外观 › 文档大纲 右侧).
     pub right: bool,
+    /// 评论's column, included in `mr` (`update_catalogue`); 0 without it.
+    pub column: f32,
+}
+
+/// How far a wide page-level table may reach past the text column on each side (`Editor::bleed`).
+/// `column`: 评论's column, which `update_catalogue` adds to `l.mr` but which the table must not
+/// run under: it did, so with the column open a wide table's last column sat behind it and its
+/// scroller never brought it out (user report, 2026-12-16).
+pub fn bleed(l: &PageLayout, column: f32) -> (f32, f32) {
+    let outline = match l.cat { CatMode::Pinned(u) => u.min(RESPONSE_MAX), _ => 0. };
+    let (left, right) = if l.right { (0., outline) } else { (outline, 0.) };
+    ((l.ml - PAD - left).max(0.), (l.mr - column - PAD - right).max(0.))
 }
 
 /// `cat`: the outline's measured width, `None` when there's none to show.
@@ -81,11 +93,11 @@ pub fn page_layout(o: f32, max: Option<f32>, cat: Option<f32>, pinned: bool, rig
     // usual side margin. The outline opens from the top bar's button instead, floating over the text.
     if crate::theme::compact(o) {
         let mode = if cat.is_some() && pinned { CatMode::Forced } else { CatMode::None };
-        return PageLayout { ml: COMPACT_PAD, mr: COMPACT_PAD, content: o - 2. * COMPACT_PAD, cat: mode, right };
+        return PageLayout { ml: COMPACT_PAD, mr: COMPACT_PAD, content: o - 2. * COMPACT_PAD, cat: mode, right, column: 0. };
     }
     let centered = |cat| {
         let m = max.map_or(PAD, |w| ((o - w) / 2.).max(PAD));
-        PageLayout { ml: m, mr: m, content: o - 2. * m, cat, right }
+        PageLayout { ml: m, mr: m, content: o - 2. * m, cat, right, column: 0. }
     };
     let Some(w) = cat else { return centered(CatMode::None) };
     if !pinned {
@@ -94,7 +106,7 @@ pub fn page_layout(o: f32, max: Option<f32>, cat: Option<f32>, pinned: bool, rig
     match max {
         None if o - w - GAP - PAD >= EDITOR_MIN => {
             let (ml, mr) = if right { (PAD, w + GAP) } else { (w + GAP, PAD) };
-            PageLayout { ml, mr, content: o - w - GAP - PAD, cat: CatMode::Pinned(w), right }
+            PageLayout { ml, mr, content: o - w - GAP - PAD, cat: CatMode::Pinned(w), right, column: 0. }
         }
         // what is left starts PAD short of GAP past the outline: the column's own margin makes up the rest
         Some(max) if o - (w + GAP - PAD) - 2. * PAD >= max.min(EDITOR_MIN) => {
@@ -103,7 +115,7 @@ pub fn page_layout(o: f32, max: Option<f32>, cat: Option<f32>, pinned: bool, rig
             let content = max.min(room - 2. * PAD);
             let near = start + (room - content) / 2.;
             let (ml, mr) = if right { (o - near - content, near) } else { (near, o - near - content) };
-            PageLayout { ml, mr, content, cat: CatMode::Pinned(w), right }
+            PageLayout { ml, mr, content, cat: CatMode::Pinned(w), right, column: 0. }
         }
         _ => centered(CatMode::Forced),
     }
@@ -358,11 +370,9 @@ impl Editor {
 
     /// How far a wide page-level table may reach past the text column on
     /// each side: to the page's minimum margin, as in Feishu, but not over
-    /// a pinned catalogue (nor nearer to it than that margin).
+    /// a pinned catalogue (nor nearer to it than that margin), nor under 评论's column.
     pub(super) fn bleed(&self) -> (f32, f32) {
-        let outline = match self.layout.cat { CatMode::Pinned(u) => u.min(RESPONSE_MAX), _ => 0. };
-        let (l, r) = if self.layout.right { (0., outline) } else { (outline, 0.) };
-        ((self.layout.ml - PAD - l).max(0.), (self.layout.mr - PAD - r).max(0.))
+        bleed(&self.layout, self.layout.column)
     }
 
     /// Recomputes the outline and the page margins for this frame.
@@ -393,6 +403,7 @@ impl Editor {
         let pinned = if crate::theme::compact(o) { self.cat_float } else { self.cat_pinned };
         self.layout = page_layout(o, self.column_max(), shown.then_some(self.cat_width.1), pinned, p.outline_right && column == 0.);
         self.layout.mr += column;
+        self.layout.column = column;
     }
 
     /// The outline's width with every row whole (semibold, as the current row
@@ -870,8 +881,25 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
-    use super::{CAT_MIN, CatMode, EDITOR_MIN, GAP, PAD, UNFOLD, cat_width, entries, page_layout};
+    use super::{CAT_MIN, CatMode, EDITOR_MIN, GAP, PAD, UNFOLD, bleed, cat_width, entries, page_layout};
     use crate::model::*;
+
+    #[test]
+    fn a_table_bleeds_into_the_margin_but_not_under_the_comment_column() {
+        let column = 300.;
+        // as update_catalogue lays out a wide pane with 评论's column open: the page in what is left
+        let mut l = page_layout(1400. - column, Some(720.), None, false, false);
+        let open = l.mr;
+        l.mr += column;
+        let (left, right) = bleed(&l, column);
+        assert_eq!(right, (open - PAD).max(0.));
+        assert_eq!(left, (l.ml - PAD).max(0.));
+        // the table's right edge stays left of the column
+        assert!(l.ml + l.content + right <= 1400. - column);
+        // and without the column, the whole margin as before
+        let l = page_layout(1400., Some(720.), None, false, false);
+        assert_eq!(bleed(&l, 0.).1, (l.mr - PAD).max(0.));
+    }
 
     #[test]
     fn outline_labels_keep_inline_formulas() {

@@ -3827,9 +3827,42 @@ impl Core {
         self.typing.md_shortcuts && self.markdown_block_trigger(false)
     }
 
-    /// Called on Enter before splitting ("```lang" + Enter makes a code block).
+    /// Called on Enter before splitting ("```lang" + Enter makes a code block,
+    /// "$$" + Enter makes a display equation).
     pub fn markdown_enter_shortcut(&mut self) -> bool {
-        self.typing.md_shortcuts && (self.markdown_divider() || self.markdown_block_trigger(true))
+        self.typing.md_shortcuts
+            && (self.markdown_divider() || self.markdown_display_equation().is_some() || self.markdown_block_trigger(true))
+    }
+
+    /// A paragraph of only `$$` + Enter becomes a centred display equation
+    /// (one undo step, so ⌘Z restores `$$`); returns the equation's position.
+    pub fn markdown_display_equation(&mut self) -> Option<Pos> {
+        let p = self.sel.head;
+        if !self.typing.md_shortcuts
+            || !self.sel.is_collapsed()
+            || !self.markdown_enabled(p.block)
+            || self.is_in_table(p.block)
+            || self.parent_kind_is(p.block, |k| matches!(k, BlockKind::Callout { .. }))
+        {
+            return None;
+        }
+        let text = &self.text_of(p.block)?.text;
+        if text != "$$" || p.offset != text.len() {
+            return None;
+        }
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        self.turn_one(p.block, BlockKind::Text);
+        let mut ins = RichText::default();
+        ins.push(EQUATION, Marks { inline: Some(crate::docxml::to_inline(InlineKind::Equation(String::new()))), ..Marks::default() });
+        if let Some(b) = self.block_mut(p.block) {
+            b.text = ins;
+            b.align = Align::Center;
+        }
+        self.normalize();
+        let eq = Pos::new(p.block, 0);
+        self.sel = Selection::caret(Pos::new(p.block, EQUATION.len()));
+        Some(eq)
     }
 
     fn markdown_block_trigger(&mut self, enter: bool) -> bool {
@@ -6137,6 +6170,71 @@ mod tests {
         c.sel = Selection::caret(Pos::new(id(&c, 1), 0));
         typed(&mut c, "[x] ");
         assert!(xml(&c).contains("<p>[x] </p>"), "{}", xml(&c));
+    }
+
+    #[test]
+    fn markdown_display_equation_trigger() {
+        // `$$` + Enter on an empty paragraph becomes a centred display equation.
+        let mut c = doc("<title>T</title><p></p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 0));
+        typed(&mut c, "$$");
+        let p = c.markdown_display_equation().expect("triggers on $$");
+        assert_eq!(p, Pos::new(b, 0));
+        assert_eq!(c.sel, Selection::caret(Pos::new(b, EQUATION.len())));
+        assert_eq!(c.equation_source(p).as_deref(), Some(""));
+        assert_eq!(c.block(b).unwrap().align, Align::Center);
+        assert_eq!(c.block(b).unwrap().kind, BlockKind::Text);
+        // Undo restores the literal `$$` paragraph and its alignment.
+        assert!(c.undo());
+        assert_eq!(xml(&c), "<title>T</title>\n<p>$$</p>\n");
+        assert_eq!(c.block(b).unwrap().align, Align::Left);
+        // Also triggered via `markdown_enter_shortcut`, then edited and round-tripped.
+        assert!(c.markdown_enter_shortcut());
+        c.set_equation_source(Pos::new(b, 0), "E = mc^2");
+        let out_xml = xml(&c);
+        assert_eq!(out_xml, "<title>T</title>\n<p align=\"center\"><latex>E = mc^2</latex></p>\n");
+        let reparsed_xml = crate::docxml::parse(&out_xml).unwrap();
+        assert_eq!(crate::docxml::serialize(&reparsed_xml), out_xml);
+        let md = crate::markdown::write_file(&c.doc, "", None);
+        assert_eq!(md, "$$\nE = mc^2\n$$\n");
+        let from_md = crate::markdown::parse_file(&md, "T", None);
+        assert_eq!(crate::markdown::write_file(&from_md, "", None), md);
+        assert_eq!(crate::docxml::serialize(&from_md), out_xml);
+    }
+
+    #[test]
+    fn markdown_display_equation_guards() {
+        // Code block: `$$` + Enter must not trigger.
+        let mut c = doc("<title>T</title><pre lang=\"rust\">$$</pre>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 2));
+        assert_eq!(c.markdown_display_equation(), None);
+        assert!(!c.markdown_enter_shortcut());
+        assert_eq!(c.text_of(b).unwrap().text, "$$");
+        // Table cell: must not trigger.
+        let mut c = doc("<title>T</title><table><tr><td><p>$$</p></td></tr></table>");
+        let cell = c.units().into_iter().find(|u| u.id != TITLE).unwrap().id;
+        c.sel = Selection::caret(Pos::new(cell, 2));
+        assert_eq!(c.markdown_display_equation(), None);
+        assert!(!c.markdown_enter_shortcut());
+        // Callout: must not trigger.
+        let mut c = doc("<title>T</title><callout><p>$$</p></callout>");
+        let inside = c.units().into_iter().find(|u| u.id != TITLE).unwrap().id;
+        c.sel = Selection::caret(Pos::new(inside, 2));
+        assert_eq!(c.markdown_display_equation(), None);
+        assert!(!c.markdown_enter_shortcut());
+        // Non-empty paragraph (extra text before or after `$$`): must not trigger.
+        for (src, off) in [("<title>T</title><p>$$x</p>", 2), ("<title>T</title><p>x$$</p>", 3)] {
+            let mut c = doc(src);
+            c.sel = Selection::caret(Pos::new(id(&c, 1), off));
+            assert_eq!(c.markdown_display_equation(), None, "{src}");
+        }
+        // Disabled when md_shortcuts is off.
+        let mut c = doc("<title>T</title><p>$$</p>");
+        c.typing.md_shortcuts = false;
+        c.sel = Selection::caret(Pos::new(id(&c, 1), 2));
+        assert_eq!(c.markdown_display_equation(), None);
     }
 
     #[test]

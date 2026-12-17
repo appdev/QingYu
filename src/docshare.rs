@@ -160,7 +160,7 @@ impl Workspace {
                 if w.web_share_confirmation_open(cx) { return; }
                 if !bounds.contains(&ev.position) { w.close_doc_share(cx); }
             }))
-            .child(share_tabs().named("share-tabs").children(tabs.map(|(tab, id, label)| {
+            .child(share_tabs("share-tabs").children(tabs.map(|(tab, id, label)| {
                 share_segment(id, label).selected(p.tab == tab).on_click(cx.listener(move |w, _, _window, cx| {
                     let Some(p) = &mut w.share_panel else { return };
                     p.tab = tab;
@@ -221,13 +221,9 @@ fn share_hint(text: impl Into<SharedString>) -> Div {
 
 fn share_divider() -> Div { div().w_full().h(px(0.5)).flex_none().bg(color::border()) }
 
-fn share_tabs() -> Segmented {
-    Segmented::new().h(px(28.)).p(px(2.)).rounded_full().bg(crate::design::alpha(color::foreground(), 0.09))
-}
+fn share_tabs(id: &'static str) -> Segmented { Segmented::new(id) }
 
-fn share_segment(id: &'static str, label: &'static str) -> Segment {
-    Segment::new(id, label).h(px(24.)).rounded_full().font_weight(FontWeight::MEDIUM)
-}
+fn share_segment(id: &'static str, label: &'static str) -> Segment { Segment::new(id, label) }
 
 #[cfg(not(target_family = "wasm"))]
 fn share_secondary(id: &'static str) -> Button {

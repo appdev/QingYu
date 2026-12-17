@@ -383,7 +383,7 @@ fn footer(signed_in: bool, on: &OnAct) -> Div {
 fn sync_tabs(on: &OnAct, selected: crate::qingyu::ui::SyncTab) -> Div {
     use crate::design::{Segment, Segmented};
     use crate::qingyu::ui::SyncTab;
-    div().w_full().flex().justify_center().child(Segmented::new().named("sync-server")
+    div().w_full().flex().justify_center().child(Segmented::new("sync-server")
         .child(Segment::new(("sync-server", 0usize), tr("轻羽云", "QingYu Cloud")).selected(selected == SyncTab::QingYu).on_click(send(on, Act::UseQingYu)))
         .child(Segment::new(("sync-server", 1usize), tr("自定义 S3 服务器", "Custom S3 Server")).selected(selected == SyncTab::CustomS3).on_click(send(on, Act::UseS3))))
 }

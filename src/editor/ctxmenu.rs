@@ -20,8 +20,8 @@ use crate::design::menu::{PAD as MENU_PAD_Y, ROW_H as MENU_ROW_H, SEP_H};
 use crate::design::{MenuItem, Popover};
 use gpui::{prelude::FluentBuilder, *};
 
-/// How far a submenu sits right of its menu.
-const SUB_DX: f32 = 4.;
+/// How far a submenu sits right of its menu: off its row's edge (shadcn's `sideOffset=0`).
+const SUB_DX: f32 = crate::design::menu::SUB_GAP;
 
 /// The menu being built: rows and group rules, one child at a time.
 struct Panel {
@@ -53,10 +53,10 @@ fn sub_menu(id: &'static str) -> Popover {
     Popover::new(id).menu().submenu().w(px(MENU_W))
 }
 
-/// `sub` beside the main menu, its top at `top`: on the right, or on the left when the right
-/// has no room (Radix's collision handling, `design::beside`).
+/// `sub` beside the main menu by its row whose top is `top`: its own top `SUB_RISE` above it
+/// (`alignOffset=-3`), on the right, or on the left when the right has no room (`design::beside`).
 fn hang_sub(top: f32, sub: Popover) -> AnyElement {
-    crate::design::beside_in(MENU_W, top, SUB_DX, sub)
+    crate::design::beside_in(MENU_W, top - crate::design::menu::SUB_RISE, SUB_DX, sub)
 }
 
 fn item(id: impl Into<ElementId>, icon_name: &str, label: impl Into<SharedString>) -> MenuItem {
@@ -185,6 +185,8 @@ impl Editor {
     /// The right-click menu at `pos` (page coordinates).
     pub(super) fn ctx_menu(&self, pos: Point<Pixels>, kind: CtxKind, sub: Option<CtxSub>, cx: &mut Context<Self>) -> Option<AnyElement> {
         let mut p = Panel::new();
+        // a ContextMenu is modal (Base UI): a press outside only closes it
+        p.div = p.div.modal(super::view::on_editor(cx, |e, cx| { e.menu = None; cx.notify(); }));
         // The caret menu's rows, top down: 粘贴 / 粘贴为纯文本 / 全选, a rule,
         // 插入, a rule, 转换为, 对齐, 上移块, 下移块. Each submenu hangs at its
         // own row, so these follow the same constants the panel is built from.
@@ -362,7 +364,8 @@ impl Editor {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(p.div)
             .children(sub_el);
-        Some(at(pos, Anchor::TopLeft, el))
+        // `ContextMenuContent`: 4 below the pointer
+        Some(at(crate::design::menu::at_pointer(pos), Anchor::TopLeft, el))
     }
 }
 

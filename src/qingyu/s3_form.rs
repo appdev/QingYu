@@ -2,7 +2,7 @@ use super::{QingYu, SyncBackend, SyncPhase, View, runtime, ui::{SyncTab, qy_text
 #[cfg(mobile)]
 use super::ui::QingYuDialog;
 use crate::app::Workspace;
-use crate::design::{Button, ButtonSize, Card, Field, Item, Notice, Switch, color, geo};
+use crate::design::{Button, ButtonSize, Card, Field, FieldGroup, Item, Label, Notice, Switch, geo};
 use crate::input::TextField;
 use crate::settings::{diagnostic, tr};
 use crate::ui::TipExt;
@@ -40,8 +40,8 @@ impl S3Form {
 
     pub(super) fn render(&self, v: &View, window: &Window, cx: &mut Context<Workspace>) -> Div {
         let field = |id: &'static str, label: &'static str, input: &Entity<TextField>, password: bool| {
-            div().w_full().flex().flex_col().gap(px(4.))
-                .child(div().text_color(color::muted_foreground()).child(label))
+            div().w_full().flex().flex_col().gap(px(geo().label_gap))
+                .child(Label::new(label))
                 .child(Field::new(id).focused(input.read(cx).is_focused(window)).relative()
                     .children(crate::devtools::anchor_probe(id)).child(div().flex_1().min_w_0().child(input.clone()))
                     .when(password, |field| {
@@ -56,7 +56,7 @@ impl S3Form {
                             })))
                     }))
         };
-        div().w_full().flex().flex_col().gap(px(12.))
+        div().w_full().child(FieldGroup::new().nested()
             .child(field("qy-s3-endpoint", tr("服务地址", "Endpoint"), &self.endpoint, false))
             .when(self.endpoint.read(cx).text.trim_start().starts_with("http://"), |d| d.child(Notice::new(tr(
                 "HTTP 仅用于局域网，连接未加密。", "HTTP is for local networks. The connection is unencrypted.")).plain()))
@@ -66,14 +66,14 @@ impl S3Form {
             .child(field("qy-s3-access", tr("访问密钥 ID", "Access Key ID"), &self.access, true))
             .child(field("qy-s3-secret", tr("访问密钥", "Secret Access Key"), &self.secret, true))
             .child(div().id("qy-s3-path-style").h(px(44.)).flex().items_center().justify_between().child(tr("路径样式寻址", "Path-style addressing"))
-                .child(Switch::new(self.path_style).keyed("qy-s3-path-switch"))
+                .child(Switch::new("qy-s3-path-switch", self.path_style))
                 .on_click(cx.listener(|w, _, _, cx| {
                     if let Some(form) = w.s3_form_mut() { form.path_style = !form.path_style; cx.notify(); }
                 })))
             .children(self.error.clone().or(v.error.clone()).map(Notice::new))
             .child(Button::primary("qy-s3-connect").label(if v.busy { tr("正在连接…", "Connecting…") } else { tr("连接", "Connect") })
                 .disabled(v.busy || !v.ready).relative().children(crate::devtools::anchor_probe("qy-s3-connect"))
-                .on_click(cx.listener(|w, _, window, cx| { window.blur(cx); w.qy_submit_s3(cx); })))
+                .on_click(cx.listener(|w, _, window, cx| { window.blur(cx); w.qy_submit_s3(cx); }))))
     }
 }
 

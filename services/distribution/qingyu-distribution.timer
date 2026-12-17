@@ -1,9 +1,0 @@
-[Unit]
-Description=Collect QingYu distribution statistics daily
-
-[Timer]
-OnCalendar=*-*-* 00:30:00 UTC
-Persistent=true
-
-[Install]
-WantedBy=timers.target

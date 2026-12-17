@@ -46,6 +46,8 @@ pub enum EditorEvent {
     HideRefs,
     /// Switch to 阅读模式 (true) / 编辑模式 (false), e.g. "E" while reading.
     Mode(bool),
+    /// The 已锁定 reminder's 解锁 (lock_ui.rs).
+    Unlock,
     /// 选择要展示的文档信息 / 隐藏文档信息 changed the info row.
     Info(crate::store::InfoRow),
     /// A 创建副本 button was clicked.
@@ -408,6 +410,9 @@ pub struct Editor {
     /// 版本历史 preview: this snapshot is not the live document. Only the
     /// hint text differs from 阅读模式.
     pub preview: bool,
+    /// 锁定 (lock_ui.rs): the page is locked, so read-only whatever the mode; its board stays in
+    /// view mode, a 数据库 file's table takes no edits, and the reminder offers 解锁.
+    pub locked: bool,
     /// The 版本历史 drawer is open: Esc closes it (the window's capture
     /// handler never sees Esc — the editor's key binding takes it first).
     pub history_drawer: bool,
@@ -735,6 +740,7 @@ impl Editor {
             doc_id: String::new(),
             ro_doc: None,
             preview: false,
+            locked: false,
             history_drawer: false,
             diff_marks: None,
             cloud_bars: vec![],
@@ -2308,6 +2314,11 @@ impl Editor {
             self.core.break_coalescing();
         } else {
             self.sync_typing();
+            if let Some(p) = self.core.markdown_display_equation() {
+                self.vim.note_inserted_key(fdl_core::editor::vim::InsertKey::Enter);
+                self.changed(window, cx);
+                return self.open_equation_editor(p, window, cx);
+            }
             if !self.core.markdown_enter_shortcut() { self.core.enter(); }
             self.vim.note_inserted_key(fdl_core::editor::vim::InsertKey::Enter);
         }
@@ -4011,6 +4022,13 @@ fn guard<A: Action, F: Fn(&mut Editor, &A, &mut Window, &mut Context<Editor>) + 
 }
 
 impl Editor { pub(crate) fn refresh_theme(&mut self) { self.items_key = None; self.menu = None; } }
+
+/// `f` on this editor, for what a component calls without a view at hand (a modal menu's `close`:
+/// `Popover::modal`).
+pub(crate) fn on_editor(cx: &Context<Editor>, f: impl Fn(&mut Editor, &mut Context<Editor>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
+    let ed = cx.entity().downgrade();
+    move |_, cx| { let _ = ed.update(cx, |e, cx| f(e, cx)); }
+}
 
 /// A blank `.sqlite` in the library's assets for a new 数据库 block; its path relative to the library.
 #[cfg(any(not(target_family = "wasm"), feature = "web-library"))]

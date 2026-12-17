@@ -131,7 +131,8 @@ impl Workspace {
             .label(crate::localized_count!(days, "{} 天后自动删除", "Delete after {} day", "Delete after {} days", days)).icon_end("chevron-down")
             .relative().child(self.folder_page.track("trash-days"))
             .on_mouse_down(MouseButton::Left, cx.listener(move |w, _, _, cx| { cx.stop_propagation(); w.trash_menu = None; w.trash_days_menu = !open; cx.notify(); }))
-            .on_click(crate::design::focus::keyboard_click(cx.listener(move |w, _, _, cx| { w.trash_menu = None; w.trash_days_menu = !open; cx.notify(); })));
+            .on_click(crate::design::focus::keyboard_click(cx.listener(move |w, _, _, cx| { w.trash_menu = None; w.trash_days_menu = !open; cx.notify(); })))
+            .on_key_down(crate::design::menu::arrows_open(cx.listener(|w, _, _, cx| { w.trash_menu = None; w.trash_days_menu = true; cx.notify(); })));
         let header = page_header(self, "回收站", 26., cx).child(auto).children(empty).child(
             crate::ui::header_icon("trash-search", "search").has_popup()
                 .tip_label(crate::shortcuts::keys(crate::settings::text("搜索(⌘ + J)")).into(), crate::ui::TipSide::Below)
@@ -207,7 +208,7 @@ impl Workspace {
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                            w.trash_menu = Some((id2.clone(), ev.position, Anchor::TopLeft));
+                            w.trash_menu = Some((id2.clone(), crate::design::menu::at_pointer(ev.position), Anchor::TopLeft));
                             cx.notify();
                         }),
                     )
@@ -864,7 +865,10 @@ impl Workspace {
                             .items_center()
                             .gap(px(8.))
                             .cursor_control()
-                            .on_click(cx.listener(|w, _, _, cx| {
+                            .child(Checkbox::new(on))
+                            .child(ui_text(match c { Confirm::OpenApp { scheme, .. } => crate::localized_format!("始终允许 {}: 链接", "Always allow {}: links", scheme).into(), _ => SharedString::from(crate::settings::text("不再提示")) })), 6.)
+                            // a checkbox: space ticks it, ↩ answers the dialog
+                            .space_only().on_click(cx.listener(|w, _, _, cx| {
                                 match &mut w.confirm {
                                     Some(Confirm::Refs { no_ask, .. }) => *no_ask = !*no_ask,
                                     Some(Confirm::OpenApp { always, .. }) => *always = !*always,
@@ -872,8 +876,6 @@ impl Workspace {
                                 }
                                 cx.notify();
                             }))
-                            .child(Checkbox::new(on))
-                            .child(ui_text(match c { Confirm::OpenApp { scheme, .. } => crate::localized_format!("始终允许 {}: 链接", "Always allow {}: links", scheme).into(), _ => SharedString::from(crate::settings::text("不再提示")) })), 6.)
                     })))
                     .child(Button::outline("confirm-cancel").label(if matches!(c, Confirm::Migrate(_)) { crate::settings::tr("稍后", "Later") } else { crate::settings::text("取消") }).when(danger, |b| b.autofocus()).on_click(cx.listener(|w, _, _, cx| {
                         // 稍后 asks again in a week, not at every launch.

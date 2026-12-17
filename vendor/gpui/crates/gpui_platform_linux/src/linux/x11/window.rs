@@ -3,7 +3,7 @@ use x11rb::connection::RequestConnection;
 
 use crate::linux::X11ClientStatePtr;
 use gpui::{
-    AnyWindowHandle, Bounds, Decorations, DevicePixels, ForegroundExecutor, GpuSpecs, Modifiers,
+    AnyWindowHandle, Bounds, Decorations, DevicePixels, DisplayId, ForegroundExecutor, GpuSpecs, Modifiers,
     Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow,
     Point, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, ScaledPixels, Scene, Size,
     Tiling, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
@@ -1488,6 +1488,23 @@ impl PlatformWindow for X11Window {
         )
         .log_err();
         xcb_flush(&self.0.xcb);
+    }
+
+    // An X screen is one display spanning every monitor, its origin the root's.
+    fn position_on_display(&self) -> Option<Point<Pixels>> {
+        Some(self.0.state.borrow().bounds.origin)
+    }
+
+    fn move_to(&mut self, origin: Point<Pixels>, _display: Option<DisplayId>) -> bool {
+        let scale = self.0.state.borrow().scale_factor;
+        let (x, y) = ((origin.x.as_f32() * scale).round() as i32, (origin.y.as_f32() * scale).round() as i32);
+        check_reply(
+            || format!("X11 ConfigureWindow failed. x: {x}, y: {y}"),
+            self.0.xcb.configure_window(self.0.x_window, &xproto::ConfigureWindowAux::new().x(x).y(y)),
+        )
+        .log_err();
+        xcb_flush(&self.0.xcb);
+        true
     }
 
     fn scale_factor(&self) -> f32 {

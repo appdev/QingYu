@@ -2,7 +2,7 @@
 
 use super::{AccountHttp, QingYu, account_api, ui::{QingYuDialog, qy_text}};
 use crate::app::Workspace;
-use crate::design::{Button, Field, Notice, Spinner, color, geo};
+use crate::design::{Button, Field, FieldGroup, Label, Notice, Spinner, color, geo};
 use crate::input::{TextField, TextFieldEvent};
 use crate::settings::tr;
 use fdl_core::remote::qingyu::api::{ApiClient, ApiError};
@@ -35,8 +35,8 @@ fn signup_email(prefix: &str, domain: &str) -> Option<String> {
 }
 
 pub(super) fn field(id: &'static str, label: &'static str, input: &Entity<TextField>, window: &Window, cx: &App) -> Div {
-    div().flex().flex_col().gap(px(4.))
-        .child(div().text_size(px(geo().text_xs)).text_color(color::muted_foreground()).child(label))
+    div().flex().flex_col().gap(px(geo().label_gap))
+        .child(Label::new(label))
         .child(Field::new(id).focused(input.read(cx).is_focused(window)).child(div().flex_1().min_w_0().child(input.clone())))
 }
 
@@ -238,8 +238,7 @@ impl Workspace {
             };
         }
         let title = if reset { tr("找回轻羽账号密码", "Reset your QingYu password") } else { tr("注册轻羽账号", "Create a QingYu account") };
-        let fields = div().id("qy-account-fields")
-                .flex().flex_col().gap(px(10.))
+        let fields = div().id("qy-account-fields").child(FieldGroup::new().nested()
                 .child(email_row)
                 .when_some(form.code.as_ref(), |d, code| d.child(div().flex_none().flex().items_end().gap(px(8.))
                     .child(field("qy-account-code", tr("邮箱验证码", "Email code"), code, window, cx).flex_1().min_w_0())
@@ -248,7 +247,7 @@ impl Workspace {
                 .when(form.resend_at.is_some(), |d| d.child(Notice::new(tr("如果该邮箱已注册，请查收验证码邮件。", "If the address is registered, check your email for a code.")).plain()))
                 .child(field("qy-account-password", if reset { tr("新密码", "New password") } else { tr("密码", "Password") }, &form.password, window, cx).flex_none())
                 .child(field("qy-account-confirm", tr("确认密码", "Confirm password"), &form.confirm, window, cx).flex_none())
-                .children(form.error.clone().map(Notice::new));
+                .children(form.error.clone().map(Notice::new)));
         let submit = Button::primary("qy-account-submit").label(if reset { tr("重设密码", "Reset password") } else { tr("注册账号", "Create account") })
             .disabled(busy || !reset && form.domains.is_empty()).on_click(cx.listener(|w, _, window, cx| w.submit_qy_account(window, cx)));
         let actions = if phone {

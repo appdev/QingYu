@@ -106,6 +106,8 @@ impl Editor {
             let path = root.join(&t.src);
             if fdl_core::table::obsidian_base::is_base_name(&t.src) { self.read_base(id, path, window, cx); continue; }
             let state = if picture { BaseState::picture_snapshot(&path, cx) } else { BaseState::open(&path, cx) };
+            // 锁定: a locked 数据库 file takes no edits
+            if self.table_file && self.locked { state.update(cx, |s, _| s.read_only = true); }
             let standalone = self.table_file;
             let view = cx.new(|cx| TableView::new(state, &t, standalone, standalone, window, cx));
             let sub = cx.subscribe_in(&view, window, move |e, view, ev: &TableEvent, window, cx| match ev {
@@ -205,6 +207,11 @@ impl Editor {
         let Some(BlockKind::DataTable(old)) = self.core.block(id).map(|b| b.kind.clone()) else { return };
         if self.core.set_table_ref(id, TableRef { width, ..old }) { self.changed(window, cx); }
         cx.notify();
+    }
+
+    /// 锁定 a 数据库 file: its table takes no edits (or again does).
+    pub(super) fn lock_tables(&self, on: bool, cx: &mut Context<Self>) {
+        for (view, _) in self.datatables.views.values() { let st = view.read(cx).state.clone(); st.update(cx, |s, cx| { s.read_only = on; cx.notify(); }); }
     }
 
     /// A standalone 数据库: its one table fills the pane at once.

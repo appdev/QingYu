@@ -216,7 +216,7 @@ fn confirm(v: &mut TableView, window: &mut Window, cx: &mut Context<TableView>) 
 fn caption(s: &str) -> crate::design::Label { field_label(label(s)) }
 
 /// A labelled control.
-fn block(name: &str, el: impl IntoElement) -> Div { div().flex_none().flex().flex_col().gap(px(8.)).child(caption(name)).child(el) }
+fn block(name: &str, el: impl IntoElement) -> Div { div().flex_none().flex().flex_col().gap(px(crate::design::geo().label_gap)).child(caption(name)).child(el) }
 
 fn text_input(i: &Input) -> crate::design::Field { field_box(("tb-ff-input", i.0.entity_id())).child(div().flex_1().min_w_0().flex().child(i.0.clone())) }
 
@@ -225,7 +225,7 @@ fn text_input(i: &Input) -> crate::design::Field { field_box(("tb-ff-input", i.0
 fn switch_row(id: &'static str, name: &str, on: bool, enabled: bool, cx: &Context<TableView>, set: impl Fn(&mut FieldForm, bool) + 'static) -> Div {
     div().flex_none().child(div().id(id).h(px(24.)).flex().items_center().gap(px(8.))
         .child(div().flex_1().min_w_0().text_color(if enabled { Theme::text() } else { Theme::text_disabled() }).child(label(name)))
-        .child(switch(on, enabled))
+        .child(switch(id, on, enabled))
         .when(enabled, |d| d.cursor_control().on_click(cx.listener(move |v, _, _, cx| with(v, cx, |f| set(f, !on))))))
 }
 

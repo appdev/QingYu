@@ -39,7 +39,7 @@ pub fn sync(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
     let on = on(cx);
     let now = fdl_core::remote::cloud::now();
     let picked = g.at(("sync-state", 0)).min(STATES.len() - 1);
-    let mut seg = Segmented::new();
+    let mut seg = Segmented::new("sync-states");
     for (i, (_, label)) in STATES.iter().enumerate() {
         seg = seg.child(Segment::new(("sync-st", i), *label).selected(picked == i).on_click(tap(cx, move |g, _, _| { g.pick.insert(("sync-state", 0), i); })));
     }

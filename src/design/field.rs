@@ -22,7 +22,8 @@ pub enum FieldSize {
 
 /// A one-line field: `input` hairline with shadow-xs, `rounded-md`, px-2.5 (white in the light look,
 /// `input/30` in the dark). With the keyboard in it (`focused`), a `ring` edge and a 3pt `ring/50`
-/// halo; `invalid`, a `destructive` edge and halo; disabled, the whole box at 50%. A select
+/// halo; `invalid`, a `destructive` edge and halo; disabled, Nova's `input/50` fill (`input/80` in
+/// the dark) and the whole box at 50%. A select
 /// (`SelectTrigger`, `Field::select`: pl-2.5 pr-2, gap-1.5) adds a 16pt `muted-foreground` chevron and,
 /// in the dark, the pointer's fill (`input/50`); open, it looks as it does shut (the list takes the
 /// keyboard, so the trigger has no ring).
@@ -59,8 +60,8 @@ impl RenderOnce for Field {
         let (focused, select, off, bad, children) = (self.focused, self.select, self.disabled, self.invalid, self.children);
         under(self.base, |d| {
             let d = d.flex_none().h(px(h)).pl(px(g.field_px)).pr(px(if select { 8. } else { g.field_px })).flex().items_center().gap(px(6.)).rounded(px(r)).border_1()
-                .text_size(px(g.text)).text_color(color::foreground()).bg(color::field()).when(off, |d| d.opacity(0.5));
-            let d = edge(d, focused, bad);
+                .text_size(px(g.text)).text_color(color::foreground()).bg(fill(off)).when(off, |d| d.opacity(0.5));
+            let d = edge(d, r, focused, bad);
             let d = d.when(select && !off, |d| d.cursor_control().hover(|s| s.bg(color::field_hover())));
             // a text field takes the I-beam over its whole box, its padding too, not only over the text inside
             let d = d.when(!select && !off, |d| d.cursor(CursorStyle::IBeam));
@@ -72,18 +73,25 @@ impl RenderOnce for Field {
     }
 }
 
-/// A field's edge: `ring` and a 3pt `ring/50` halo with the keyboard in it; `destructive` (`/50` in
-/// the dark) and a `destructive/20` (`/40`) halo when invalid; else `input` with shadow-xs.
-/// GPUI paints a shadow under the box too, so in the dark, where the fill is see-through, a halo
-/// would grey the whole field: there the fill is `input/30` laid on `popover` once it has a halo.
-fn edge(d: Stateful<Div>, focused: bool, bad: bool) -> Stateful<Div> {
+/// A field's edge (corners `r`): `ring` and a 3pt `ring/50` halo with the keyboard in it; `destructive`
+/// (`/50` in the dark) and a `destructive/20` (`/40`) halo when invalid; else `input` with shadow-xs.
+/// The halo is the focus ring's hollow band, not a spread shadow: GPUI paints a shadow under the
+/// whole box, and the dark field's `input/30` would let it through.
+fn edge(mut d: Stateful<Div>, r: f32, focused: bool, bad: bool) -> Stateful<Div> {
     let dark = crate::theme::dark();
-    let d = d.when(dark && (focused || bad), |d| d.bg(color::popover().blend(color::field())));
-    if bad {
-        let halo = super::alpha(color::destructive(), if dark { 0.4 } else { 0.2 });
-        let d = d.border_color(if dark { super::alpha(color::destructive(), 0.5) } else { color::destructive() });
-        d.shadow(vec![shadow::ring(halo, 3.)])
-    } else if focused { d.border_color(color::ring()).shadow(vec![shadow::ring(color::focus_ring(), 3.)]) } else { d.border_color(color::input()).shadow(shadow::xs()) }
+    let (line, halo) = if bad { (if dark { super::alpha(color::destructive(), 0.5) } else { color::destructive() }, super::alpha(color::destructive(), if dark { 0.4 } else { 0.2 })) }
+        else if focused { (color::ring(), color::focus_ring()) } else { return d.border_color(color::input()).shadow(shadow::xs()) };
+    let positioned = d.style().position.is_some();
+    d.border_color(line).when(!positioned, |d| d.relative()).child(super::focus::halo(r, true, halo, super::focus::RING_W))
+}
+
+/// A field's fill: disabled, Nova's `disabled:bg-input/50` (`dark:disabled:bg-input/80`); in the light
+/// laid on the field's white, so the shadow-xs under it doesn't show through.
+fn fill(off: bool) -> Hsla {
+    if !off { return color::field() }
+    if crate::theme::dark() { return super::alpha(color::input(), 0.8) }
+    let (w, i): (Rgba, Rgba) = (color::field().into(), color::input().into());
+    Rgba { r: (w.r + i.r) / 2., g: (w.g + i.g) / 2., b: (w.b + i.b) / 2., a: 1. }.into()
 }
 
 /// A box that holds more than a line (`Textarea`: `rounded-md`, px-2.5 py-2, at least 64 tall).
@@ -100,28 +108,63 @@ impl RenderOnce for Textarea {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (g, focused, off, bad) = (geo(), self.focused, self.disabled, self.invalid);
         under(self.base, |d| {
-            let d = d.min_h(px(64.)).px(px(g.area_pad)).py(px(8.)).rounded(px(g.area_r)).bg(color::field()).border_1().text_size(px(g.text)).text_color(color::foreground())
+            let d = d.min_h(px(64.)).px(px(g.area_px)).py(px(g.area_py)).rounded(px(g.area_r)).bg(fill(off)).border_1().text_size(px(g.text)).text_color(color::foreground())
                 .when(off, |d| d.opacity(0.5));
-            edge(d, focused, bad)
+            edge(d, g.area_r, focused, bad)
         })
     }
 }
 
 /// A field's label (`Label`: text-sm `leading-none`, `foreground`), `label_gap` above its control;
-/// disabled, at 50%.
+/// disabled, at 50%; invalid, `destructive` (`data-[invalid=true]:text-destructive` on its `Field`).
 #[derive(IntoElement)]
-pub struct Label { text: SharedString, muted: bool, disabled: bool }
+pub struct Label { text: SharedString, muted: bool, disabled: bool, invalid: bool }
 impl Label {
-    pub fn new(text: impl Into<SharedString>) -> Self { Label { text: text.into(), muted: false, disabled: false } }
+    pub fn new(text: impl Into<SharedString>) -> Self { Label { text: text.into(), muted: false, disabled: false, invalid: false } }
     /// A caption rather than a label (`FieldDescription`: text-sm, `muted-foreground`, `leading-normal`).
     pub fn muted(mut self) -> Self { self.muted = true; self }
     pub fn disabled(mut self, on: bool) -> Self { self.disabled = on; self }
+    /// Its field's value is wrong.
+    pub fn invalid(mut self, on: bool) -> Self { self.invalid = on; self }
 }
 impl RenderOnce for Label {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let g = geo();
-        div().flex_none().whitespace_nowrap().text_size(px(g.text)).when(self.disabled, |d| d.opacity(0.5))
-            .when(!self.muted, |d| d.line_height(px(g.text)).text_color(color::foreground()))
-            .when(self.muted, |d| d.line_height(px(g.text * 1.5)).text_color(color::muted_foreground())).child(label(self.text))
+        let fg = if self.invalid { color::destructive() } else if self.muted { color::muted_foreground() } else { color::foreground() };
+        div().flex_none().whitespace_nowrap().text_size(px(g.text)).when(self.disabled, |d| d.opacity(0.5)).text_color(fg)
+            .line_height(px(if self.muted { g.text * 1.5 } else { g.text })).child(label(self.text))
+    }
+}
+
+/// What is wrong with a field's value (`FieldError`: text-sm, `destructive`, `leading-normal`), under it.
+#[derive(IntoElement)]
+pub struct FieldError { text: SharedString }
+impl FieldError { pub fn new(text: impl Into<SharedString>) -> Self { FieldError { text: text.into() } } }
+impl RenderOnce for FieldError {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let g = geo();
+        div().text_size(px(g.text)).line_height(px(g.text * 1.5)).text_color(color::destructive()).child(label(self.text))
+    }
+}
+
+/// Fields one under another (`FieldGroup`: gap-7, 28; `nested`, one inside a popover or another
+/// group, gap-4, 16). Each field is its `Label` `label_gap` over its control.
+#[derive(IntoElement)]
+pub struct FieldGroup { base: Div, nested: bool }
+impl Styled for FieldGroup { fn style(&mut self) -> &mut StyleRefinement { self.base.style() } }
+impl ParentElement for FieldGroup { fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) { self.base.extend(elements) } }
+impl Default for FieldGroup { fn default() -> Self { Self::new() } }
+impl FieldGroup {
+    pub fn new() -> Self { FieldGroup { base: div(), nested: false } }
+    pub fn nested(mut self) -> Self { self.nested = true; self }
+}
+impl RenderOnce for FieldGroup {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let g = geo();
+        let mut d = self.base;
+        let caller = std::mem::take(d.style());
+        let mut d = d.w_full().flex().flex_col().gap(px(if self.nested { g.popover_gap } else { g.field_group_gap }));
+        d.style().refine(&caller);
+        d
     }
 }

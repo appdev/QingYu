@@ -724,6 +724,39 @@ impl PlatformWindow for WindowsWindow {
             .detach();
     }
 
+    fn position_on_display(&self) -> Option<Point<Pixels>> {
+        let display = self.state.display.get();
+        let (scale, on) = (self.scale_factor(), display.physical_bounds().origin);
+        let origin = self.state.origin.get();
+        Some(point(
+            px((origin.x.as_f32() * scale - on.x.0 as f32) / display.scale_factor()),
+            px((origin.y.as_f32() * scale - on.y.0 as f32) / display.scale_factor()),
+        ))
+    }
+
+    fn move_to(&mut self, origin: Point<Pixels>, display: Option<DisplayId>) -> bool {
+        let Some(display) = display.map_or(Some(self.state.display.get()), WindowsDisplay::new) else { return false };
+        let (on, scale) = (display.physical_bounds().origin, display.scale_factor());
+        let size = self.state.logical_size.get().to_device_pixels(self.scale_factor());
+        let bounds = Bounds::new(
+            point(DevicePixels(on.x.0 + (origin.x.as_f32() * scale).round() as i32), DevicePixels(on.y.0 + (origin.y.as_f32() * scale).round() as i32)),
+            size,
+        );
+        let rect = calculate_window_rect(bounds, &self.state.border_offset);
+        let hwnd = self.inner.hwnd;
+        self.inner
+            .executor
+            .spawn(async move {
+                unsafe {
+                    SetWindowPos(hwnd, None, rect.left, rect.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
+                        .context("unable to move the window")
+                        .log_err();
+                }
+            })
+            .detach();
+        true
+    }
+
     fn scale_factor(&self) -> f32 {
         self.state.scale_factor.get()
     }

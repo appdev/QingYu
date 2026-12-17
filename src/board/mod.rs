@@ -209,6 +209,8 @@ pub struct BoardView {
     pub(crate) loading_focus: Option<crate::design::DialogFocus>,
     /// What exports are named after: the document's title (`set_title`).
     pub(crate) title: SharedString,
+    /// Its page is locked (锁定, lock_ui.rs): view mode on, and it stays on (`run::set_locked`).
+    pub locked: bool,
 }
 
 /// `BoardView::scope_stamp`: the content nonce, and each element of the
@@ -272,7 +274,7 @@ impl BoardView {
             menu: None, help: false, copied_styles: vec![], flowchart: FlowChartCreator::default(), navigator: FlowChartNavigator::default(),
             faded: FxHashMap::default(), saved: 0, slider: false, aabbs: RefCell::default(), hits: RefCell::default(), content: RefCell::default(), scrolled_outside: false, chrome: None, font_hint: None, chrome_quiet: Cell::new(false), cursor_hint: None, cursor_hint_at: None,
             wrap: Default::default(), convert: None, links: Default::default(), laser: Default::default(), laser_paths: vec![], eye_dropper: None, pressure: None, search: None, search_query: String::new(), search_pending: None, palette: None, palette_focus: None, library: None, charts: None, charts_focus: None, mermaid: None, mermaid_focus: None,
-            export: None, export_focus: None, loading: None, loading_focus: None, title: crate::settings::tr("画板", "Board").into(),
+            export: None, export_focus: None, loading: None, loading_focus: None, title: crate::settings::tr("画板", "Board").into(), locked: false,
         };
         // the loaded scene is the baseline, not an undoable step
         v.store.schedule_action(CaptureUpdateAction::Never);

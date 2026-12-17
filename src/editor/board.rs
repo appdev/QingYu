@@ -121,6 +121,8 @@ impl Editor {
                 });
             }
         });
+        // 锁定: only looked at
+        if self.locked { view.update(cx, |v, cx| crate::board::run::set_locked(v, true, cx)); }
         let place = self.link_place(id, cx.weak_entity(), window);
         let title = crate::model::display_title(&self.core.doc.title.text);
         view.update(cx, |v, _| { v.set_link_place(place); v.set_title(title); });
@@ -268,6 +270,9 @@ impl Editor {
 
     /// A board is open (in place of the document).
     pub fn board_open(&self) -> bool { self.boards.open.is_some() }
+
+    /// The open board's view.
+    pub(super) fn open_board_view(&self) -> Option<Entity<BoardView>> { self.boards.open.as_ref().map(|o| o.1.clone()) }
 
     /// The open board's view (the harness drops files on it; `holds_focus` asks whether it has the keys).
     pub fn board_view(&self) -> Option<Entity<BoardView>> { self.boards.open.as_ref().map(|o| o.1.clone()) }

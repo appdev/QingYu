@@ -3800,6 +3800,17 @@ impl Window {
         self.platform_window.resize(size);
     }
 
+    /// quiet.md: the window's top-left from the top-left of its display (`PlatformWindow::position_on_display`).
+    pub fn position_on_display(&self) -> Option<Point<Pixels>> {
+        self.platform_window.position_on_display()
+    }
+
+    /// quiet.md: moves the window to `origin` from the top-left of `display`, or of the one it is on
+    /// (`PlatformWindow::move_to`); false where the system does not allow it.
+    pub fn move_to(&mut self, origin: Point<Pixels>, display: Option<DisplayId>) -> bool {
+        self.platform_window.move_to(origin, display)
+    }
+
     /// Returns whether or not the window is currently fullscreen
     pub fn is_fullscreen(&self) -> bool {
         self.platform_window.is_fullscreen()

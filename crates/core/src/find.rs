@@ -61,21 +61,29 @@ pub fn replace_in(t: &mut RichText, r: Range<usize>, with: &str, plain: bool) {
     t.replace(r, &ins);
 }
 
+/// Zero-width / soft-hyphen characters that are invisible on screen and should not
+/// break a plain-text search when copied from web pages, chat apps or BOMs (#770).
+pub fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{2060}' | '\u{feff}' | '\u{00ad}')
+}
+
 /// Case-insensitive, non-overlapping hits of `q` in `text`, skipping inline objects.
+/// Ignores invisible characters (`is_invisible`), `\r` in `q`, and treats NBSP as space (#770).
 pub fn find_in(text: &RichText, q: &str) -> Vec<Range<usize>> {
-    let fold = |c: char| c.to_lowercase().next().unwrap_or(c);
-    let q: Vec<char> = q.chars().map(fold).collect();
+    let fold = |c: char| if c == '\u{a0}' { ' ' } else { c.to_lowercase().next().unwrap_or(c) };
+    let q: Vec<char> = q.chars().filter(|&c| !is_invisible(c) && c != '\r').map(fold).collect();
     if q.is_empty() {
         return vec![];
     }
-    let chars: Vec<(usize, char)> = text.text.char_indices().collect();
+    let chars: Vec<(usize, char)> = text.text.char_indices().filter(|&(_, c)| !is_invisible(c)).collect();
     let raw: Vec<Range<usize>> = text.spans().filter(|(_, m)| m.inline.is_some()).map(|(r, _)| r).collect();
     let mut out = vec![];
     let mut i = 0;
     while i + q.len() <= chars.len() {
         if chars[i..i + q.len()].iter().zip(&q).all(|((_, c), k)| fold(*c) == *k) {
             let start = chars[i].0;
-            let end = chars.get(i + q.len()).map_or(text.len(), |(o, _)| *o);
+            let (last_off, last_ch) = chars[i + q.len() - 1];
+            let end = last_off + last_ch.len_utf8();
             if !raw.iter().any(|r| r.start < end && start < r.end) {
                 out.push(start..end);
                 i += q.len();
@@ -111,4 +119,27 @@ pub fn replace_all(core: &mut Core, q: &str, with: &str, regex: bool) -> Result<
     // The selection's offsets may now be past the shortened text.
     core.fix_selection();
     Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_in_ignores_invisible_chars_and_nbsp() {
+        let t = RichText::plain("超越自己，成\u{200b}为\u{feff}更好的人。");
+        let hits = find_in(&t, "成为更好的人");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(&t.text[hits[0].clone()], "成\u{200b}为\u{feff}更好的人");
+
+        let plain = RichText::plain("超越自己，成为更好的人。");
+        let hits = find_in(&plain, "\u{feff}成为\u{200b}更好的人\r");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(&plain.text[hits[0].clone()], "成为更好的人");
+
+        let nbsp = RichText::plain("hello\u{a0}world");
+        let hits = find_in(&nbsp, "hello world");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(&nbsp.text[hits[0].clone()], "hello\u{a0}world");
+    }
 }

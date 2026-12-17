@@ -6,7 +6,7 @@ impl Store {
     pub fn tree_writer(&self) -> Self {
         Self { file_changes: vec![], top_dir: self.top_dir.clone(), index: self.index.clone(), foreign: self.foreign.clone(), trash: self.trash.clone(), flat: self.flat,
             loaded: Default::default(), written: Default::default(), copied: Default::default(), comment_seen: Default::default(), parsed: self.parsed.clone(), checked: self.checked.clone(), inodes: self.inodes.clone(), inodes_due: Default::default(), writes: Default::default(), warnings: vec![], migrated: None, batch: Default::default(), view: Default::default(),
-            v5: self.v5, me: self.me.clone(), clock: self.clock.clone(), seen: self.seen.clone(), merged: self.merged.clone(), key: self.key.clone(), place_by_hand: self.place_by_hand, v6: self.v6, seen_trash: self.seen_trash.clone(), purging: Default::default(), synced: Default::default(), tables_kept: Default::default(), name_later: Default::default(), outside: Default::default() , here: self.here.clone() , clean_due: None, v4_stars: self.v4_stars.clone() }
+            v5: self.v5, me: self.me.clone(), clock: self.clock.clone(), seen: self.seen.clone(), merged: self.merged.clone(), key: self.key.clone(), place_by_hand: self.place_by_hand, v6: self.v6, seen_trash: self.seen_trash.clone(), purging: Default::default(), synced: Default::default(), tables_kept: Default::default(), name_later: Default::default(), outside: Default::default(), marks: Default::default() , here: self.here.clone() , clean_due: None, v4_stars: self.v4_stars.clone() }
     }
 
     pub fn take_warnings(&mut self) -> Vec<String> { std::mem::take(&mut self.warnings) }
@@ -22,7 +22,8 @@ impl Store {
             let m = self.index.get(key).filter(|m| m.folder.is_some()).ok_or_else(|| anyhow::anyhow!("目标文件夹不存在"))?;
             p = m.parent.as_deref();
         }
-        Ok(())
+        // Nothing goes into a locked folder.
+        self.ensure_open_folder(parent)
     }
 
     pub fn create_folder(&mut self, title: &str, parent: Option<&str>) -> Result<String> {
@@ -254,6 +255,8 @@ impl Store {
     pub(super) fn move_in_tree_with(&mut self, id: &str, parent: Option<&str>, before: Option<&str>, hand_order: bool) -> Result<()> {
         let _lock = self.begin_write()?;
         anyhow::ensure!(self.index_has(id), "文档或文件夹不存在");
+        // Locked, or in a locked folder: stays where it is, in its place.
+        self.ensure_unlocked(id)?;
         self.validate_folder(Some(id), parent)?;
         if let Some(anchor) = before {
             anyhow::ensure!(self.index.get(anchor).is_some_and(|m| m.parent.as_deref() == parent) && self.index_has(anchor), "目标位置已改变，请重试");

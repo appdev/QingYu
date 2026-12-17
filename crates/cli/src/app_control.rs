@@ -92,7 +92,7 @@ pub fn folders(a: &Args, out: &mut String) -> R<()> {
                 return Ok(());
             }
             // The folder's view state stays as the app left it: only the list changes.
-            tops.remove(&r.0).map_err(|e| fail("io", format!("{e:#}")))?;
+            tops.remove(&r.0).map_err(crate::fail::Fail::from)?;
             *out += &if json_out { format!("{}\n", json!({ "removed": { "name": r.1, "path": r.2, "key": r.0 } })) } else { format!("removed {} from the sidebar; its files stay in {}\n", r.1, r.2.display()) };
             Ok(())
         }
@@ -128,7 +128,7 @@ pub fn folders(a: &Args, out: &mut String) -> R<()> {
             for s in specs { let k = one(&tops, s)?.0; if !keys.contains(&k) { keys.push(k); } }
             let mut all: Vec<String> = keys.clone();
             all.extend(tops.folders.iter().map(|r| r.key.clone()).filter(|k| !keys.contains(k)));
-            if !a.has("dry-run") { tops.arrange(&all).map_err(|e| fail("io", format!("{e:#}")))?; }
+            if !a.has("dry-run") { tops.arrange(&all).map_err(crate::fail::Fail::from)?; }
             let names: Vec<String> = all.iter().filter_map(|k| tops.folder(k).map(|r| r.name())).collect();
             *out += &if json_out { format!("{}\n", json!({ "order": all.iter().zip(&names).map(|(k, n)| json!({ "key": k, "name": n })).collect::<Vec<_>>(), "dry_run": a.has("dry-run") })) } else { format!("{}{}\n", if a.has("dry-run") { "would order: " } else { "order: " }, names.join(", ")) };
             Ok(())

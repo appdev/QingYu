@@ -1316,6 +1316,17 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         false
     }
     fn resize(&mut self, size: Size<Pixels>);
+    /// quiet.md: the window's top-left from the top-left of the display it is on, in logical pixels
+    /// (its frame's on macOS, its client area's elsewhere); None where the system does not tell (Wayland).
+    fn position_on_display(&self) -> Option<Point<Pixels>> {
+        None
+    }
+    /// quiet.md: moves the window so its top-left is `origin` from the top-left of `display` (None: the
+    /// one it is on), as `position_on_display` measures it; false where the system does not let an app
+    /// place its windows (Wayland).
+    fn move_to(&mut self, _origin: Point<Pixels>, _display: Option<DisplayId>) -> bool {
+        false
+    }
     fn scale_factor(&self) -> f32;
     fn appearance(&self) -> WindowAppearance;
     fn display(&self) -> Option<Rc<dyn PlatformDisplay>>;

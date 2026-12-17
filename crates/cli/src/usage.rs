@@ -7,8 +7,8 @@
 //! go out at most once an hour, in a background `qingyu` that posts them with
 //! `curl` (as the app's update check fetches) and forgets them once accepted.
 //! Off with `qingyu telemetry off`, `DO_NOT_TRACK` or `QUIET_NO_TELEMETRY`,
-//! in CI, and when 匿名使用统计 is off in the app's 设置 › 网络与隐私 (untouched, it
-//! follows 自动检查更新): then nothing is written either.
+//! in CI, and when 匿名使用统计 is off in the app's 设置 › 网络与隐私 (its own switch, #771;
+//! missing from an older file, 自动检查更新's value): then nothing is written either.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -23,10 +23,10 @@ const KEEP: usize = 31;
 /// The commands counted by name; anything else counts as `other`.
 const NAMES: &[&str] = &["ls", "find", "outline", "read", "blocks", "links", "path", "check", "new", "mkdir", "insert", "replace", "delete", "move", "set",
     "rename", "mv", "rm", "table", "table add", "table update", "table delete", "table import", "table field", "table view", "table new", "table rename", "table remove", "board", "board add", "board rm", "history", "restore", "trash",
-    "untrash", "import", "run", "call", "skill", "help", "telemetry", "mcp", "folders", "folders add", "folders remove", "open", "pin", "unpin", "duplicate", "guide import",
+    "untrash", "import", "run", "call", "skill", "help", "telemetry", "mcp", "folders", "folders add", "folders remove", "open", "pin", "unpin", "lock", "unlock", "duplicate", "guide import",
     "folders rename", "folders order", "trash purge", "trash empty", "settings", "assets", "assets clean", "history save", "history label", "history delete", "history copy",
     "info", "props", "convert", "export", "replace-text", "tidy-spacing", "table duplicate", "table move", "board set", "board duplicate", "board front", "board back",
-    "board forward", "board backward", "board group", "board ungroup", "board align", "board distribute", "board flip", "board lock", "board unlock", "batch", "templates", "template save"];
+    "board forward", "board backward", "board group", "board ungroup", "board align", "board distribute", "board flip", "board lock", "board unlock", "batch", "templates", "template save", "window", "render"];
 
 const NOTICE: &str = "qingyu sends daily usage counts to QingYu's TelemetryDeck app (command names and counts, with a hashed random install ID). Turn it off with `qingyu telemetry off` or in Settings › Network & Privacy › Anonymous usage statistics. `qingyu telemetry status` shows what is counted.";
 
@@ -43,8 +43,8 @@ fn blocked() -> Option<&'static str> {
     if env("DO_NOT_TRACK") { return Some("DO_NOT_TRACK is set"); }
     if env("QUIET_NO_TELEMETRY") { return Some("QUIET_NO_TELEMETRY is set"); }
     if env("CI") { return Some("running in CI"); }
-    // The app's 设置 › 网络与隐私 › 匿名使用统计 off; untouched, it follows
-    // 自动检查更新 (off: the user wants the app to stay offline).
+    // The app's 设置 › 网络与隐私 › 匿名使用统计 off. Its own switch (#771); missing only from a file the
+    // app has not opened since, where it is what the app will fix it to: 自动检查更新's value then.
     // 应用级设置 since there are several top-level folders; before, the library's `.quiet/`.
     let prefs = [fdl_core::store::Store::settings_dir(), fdl_core::store::Store::legacy_dir().join(".quiet")].map(|d| d.join("preferences.json"));
     if let Some(p) = prefs.iter().find_map(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {

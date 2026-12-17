@@ -8,7 +8,7 @@ use anyhow::Result;
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use gpui::{
-    AnyWindowHandle, BackgroundExecutor, Bounds, Capslock, CursorStyle, ExternalDragPayload,
+    AnyWindowHandle, BackgroundExecutor, Bounds, Capslock, CursorStyle, DisplayId, ExternalDragPayload,
     ExternalPaths, FileDropEvent, ForegroundExecutor, FrameRequestSource, KeyDownEvent,
     KeybindingKeystroke, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas, PlatformDisplay, PlatformFrameSignal,
@@ -1567,6 +1567,45 @@ impl PlatformWindow for MacWindow {
                 })
             })
             .detach();
+    }
+
+    fn position_on_display(&self) -> Option<Point<Pixels>> {
+        let this = self.0.lock();
+        let window = this.native_window();
+        let (frame, screen) = (window.frame(), window.screen()?.frame());
+        // AppKit counts up from the bottom of the main screen: from the top of the window's own here.
+        Some(point(
+            px((frame.origin.x - screen.origin.x) as f32),
+            px((screen.origin.y + screen.size.height - frame.origin.y - frame.size.height) as f32),
+        ))
+    }
+
+    fn move_to(&mut self, origin: Point<Pixels>, display: Option<DisplayId>) -> bool {
+        let this = self.0.lock();
+        let window = this.native_window;
+        let closed = this.closed.clone();
+        this.foreground_executor
+            .spawn(async move {
+                if_window_not_closed(closed, || unsafe {
+                    let Some(marker) = MainThreadMarker::new() else { return };
+                    let native: &NSWindow = &*window.cast::<NSWindow>();
+                    let screen = match display {
+                        Some(id) => NSScreen::screens(marker).iter().find(|s| {
+                            display_id_for_screen(Retained::as_ptr(s).cast_mut().cast()).map(|d| DisplayId::new(d as u64)) == Some(id)
+                        }),
+                        None => native.screen(),
+                    };
+                    let Some(screen) = screen.or_else(|| NSScreen::mainScreen(marker)) else { return };
+                    let f = screen.frame();
+                    let top_left = NSPoint::new(
+                        f.origin.x + origin.x.as_f32() as f64,
+                        f.origin.y + f.size.height - origin.y.as_f32() as f64,
+                    );
+                    let _: () = msg_send![window, setFrameTopLeftPoint: top_left];
+                })
+            })
+            .detach();
+        true
     }
 
     fn merge_all_windows(&self) {

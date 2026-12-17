@@ -120,7 +120,7 @@ impl Workspace {
         let p = self.assets_page.as_ref()?;
         let vh = f32::from(window.viewport_size().height);
         let count = |f: usize| p.files.iter().filter(|it| p.keep(it, f)).count();
-        let mut tabs = Segmented::new().named("ap-filter");
+        let mut tabs = Segmented::new("ap-filter");
         let unused_known = matches!(p.unused, Some(Ok(_)));
         for (i, l) in [tr("全部", "All"), tr("图片", "Pictures"), tr("附件", "Files"), tr("未被引用", "Unused")].into_iter().enumerate() {
             let label = if i == 3 && !unused_known { l.to_string() } else { format!("{l} {}", count(i)) };

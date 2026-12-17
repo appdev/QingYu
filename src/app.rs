@@ -1216,7 +1216,7 @@ impl Workspace {
     }
 
     pub fn query(&self, cx: &App) -> String {
-        self.search.read(cx).text.trim().to_lowercase()
+        crate::search::clean_query(&self.search.read(cx).text, false)
     }
 
     pub fn open(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -1386,6 +1386,8 @@ impl Workspace {
         let width = meta.as_ref().and_then(|m| m.width);
         let pinned = meta.as_ref().is_some_and(|m| !m.catalogue_closed);
         let html_path = meta.as_ref().filter(|m| m.html()).and_then(|_| self.store.file_path(id));
+        // 锁定 (lock_ui.rs): read-only whatever the mode, its board in view mode, its table taking no edits
+        let locked = self.lock_of(id).is_some();
         let editor = cx.new(|cx| {
             let mut e = Editor::new(doc, modified, width, window, cx);
             e.cat_pinned = pinned;
@@ -1399,7 +1401,8 @@ impl Workspace {
             if let Some(m) = &meta {
                 e.created = m.created;
                 e.info = m.info;
-                if !e.board_file && !e.table_file { e.set_read_only(m.reading || m.html(), cx); }
+                if locked { e.set_locked(true, m.reading || m.html(), cx); }
+                else if !e.board_file && !e.table_file { e.set_read_only(m.reading || m.html(), cx); }
                 // a build without 数据库 shows a table file's page as a placeholder, not to be edited
             }
             e
@@ -1426,6 +1429,7 @@ impl Workspace {
                 }
             }
             EditorEvent::Mode(reading) => this.set_mode(*reading, window, cx),
+            EditorEvent::Unlock => if let Some(id) = this.current.clone() { if this.lock_of(&id) == Some(crate::store::LockedBy::Own) { this.set_locked(&id, false, window, cx) } else { this.refuse_locked(&id, cx); } },
             EditorEvent::Info(info) => this.set_info_row(*info),
             EditorEvent::Save => {
                 if !this.flush(cx) { this.confirm = Some(Confirm::SaveFailed); cx.notify(); }
@@ -1571,10 +1575,13 @@ impl Workspace {
 
     /// Ask before 删除: a confirmation, then the 回收站.
     pub fn ask_delete(&mut self, id: &str, cx: &mut Context<Self>) {
-        crate::phone::haptic(crate::phone::Haptic::Warning);
         self.row_menu = None;
         self.doc_menu = false;
         self.doc_sub = None;
+        // 锁定: kept (and so is a folder holding something locked)
+        let row = self.row_of(id);
+        if self.refuse_locked_delete(&row, cx) { return cx.notify() }
+        crate::phone::haptic(crate::phone::Haptic::Warning);
         // A document with children goes with them, folder and all.
         self.confirm = Some(Confirm::Delete { ids: vec![self.row_of(id)], batch: false });
         cx.notify();
@@ -1812,6 +1819,8 @@ impl Workspace {
     pub fn start_rename(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         // A top-level folder's row renames its folder on disk (2.11), where that is allowed.
         if crate::shared_store::top_of_row(id).is_some_and(|k| !self.store.can_rename_folder_top(k)) { return; }
+        // 锁定: keeps its name (a page with children, its folder's too)
+        if self.refuse_locked(id, cx) || self.refuse_locked(&self.note_or(id), cx) { self.row_menu = None; return cx.notify() }
         let Some(title) = self.entries.iter().find(|e| e.id == id).map(|e| e.title.trim().to_string()) else { return };
         let field = cx.new(|cx| {
             let mut f = TextField::new(crate::model::UNTITLED, cx);
@@ -2543,6 +2552,8 @@ impl Workspace {
         }
         let record_more = self.more_btn_bounds.clone();
         let doc_open = self.doc_menu;
+        // 锁定: the lock by the title, a click unlocking it (lock_ui.rs)
+        let lock = self.render_lock_button(cx);
         div()
             .id("top-bar").relative()
             // A phone: a tap on the bar puts the keyboard away, as a drag down the page does.
@@ -2609,6 +2620,7 @@ impl Workspace {
                             ),
 
                     )
+                    .children(lock.map(|b| div().relative().flex_none().ml(px(-8.)).child(b).children(crate::devtools::anchor_probe("doc-lock"))))
                     .when_some(save_error, |d, error| d.child(
                         div().id("save-status-error").when(self.unsaved, |d| d.cursor_control().on_click(cx.listener(|w, _, _, cx| { w.confirm = Some(Confirm::SaveFailed); cx.notify(); }))).min_w_0().max_w(px(220.)).text_size(px(12.)).line_height(px(18.))
                             .text_color(theme::c(craft::R400)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(error),
@@ -2682,7 +2694,8 @@ impl Workspace {
                                     w.doc_menu = !doc_open;
                                     w.doc_sub = None;
                                     cx.notify();
-                                }))),
+                                })))
+                                .on_key_down(crate::design::menu::arrows_open(cx.listener(|w, _, _, cx| { w.doc_menu = true; w.doc_sub = None; cx.notify(); }))),
                         )
                     }).into_any_element()
             )

@@ -74,7 +74,8 @@ pub fn block_json(it: &Item) -> Value {
 
 /// The block an anchor names: `b17` (this run's id), `#3.1~k7f2` / `#3.1`
 /// / `3.1` (a position, checked against its fingerprint when it has one),
-/// or a heading's text (exact, else the one heading containing it).
+/// or a heading's text, with or without its Markdown `##` (exact, any level; else the one heading
+/// containing it). Several headings of that text, or none: an error listing refs to pick from.
 pub fn resolve(doc: &Document, anchor: &str) -> R<BlockId> {
     let a = anchor.trim();
     let all = items(doc);
@@ -90,8 +91,9 @@ pub fn resolve(doc: &Document, anchor: &str) -> R<BlockId> {
         let path: Vec<usize> = path.iter().map(|i| i - 1).collect();
         let here = all.iter().find(|it| it.path == path);
         let Some(fp) = fp else {
+            let heads: Vec<&Item> = all.iter().filter(|it| heading_level(it.block).is_some()).collect();
             return here.map(|it| it.block.id)
-                .ok_or_else(|| fail("stale_ref", format!("no block at {a} ({} top-level blocks)", doc.blocks.len())).hint("the document may have changed; run `qingyu outline` (or blocks()) for current refs"));
+                .ok_or_else(|| fail("stale_ref", format!("no block at {a} ({} top-level blocks)", doc.blocks.len())).hint(format!("the document may have changed; run `qingyu outline` for current refs. {}", near_headings(&heads, ""))));
         };
         if let Some(it) = here.filter(|it| fingerprint(it.block) == fp) { return Ok(it.block.id); }
         // It moved: the one block with that fingerprint.
@@ -104,15 +106,45 @@ pub fn resolve(doc: &Document, anchor: &str) -> R<BlockId> {
         });
         return Err(stale.hint("the document changed since you read it: run `qingyu outline` or `qingyu blocks` again for current refs"));
     }
+    // A heading by its text, `## 标题` / `#标题` as written in Markdown or as the text alone, any level.
+    let bare = bare.trim();
     let heads: Vec<&Item> = all.iter().filter(|it| heading_level(it.block).is_some()).collect();
-    if let Some(it) = heads.iter().find(|it| text_of(it.block).trim() == bare) { return Ok(it.block.id); }
+    let listed = |hits: &[&Item]| hits.iter().map(|it| format!("{} {}", pin(it), clip(&text_of(it.block), 40))).collect::<Vec<_>>().join("; ");
+    let exact: Vec<&Item> = heads.iter().copied().filter(|it| text_of(it.block).trim() == bare).collect();
+    match exact.len() {
+        1 => return Ok(exact[0].block.id),
+        0 => {}
+        n => return Err(fail("ambiguous_ref", format!("{n} headings read {bare:?}: {}", listed(&exact))).hint("use one of the refs")),
+    }
     let low = bare.to_lowercase();
-    let hits: Vec<&&Item> = heads.iter().filter(|it| text_of(it.block).to_lowercase().contains(&low)).collect();
+    let hits: Vec<&Item> = heads.iter().copied().filter(|it| !low.is_empty() && text_of(it.block).to_lowercase().contains(&low)).collect();
     match hits.len() {
         1 => Ok(hits[0].block.id),
-        0 => Err(fail("bad_ref", format!("no block or heading matches {a:?}")).hint("use a ref like #3 or #2.1 from `qingyu outline`, or a heading's text")),
-        _ => Err(fail("ambiguous_ref", format!("{} headings contain {a:?}: {}", hits.len(), hits.iter().map(|it| format!("{} {}", pin(it), text_of(it.block))).collect::<Vec<_>>().join("; "))).hint("use one of the refs")),
+        0 => Err(fail("bad_ref", format!("no block or heading matches {a:?}")).hint(near_headings(&heads, bare))),
+        _ => Err(fail("ambiguous_ref", format!("{} headings contain {bare:?}: {}", hits.len(), listed(&hits))).hint("use one of the refs")),
     }
+}
+
+/// The headings most like `q` with their refs, for a ref that names none.
+pub fn near_headings(heads: &[&Item], q: &str) -> String {
+    if heads.is_empty() { return "the document has no headings; use a ref like #3 or #2.1 from `qingyu outline`".into(); }
+    let mut scored: Vec<(usize, usize, &Item)> = heads.iter().enumerate().map(|(n, it)| (common(&text_of(it.block), q), n, *it)).collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let list = scored.iter().take(5).map(|(_, _, it)| format!("{} {}", pin(it), clip(&text_of(it.block), 40))).collect::<Vec<_>>().join("; ");
+    format!("closest headings: {list} (a ref like #3~k7f2 from `qingyu outline`, or a heading's exact text)")
+}
+
+/// How alike two texts are: the length of their longest common run of characters (any case).
+pub fn common(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.to_lowercase().chars().collect(), b.to_lowercase().chars().collect());
+    if a.is_empty() || b.is_empty() { return 0; }
+    let (mut prev, mut best) = (vec![0usize; b.len() + 1], 0);
+    for x in &a {
+        let mut cur = vec![0usize; b.len() + 1];
+        for (j, y) in b.iter().enumerate() { if x == y { cur[j + 1] = prev[j] + 1; best = best.max(cur[j + 1]); } }
+        prev = cur;
+    }
+    best
 }
 
 pub fn clip(s: &str, n: usize) -> String { let s = s.replace('\n', " "); if s.chars().count() > n { format!("{}…", s.chars().take(n).collect::<String>()) } else { s } }

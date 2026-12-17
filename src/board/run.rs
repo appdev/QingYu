@@ -23,6 +23,11 @@ use gpui::*;
 pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Context<BoardView>) {
     // view mode runs only its own (`ActionManager`: `viewMode: true`)
     if me.app.view_mode_enabled && !a.in_view_mode() { return; }
+    // a locked page's board is only looked at: view mode stays on
+    if me.locked && matches!(a, BoardAction::ToggleViewMode) {
+        cx.emit(super::BoardEvent::Toast(crate::design::ToastTone::Info, crate::settings::tr("已锁定，解锁后才能编辑", "Locked. Unlock it to edit").into()));
+        return;
+    }
     // the preferences kept in the app's (`prefs.rs`)
     let pref = matches!(a, BoardAction::ToggleSnap | BoardAction::ToggleGrid | BoardAction::ToggleArrowBinding | BoardAction::ToggleShowHints | BoardAction::ToggleMidpointSnapping
         | BoardAction::ToggleZenMode | BoardAction::ToggleStats | BoardAction::ToggleStatsPanel(_) | BoardAction::BoxSelection(_) | BoardAction::InputDevice(_));
@@ -227,6 +232,12 @@ pub fn run(me: &mut BoardView, a: BoardAction, window: &mut Window, cx: &mut Con
     if pref && let Err(e) = super::prefs::store(&me.app) { cx.emit(super::BoardEvent::Toast(crate::design::ToastTone::Error, format!("{}: {e}", crate::settings::tr("设置保存失败", "Saving settings failed")))); }
     // the editor follows style changes
     if style && let Some(t) = &mut me.text { t.restyle = true; }
+}
+
+/// 锁定 (lock_ui.rs): a locked page's board goes into view mode and stays there; unlocked, back.
+pub fn set_locked(me: &mut BoardView, on: bool, cx: &mut Context<BoardView>) {
+    me.locked = on;
+    if me.app.view_mode_enabled != on { let r = view_mode(me, cx); me.apply(r, cx); }
 }
 
 /// `actionToggleViewMode` (⌥R): what's going on ends (`App.tsx`

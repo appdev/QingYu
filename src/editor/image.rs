@@ -1855,12 +1855,12 @@ impl Editor {
         let mut widths = vec![];
         if ok {
             let crop_btn = if small {
-                Toggle::new("itb-crop")
+                Toggle::tool("itb-crop")
                     .editor_icon("crop")
                     .disabled(true)
                     .tip_above(crate::settings::text("图片过小，请放大后重试"), None)
             } else {
-                Toggle::new("itb-crop")
+                Toggle::tool("itb-crop")
                     .editor_icon("crop")
                     .pressed(cropping)
                     .tip_above(if cropping { crate::settings::text("保存裁剪") } else { crate::settings::text("裁剪") }, None)
@@ -1913,7 +1913,7 @@ impl Editor {
             let (_, ic, tip, _) = sides[at];
             let next = sides[(at + 1) % 3].3;
             bar = bar.child(
-                Toggle::new("itb-side").editor_icon(ic).tip_above(tip, None).on_mouse_down(
+                Toggle::tool("itb-side").editor_icon(ic).tip_above(tip, None).on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |e, _, window, cx| {
                         cx.stop_propagation();
@@ -1928,7 +1928,7 @@ impl Editor {
         for (key, ic, tip, a) in sides.into_iter().filter(|_| !row && !tight) {
             let on = align == a;
             bar = bar.child(
-                Toggle::new(key)
+                Toggle::tool(key)
                     .editor_icon(ic)
                     .pressed(on)
                     .tip_above(tip, None)
@@ -1970,7 +1970,7 @@ impl Editor {
                 let lw = pct_w[i];
                 let on = now.is_some_and(|f| (f * 100. - pct as f32).abs() < 0.5);
                 bar = bar.child(
-                    Toggle::new(key).label(text).pressed(on)
+                    Toggle::tool(key).label(text).pressed(on)
                         .tip_above(match pct { 25 => crate::settings::tr("页宽的 25%", "25% of the page"), 50 => crate::settings::tr("页宽的 50%", "50% of the page"), 75 => crate::settings::tr("页宽的 75%", "75% of the page"), _ => crate::settings::tr("页宽的 100%", "100% of the page") }, None)
                         .on_mouse_down(MouseButton::Left, cx.listener(move |e, _, window, cx| {
                             cx.stop_propagation();

@@ -1026,9 +1026,7 @@ impl Workspace {
         self.folder_page.folder_grid_scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.folder_page.folder_list_scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.phone.scroll.set_offset(point(px(0.), px(0.)));
-        self.folder_page.view_menu = false;
-        self.folder_page.sort_sub = false;
-        self.row_menu = None;
+        // a radio row: the menu stays (Base UI's `closeOnClick` off), the order shows behind it
         cx.notify();
     }
 
@@ -1115,14 +1113,14 @@ impl Workspace {
         // lifted as far as it would reach under a phone's home indicator
         use crate::design::menu::{PAD, ROW_H, SEP_H};
         let h = 2. * PAD + if own.is_some() { 8. * ROW_H + 2. * SEP_H } else { 6. * ROW_H + SEP_H };
-        let top = row.top() - pad;
+        let top = row.top() - px(crate::design::menu::SUB_RISE);
         let top = top - px((h - crate::design::room(point(row.left(), top), Anchor::TopLeft)).max(0.));
         let span = Bounds::new(point(row.left() - pad, top), size(row.size.width + pad * 2., px(0.)));
         let sub = Popover::new("folder-sort-sub").menu().submenu().w(px(crate::design::menu_w::SM))
             .keyboard(crate::docmenu::on_ws(cx, move |w, cx| { set(w, false); cx.notify(); }))
             .child(canvas(|b, _, _| SORT_SUB.with(|s| s.set(Some(b))), |_, _, _, _| {}).absolute().inset_0());
         let sub = self.folder_sort_body(sub, folder, cx);
-        Some(deferred(crate::design::beside(span, 4., false).child(sub)).with_priority(2).into_any_element())
+        Some(deferred(crate::design::beside(span, crate::design::menu::SUB_GAP, false).child(sub)).with_priority(2).into_any_element())
     }
 
     /// A phone: `folder`'s own sort, in a sheet. Under 手动排序 no folder has one, which it says.
@@ -1492,7 +1490,7 @@ impl Workspace {
                     .when(check.is_none(), |d| d.on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                            w.row_menu = Some(RowMenu { id: id2.clone(), pos: ev.position, corner: Anchor::TopLeft, sub: false, batch: false, from: None });
+                            w.row_menu = Some(RowMenu { id: id2.clone(), pos: crate::design::menu::at_pointer(ev.position), corner: Anchor::TopLeft, sub: false, batch: false, from: None });
                             cx.notify();
                         }),
                     ))
@@ -1667,7 +1665,7 @@ impl Workspace {
                     .when(check.is_none(), |d| d.on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                            w.row_menu = Some(RowMenu { id: id2.clone(), pos: ev.position, corner: Anchor::TopLeft, sub: false, batch: false, from: None });
+                            w.row_menu = Some(RowMenu { id: id2.clone(), pos: crate::design::menu::at_pointer(ev.position), corner: Anchor::TopLeft, sub: false, batch: false, from: None });
                             cx.notify();
                         }),
                     ))

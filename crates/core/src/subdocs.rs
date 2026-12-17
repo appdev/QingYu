@@ -68,6 +68,7 @@ impl Store {
     /// table's place and shows as the table; the move is recorded for 撤销.
     pub fn table_folder(&mut self, id: &str) -> Result<String> {
         anyhow::ensure!(!self.flat && self.index.get(id).is_some_and(|m| m.folder.is_none() && !m.local() && m.kind == DocKind::Table), "不是文档库里的数据库");
+        if self.folder_of_note(id).is_none() { self.ensure_unlocked(id)?; }
         match self.folder_of_note(id) { Some(f) => Ok(f), None => self.wrap_in_folder(id) }
     }
 
@@ -94,6 +95,8 @@ impl Store {
     /// Returns the new document's id; the steps are recorded for 撤销.
     pub fn create_child(&mut self, id: &str, doc: &Document) -> Result<String> {
         anyhow::ensure!(self.can_have_children(id), "不能在这里新建子文档");
+        // A page without children moves into a folder of its own first.
+        self.ensure_unlocked(id)?;
         let folder = match self.index.get(id) {
             Some(m) if m.folder.is_some() => id.to_string(),
             _ => match self.folder_of_note(id) { Some(f) => f, None => self.wrap_in_folder(id)? },

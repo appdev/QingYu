@@ -39,23 +39,60 @@ const LINE_CHARS: usize = 120;
 const PHONE_ROWS: usize = 200;
 const PHONE_ROW_H: f32 = 60.;
 
+/// Normalize `s` for search: drop invisible characters (`is_invisible`), map
+/// NBSP to ASCII space, and lowercase unless `case` (#770).
+fn fold_text(s: &str, case: bool) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if fdl_core::find::is_invisible(c) || c == '\r' { continue; }
+        let c = if c == '\u{a0}' { ' ' } else { c };
+        if case { out.push(c); } else { for l in c.to_lowercase() { out.push(l); } }
+    }
+    out
+}
+
+/// Clean a search query: strip invisible characters and `\r`, map NBSP to space,
+/// trim whitespace, and lowercase unless `case` (#770).
+pub(crate) fn clean_query(s: &str, case: bool) -> String {
+    let cleaned = fold_text(s, case);
+    cleaned.trim().to_string()
+}
+
+/// Fallback substring match when `hay` has invisible chars, NBSP or
+/// length-changing case folds (e.g. `İ`), returning exact byte offsets in `hay`.
+fn find_normalized(hay: &str, needle: &str, case: bool) -> Option<Range<usize>> {
+    let fold = |c: char| if c == '\u{a0}' { ' ' } else if case { c } else { c.to_lowercase().next().unwrap_or(c) };
+    let q: Vec<char> = needle.chars().filter(|&c| !fdl_core::find::is_invisible(c) && c != '\r').map(fold).collect();
+    if q.is_empty() { return None; }
+    let chars: Vec<(usize, char)> = hay.char_indices().filter(|&(_, c)| !fdl_core::find::is_invisible(c)).collect();
+    if chars.len() < q.len() { return None; }
+    for i in 0..=chars.len() - q.len() {
+        if chars[i..i + q.len()].iter().zip(&q).all(|((_, c), k)| fold(*c) == *k) {
+            let start = chars[i].0;
+            let (last_off, last_ch) = chars[i + q.len() - 1];
+            return Some(start..last_off + last_ch.len_utf8());
+        }
+    }
+    None
+}
+
 /// Case-insensitive match position in `hay`, in `hay`'s own byte offsets.
 pub(crate) fn find_ci(hay: &str, needle_lower: &str) -> Option<Range<usize>> {
     if needle_lower.is_empty() {
         return None;
     }
-    find_folded(hay, &hay.to_lowercase(), needle_lower)
+    find_folded(hay, &fold_text(hay, false), needle_lower)
 }
 
-/// [`find_ci`] with `hay.to_lowercase()` already at hand.
+/// [`find_ci`] with `fold_text(hay, false)` already at hand.
 fn find_folded(hay: &str, lower: &str, needle_lower: &str) -> Option<Range<usize>> {
     if lower.len() == hay.len() {
         let i = lower.find(needle_lower)?;
-        (hay.is_char_boundary(i) && hay.is_char_boundary(i + needle_lower.len())).then(|| i..i + needle_lower.len())
-    } else {
-        let i = hay.find(needle_lower)?;
-        Some(i..i + needle_lower.len())
+        if hay.is_char_boundary(i) && hay.is_char_boundary(i + needle_lower.len()) {
+            return Some(i..i + needle_lower.len());
+        }
     }
+    find_normalized(hay, needle_lower, false)
 }
 
 /// The 搜索 toggles at the right of the input row.
@@ -74,7 +111,7 @@ pub(crate) struct SearchOptions {
 /// A letter, digit or `_` that 全词匹配 won't cut through. CJK ideographs,
 /// kana and Hangul are written without spaces, so each stands alone.
 fn wordy(c: char) -> bool {
-    (c.is_alphanumeric() || c == '_') && !matches!(c as u32, 0x3040..=0x30ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xac00..=0xd7a3 | 0xf900..=0xfaff | 0x20000..=0x2fa1f)
+    (c.is_alphanumeric() || c == '_') && !matches!(c as u32, 0x3040..=0x30ff | 0x31f0..=0x31ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xac00..=0xd7a3 | 0xf900..=0xfaff | 0x20000..=0x2fa1f | 0x30000..=0x3ffff)
 }
 
 /// `m` (a match of `q`) is a whole word of `hay`: a word character at
@@ -93,7 +130,11 @@ fn find_opt(hay: &str, lower: &str, q: &str, o: SearchOptions, mut from: usize) 
     }
     loop {
         let r = if o.case {
-            hay[from..].find(q).map(|i| i..i + q.len())
+            if hay[from..].contains(|c| fdl_core::find::is_invisible(c) || c == '\u{a0}') {
+                find_normalized(&hay[from..], q, true)
+            } else {
+                hay[from..].find(q).map(|i| i..i + q.len())
+            }
         } else if lower.len() == hay.len() && lower.is_char_boundary(from) {
             find_folded(&hay[from..], &lower[from..], q)
         } else {
@@ -269,7 +310,7 @@ fn has_all(hay: &str, lower: &str, q: &str, o: SearchOptions) -> bool {
 
 /// Every match of a term of `q` in `hay`, in order, none overlapping.
 fn find_all(hay: &str, q: &str, o: SearchOptions) -> Vec<Range<usize>> {
-    let lower = if o.case { String::new() } else { hay.to_lowercase() };
+    let lower = if o.case { String::new() } else { fold_text(hay, false) };
     let mut out = vec![];
     let mut at = 0;
     while let Some(m) = find_any(hay, &lower, q, o, at) {
@@ -310,7 +351,7 @@ fn hit_line(body: &str, at: usize, q: &str, o: SearchOptions) -> (String, Vec<Ra
 /// the body line it is on, and how many hits of that text (as the editor
 /// finds them, without regard to case) come before it on lines reading the same.
 pub(crate) fn hit_anchor(body: &str, at: usize, q: &str, o: SearchOptions) -> Option<(String, String, usize)> {
-    let lower = if o.case { String::new() } else { body.to_lowercase() };
+    let lower = if o.case { String::new() } else { fold_text(body, false) };
     let m = find_any(body, &lower, q, o, at)?;
     let term = body[m.clone()].to_lowercase();
     let start = body[..m.start].rfind('\n').map_or(0, |i| i + 1);
@@ -327,7 +368,7 @@ pub(crate) fn snippet(body: &str, q: &str, o: SearchOptions) -> Option<(String, 
     if q.is_empty() || o.title_only {
         return None;
     }
-    snippet_folded(body, &if o.case { String::new() } else { body.to_lowercase() }, q, o)
+    snippet_folded(body, &if o.case { String::new() } else { fold_text(body, false) }, q, o)
 }
 
 /// [`snippet`] with `body.to_lowercase()` already at hand.
@@ -439,8 +480,8 @@ struct Folded {
 
 impl Folded {
     fn new(e: &Entry) -> Self {
-        let title_l = e.title.to_lowercase();
-        let body_l = e.body.to_lowercase();
+        let title_l = fold_text(&e.title, false);
+        let body_l = fold_text(&e.body, false);
         Folded {
             id: e.id.clone(),
             title: e.title.clone(),
@@ -709,6 +750,7 @@ pub(crate) fn result_info(e: &Entry, path: String, q: &str, o: SearchOptions, su
 impl Workspace {
     pub(crate) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.still_loading(cx) { return }
+        self.sync_open_entries(cx);
         self.search_open = true;
         self.search_sel = Some(0);
         self.row_menu = None;
@@ -784,9 +826,37 @@ impl Workspace {
         self.search_rows(&self.search_query(cx)).into_iter().map(|i| &self.entries[i]).collect()
     }
 
-    /// The query: trimmed, and lowercased unless 区分大小写.
+    /// Push unsaved edits from open editors into `self.entries` so 搜索 finds
+    /// text typed or pasted before autosave lands (#770).
+    fn sync_open_entries(&mut self, cx: &App) {
+        let mut live = vec![];
+        if self.unsaved && self.preview.is_none()
+            && let (Some(id), Some(ed)) = (&self.current, &self.editor) {
+            live.push((id.clone(), ed.clone()));
+        }
+        for s in self.tabs.panes.iter().flat_map(|p| p.tabs.iter()).filter_map(|t| t.state.as_ref()) {
+            if s.unsaved && s.preview.is_none()
+                && let (Some(id), Some(ed)) = (&s.current, &s.editor) {
+                live.push((id.clone(), ed.clone()));
+            }
+        }
+        for (id, ed) in live {
+            let doc = &ed.read(cx).core.doc;
+            let (title, body, tags, aliases, props) = (doc.title.text.clone(), doc.plain_text(), doc.tags(), doc.aliases(), doc.props.clone());
+            let twins = self.store.twin_ids(&id);
+            for e in self.entries.edit().iter_mut().filter(|e| e.id == id || twins.contains(&e.id)) {
+                e.title = title.clone();
+                e.body = body.clone().into();
+                e.tags = tags.clone();
+                e.aliases = aliases.clone();
+                e.props = props.clone().map(Into::into);
+            }
+        }
+    }
+
+    /// The query: trimmed, invisible chars stripped, and lowercased unless 区分大小写.
     fn search_query(&self, cx: &App) -> String {
-        if self.search_cache.borrow().options.case { self.search.read(cx).text.trim().to_string() } else { self.query(cx) }
+        if self.search_cache.borrow().options.case { clean_query(&self.search.read(cx).text, true) } else { self.query(cx) }
     }
 
     fn search_options(&self) -> SearchOptions {
@@ -1020,7 +1090,7 @@ impl Workspace {
             let shown = if under.is_some() { c.label.clone() } else { format!("#{}", c.tag) };
             chips = chips.child(div().id(("search-tag", i)).flex_none().flex().items_center().gap(px(4.)).cursor_pointer()
                 .on_mouse_down(MouseButton::Left, cx.listener(move |w, _, window, cx| { cx.stop_propagation(); w.search_pick_chip(&tag, window, cx) }))
-                .child(crate::design::Badge::chip(shown, crate::editor::props::slot(&c.tag)))
+                .child(crate::design::Badge::chip(shown, crate::editor::props::slot(&c.tag)).max_w(px(180.)))
                 .child(div().text_size(px(11.)).text_color(Theme::text_caption()).child(c.n.to_string()))
                 .when(c.nested, |d| d.child(icon("chevron-right", 10., Theme::text_caption()).ml(px(-2.)))));
         }
@@ -1191,7 +1261,7 @@ impl Workspace {
             // 搜索范围 (#744): every top-level folder, or the one in front; with one there is no choice.
             .children(self.search_scopes().map(|name| {
                 let here = o.here;
-                Segmented::new().named("search-scope").flex_none()
+                Segmented::new("search-scope").flex_none()
                     .child(Segment::new(("search-scope", 0usize), crate::settings::tr("全部文件夹", "All folders")).selected(!here)
                         .on_click(cx.listener(|w, _, window, cx| if w.search_options().here { w.toggle_search_option(|o| o.here = false, window, cx) })))
                     .child(Segment::new(("search-scope", 1usize), name).selected(here)
@@ -1288,7 +1358,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{SearchCache, SearchOptions, TagChip, body_hit, find_all, hit_anchor, hit_line, last_tag, more_hits, snippet, complete_tag, row_tags, swap_last_tag, tag_counts, tag_level, tag_matches, tag_prefix, terms};
+    use super::{SearchCache, SearchOptions, TagChip, body_hit, clean_query, find_all, hit_anchor, hit_line, last_tag, more_hits, snippet, complete_tag, row_tags, swap_last_tag, tag_counts, tag_level, tag_matches, tag_prefix, terms};
     use crate::store::Entry;
 
     fn entry(id: &str, title: &str, body: &str) -> Entry {
@@ -1480,8 +1550,29 @@ mod tests {
         assert_eq!(all("a.b a.bc xa.b", "a.b", WORD), ["a.b"]);
         // CJK has no word breaks: a CJK query still matches inside CJK text.
         assert_eq!(all("中文内容测试内容", "内容", WORD), ["内容", "内容"]);
-        // Folding that changes the byte length (İ) keeps offsets on `hay`.
-        assert_eq!(all("İstanbul istanbul", "istanbul", WORD).len(), 1);
+        // Folding that changes the byte length (İ) keeps offsets on `hay` and still matches case-insensitively.
+        assert_eq!(all("İstanbul istanbul", "istanbul", WORD), ["İstanbul", "istanbul"]);
+    }
+
+    #[test]
+    fn chinese_and_invisible_chars_match() {
+        let line = "超越自己，成为更好的人。";
+        let all = |hay: &str, q: &str, o| find_all(hay, q, o).into_iter().map(|r| hay[r].to_string()).collect::<Vec<_>>();
+        for o in [SearchOptions::default(), CASE, WORD, SearchOptions { case: true, word: true, ..Default::default() }] {
+            assert_eq!(all(line, "成为更好的人", o), ["成为更好的人"]);
+        }
+        // Invisible characters and NBSP in the document or pasted query do not break matching (#770).
+        let zw = "超越自己，成\u{200b}为\u{feff}更好的人。";
+        let entries = vec![entry("a", "笔记", zw), entry("b", "Space", "hello\u{a0}world")];
+        let mut cache = SearchCache::default();
+        assert_eq!(cache.rows(&entries, &clean_query("\u{feff}成为\u{200b}更好的人\r", false), vec![false; 2]).rows, [0]);
+        assert_eq!(cache.rows(&entries, &clean_query("hello world", false), vec![false; 2]).rows, [1]);
+        let (s, hits) = snippet(zw, &clean_query("成为更好的人", false), SearchOptions::default()).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(&s[hits[0].clone()], "成\u{200b}为\u{feff}更好的人");
+        cache.options = CASE;
+        assert_eq!(cache.rows(&entries, &clean_query("成为更好的人", true), vec![false; 2]).rows, [0]);
+        assert_eq!(cache.rows(&entries, &clean_query("hello world", true), vec![false; 2]).rows, [1]);
     }
 
     #[test]

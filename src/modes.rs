@@ -149,6 +149,8 @@ impl Workspace {
         let Some(id) = self.current.clone() else { return };
         // An HTML page is only read (#438).
         if !reading && self.entries.iter().any(|e| e.id == id && e.meta.html()) { self.show_toast_kind(ToastKind::Info, crate::settings::tr("HTML 文件只能阅读", "HTML files are read-only"), cx); return }
+        // 锁定: read-only until unlocked (lock_ui.rs)
+        if !reading && self.refuse_locked(&id, cx) { return }
         if self.reading() == reading {
             return;
         }
@@ -161,7 +163,7 @@ impl Workspace {
         }
         let _ = self.store.update_meta(&id, |m| m.reading = reading);
         if let Some(ed) = &self.editor {
-            ed.update(cx, |e, cx| e.set_read_only(reading, cx));
+            ed.update(cx, |e, cx| { let locked = e.locked; e.set_read_only(reading || locked, cx) });
             { let f = ed.read(cx).focus.clone(); window.focus(&f, cx); }
         }
         self.show_toast_kind(ToastKind::Info, if reading { crate::settings::text("已切换为阅读模式") } else { crate::settings::text("已切换为编辑模式") }, cx);

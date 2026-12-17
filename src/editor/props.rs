@@ -338,7 +338,7 @@ impl Editor {
                 let adding = typing(&PropEdit::Item(key.to_string()));
                 let mut d = cell(format!("prop-val-{key}")).flex_wrap().gap(px(4.)).py(px(4.));
                 for (i, it) in items.iter().enumerate() {
-                    let chip = Badge::chip(it.clone(), slot(it)).when(adding, |b| b.closable());
+                    let chip = Badge::chip(it.clone(), slot(it)).max_w(px(180.)).when(adding, |b| b.closable());
                     let k = k.clone();
                     d = d.child(div().id(SharedString::from(format!("prop-item-{key}-{i}"))).child(chip)
                         .when(adding, |c| c.on_mouse_down(MouseButton::Left, cx.listener(move |e, _, window, cx| {

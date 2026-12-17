@@ -112,7 +112,7 @@ impl Workspace {
         let vh = f32::from(window.viewport_size().height);
         let count = |f: usize| p.docs.iter().map(|d| d.threads.iter().filter(|r| shown(r, f)).count()).sum::<usize>();
         let labels = [tr("未解决", "Open"), tr("已解决", "Resolved"), tr("全部", "All")];
-        let mut tabs = Segmented::new().named("cp-filter");
+        let mut tabs = Segmented::new("cp-filter");
         for (i, l) in labels.iter().enumerate() {
             tabs = tabs.child(Segment::new(("cp-filter", i), format!("{l} {}", count(i))).selected(p.filter == i)
                 .on_click(cx.listener(move |w, _, _, cx| { if let Some(p) = &mut w.comments_page { p.filter = i; p.scroll.set_offset(point(px(0.), px(0.))); } cx.notify() })));

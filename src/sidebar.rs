@@ -172,6 +172,7 @@ impl Workspace {
         let menu_h = 2. * crate::design::menu::PAD + ACCOUNT_LABEL_H + 3. * ROW_ITEM + 2. * ROW_DIVIDER;
         let (pos, corner) = crate::design::hang(b, crate::design::Align::Start, Some(menu_h));
         let menu = Popover::new("account-menu").menu().w(px(f32::from(b.size.width).max(224.)))
+            .modal(crate::docmenu::on_ws(cx, |w, cx| { w.account_menu = None; cx.notify(); }))
             .on_mouse_down_out(cx.listener(|w, _, _, cx| { w.account_menu = None; cx.notify(); }))
             .child(div().h(px(ACCOUNT_LABEL_H)).px(px(4.)).flex().items_center().child(account_who(&name, &email, picture, 32.)))
             .child(MenuSeparator::new())
@@ -610,6 +611,7 @@ impl Workspace {
 
     pub(crate) fn ask_batch_delete(&mut self, cx: &mut Context<Self>) {
         let ids = self.checked();
+        if ids.iter().any(|id| self.refuse_locked_delete(id, cx)) { self.row_menu = None; return cx.notify() }
         if !ids.is_empty() {
             self.confirm = Some(Confirm::Delete { ids, batch: true });
             self.row_menu = None;
@@ -662,7 +664,7 @@ impl Workspace {
                     if batch && !w.batch.as_ref().is_some_and(|b| b.contains(&id2)) && !w.toggle_check(&id2) {
                         return;
                     }
-                    w.row_menu = Some(RowMenu { id: id2.clone(), pos: ev.position, corner: Anchor::TopLeft, sub: false, batch, from: None });
+                    w.row_menu = Some(RowMenu { id: id2.clone(), pos: crate::design::menu::at_pointer(ev.position), corner: Anchor::TopLeft, sub: false, batch, from: None });
                     // the keys go to the sidebar: ⌘Z after what the menu does undoes that, not the page's typing
                     window.focus(&w.focus, cx);
                     cx.notify();
@@ -700,7 +702,7 @@ impl Workspace {
                     // Hung from the measured button, never the pointer; above it when there's no room below.
                     let Some(b) = lookup.borrow().get(&slot2).copied() else { return };
                     let in_folder = w.entries.iter().any(|e| e.id == id && e.meta.parent.is_some());
-                    let menu_h = row_menu_height(ROW_ITEMS + usize::from(w.takes_children(&id)) + usize::from(in_folder), ROW_DIVIDERS);
+                    let menu_h = row_menu_height(ROW_ITEMS + 1 + usize::from(w.takes_children(&id)) + usize::from(in_folder), ROW_DIVIDERS);
                     let (pos, corner) = crate::design::hang(b, crate::design::Align::Start, Some(menu_h));
                     w.row_menu = Some(RowMenu { id: id.clone(), pos, corner, sub: false, batch: false, from: Some(from.clone()) });
                     window.focus(&w.focus, cx);
@@ -711,7 +713,7 @@ impl Workspace {
             .on_click(crate::design::focus::keyboard_click(cx.listener(move |w, _, _, cx| {
                 if open { w.row_menu = None; cx.notify(); return; }
                 let Some(b) = klookup.borrow().get(&kslot).copied() else { return };
-                let menu_h = row_menu_height(ROW_ITEMS + usize::from(w.takes_children(&kid)), ROW_DIVIDERS);
+                let menu_h = row_menu_height(ROW_ITEMS + 1 + usize::from(w.takes_children(&kid)), ROW_DIVIDERS);
                 let (pos, corner) = crate::design::hang(b, crate::design::Align::Start, Some(menu_h));
                 w.row_menu = Some(RowMenu { id: kid.clone(), pos, corner, sub: false, batch: false, from: Some(kfrom.clone()) });
                 cx.notify();
@@ -816,10 +818,13 @@ impl Workspace {
                 .text_color(if heading { Theme::sidebar_section() } else if drop_target || selected { Theme::sidebar_text_on() } else { Theme::sidebar_text() })
                 .when(heading, |d| d.font_weight(FontWeight::SEMIBOLD))
                 // 在文件夹内置顶 (#735): a small pin after the name, in the tree (置顶's own list has none)
+                // On the name's own font's baseline (`strut`): GPUI's follows the tallest font in the part
+                // shown, so a name cut just before or after a full-width bracket (PingFang) or a Latin
+                // letter jumped half a point up or down as a hover moved the cut (the user, 2026-12-16).
                 .when(key == "doc" && e.meta.folder_pinned, |d| d.flex().items_center().gap(px(4.))
-                    .child(div().min_w_0().overflow_hidden().text_ellipsis().child(ui_text(display_title(&e.title))))
+                    .child(div().min_w_0().overflow_hidden().text_ellipsis().child(ui_text(display_title(&e.title)).strut()))
                     .child(icon("pin", 12., Theme::icon_muted()).flex_none()))
-                .when(!(key == "doc" && e.meta.folder_pinned), |d| d.child(ui_text(display_title(&e.title))))
+                .when(!(key == "doc" && e.meta.folder_pinned), |d| d.child(ui_text(display_title(&e.title)).strut()))
                 .into_any_element(),
         };
         // A group heading stands out to the left of its rows (Codex's Projects): its name starts
@@ -842,7 +847,7 @@ impl Workspace {
                 .overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(Theme::sidebar_section()).font_weight(FontWeight::SEMIBOLD)
                 .when(coming, |d| d.opacity(0.35 + 0.5 * crate::cloud::ui::mobile::shimmer(0.))
                     .child(canvas(|_, _, _| {}, |_, _, window, _| window.request_animation_frame()).absolute().size_0()))
-                .child(ui_text(display_title(&e.title)));
+                .child(ui_text(display_title(&e.title)).strut());
             div().flex_1().min_w_0().mr(px(give)).flex().items_center()
                 .child(match sync_tip { Some(t) => name.id(SharedString::from(format!("sync-name-{}", e.id))).tip(&t, None).into_any_element(), None => name.into_any_element() })
                 // Others of the same name (several `Notes`): where each is, faint, after the name (#561).
@@ -1090,6 +1095,8 @@ impl Workspace {
                     .on_hover(set_sub(false))
                     .on_click(cx.listener(move |w, _, _, cx| w.toggle_folder_pin(&folder_pin, cx))),
             ))
+            // 锁定 / 解锁 (lock_ui.rs): a page with children, as its folder
+            .child(self.lock_row("rm-lock", &m.id, cx).on_hover(set_sub(false)))
             .child(divider())
             .child(
                 item("rm-download", "export", crate::settings::text("下载"))
@@ -1115,7 +1122,8 @@ impl Workspace {
                     .on_hover(set_sub(false))
                     .on_click(cx.listener(move |w, _, _, cx| w.ask_delete(&del, cx))),
             );
-        let extra = usize::from(child) + usize::from(convertible);
+        // + 锁定 / 解锁, always there
+        let extra = usize::from(child) + usize::from(convertible) + 1;
         let menu_h = row_menu_height(ROW_ITEMS + extra, ROW_DIVIDERS);
         // From the "…" button: where `design::hang` put it (under the button, or above when there's no
         // room below). From a right-click: at the pointer.
@@ -1138,11 +1146,11 @@ impl Workspace {
             record.set(None);
             let pad = px(crate::design::menu::PAD);
             let span = if let Some(row) = dl_bounds.get() {
-                Bounds::new(point(row.left() - pad, row.top() - pad), size(row.size.width + pad * 2., px(0.)))
+                Bounds::new(point(row.left() - pad, row.top() - px(crate::design::menu::SUB_RISE)), size(row.size.width + pad * 2., px(0.)))
             } else {
                 // Level the submenu's first item with 下载: only 新建子文档 and 在文件夹内置顶 (#735)
                 // come before it (转换为 Markdown is after it).
-                let top = row_sub_top(menu_top + (usize::from(child) + usize::from(in_folder)) as f32 * ROW_ITEM);
+                let top = row_sub_top(menu_top + (usize::from(child) + usize::from(in_folder)) as f32 * ROW_ITEM) + crate::design::menu::PAD - crate::design::menu::SUB_RISE;
                 let left = match corner {
                     Anchor::TopRight | Anchor::BottomRight => origin.x - px(ROW_MENU_W),
                     _ => origin.x,
@@ -1151,8 +1159,8 @@ impl Workspace {
             };
             out.push(
                 deferred(
-                    // on the right, 4 off the menu; on its left when the right has no room
-                    crate::design::beside(span, 4., false).child(
+                    // on the right, off 下载's edge (`SUB_GAP`); on its left when the right has no room
+                    crate::design::beside(span, crate::design::menu::SUB_GAP, false).child(
                         Popover::new("rm-download-menu")
                             .menu()
                             .submenu()

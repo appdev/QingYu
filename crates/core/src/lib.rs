@@ -10,6 +10,8 @@ pub mod block_ref;
 pub mod board;
 pub mod changes;
 pub mod clip_html;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub mod control;
 pub mod data_images;
 pub mod diagram;
 pub mod diff;

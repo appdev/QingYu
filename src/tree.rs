@@ -373,6 +373,8 @@ impl Workspace {
         let Some(e) = self.entries.iter().find(|e| e.id == parent) else { return };
         let plain_folder = e.meta.folder.is_some() && e.note.is_none();
         if !plain_folder && !self.takes_children(parent) { return; }
+        // 锁定: nothing added to a locked folder, no child under a locked page (it would move into a folder)
+        if self.refuse_locked(parent, cx) { return cx.notify() }
         let p = parent.to_string();
         if !self.save_before(cx, move |w, window, cx| w.new_child(&p, window, cx)) {
             return;
@@ -400,6 +402,8 @@ impl Workspace {
     pub(crate) fn open_move(&mut self, ids: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.row_menu = None;
         let ids: Vec<String> = ids.iter().map(|id| self.row_of(id)).collect();
+        // 锁定: stays where it is
+        if ids.iter().any(|id| self.refuse_locked(id, cx)) { self.doc_menu = false; return cx.notify() }
         // the top-level folder the pages are from starts open, as its tree was under 我的文档
         let picker = FolderPicker::new(self.move_source(&ids), Self::close_move, window, cx);
         window.focus(&picker.read(cx).focus_handle(cx), cx);
@@ -422,6 +426,7 @@ impl Workspace {
     pub(crate) fn move_docs(&mut self, ids: &[String], target: Option<String>, cx: &mut Context<Self>) {
         use crate::tree_writes::{PendingMove, TreeWrite};
         let ids: Vec<String> = ids.iter().map(|id| self.row_of(id)).collect();
+        if ids.iter().any(|id| self.refuse_locked(id, cx)) || self.refuse_locked_folder(target.as_deref(), cx) { return cx.notify() }
         let tree = Tree::new(&self.entries);
         // 上层优先: what a moved folder holds goes with it, not out of it.
         let picked = tree.outermost(&ids);
@@ -472,6 +477,8 @@ impl Workspace {
             }
         }
         if total == 0 { return }
+        // 锁定: nothing moves out of or into a locked folder, nor is a locked page moved
+        if prepared.iter().any(|(ids, parent, _)| ids.iter().any(|id| self.refuse_locked(id, cx)) || self.refuse_locked_folder(parent.as_deref(), cx)) { return cx.notify() }
         let file_before = self.entries.to_vec();
         let mut moves: Vec<PendingMove> = Vec::with_capacity(total);
         let mut expand: Vec<String> = vec![];

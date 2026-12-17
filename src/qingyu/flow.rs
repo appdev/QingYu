@@ -5,7 +5,7 @@ use super::QingYu;
 use super::account::field;
 use super::ui::{QingYuDialog, qy_unlock_error};
 use crate::app::Workspace;
-use crate::design::{Button, Notice, Spinner, color, icon};
+use crate::design::{Button, FieldGroup, Notice, Spinner, color, icon};
 use crate::phone::{Haptic, haptic};
 use crate::settings::{self, tr};
 use gpui::{prelude::FluentBuilder, *};
@@ -111,9 +111,10 @@ impl Workspace {
 
         Some(match dialog? {
             QingYuDialog::Login { email, password, error } => col
-                .child(field("qy-flow-email", tr("邮箱", "Email"), email, window, cx))
-                .child(field("qy-flow-password", tr("密码", "Password"), password, window, cx))
-                .children(error.clone().or(v.error.clone()).map(Notice::new))
+                .child(FieldGroup::new().nested()
+                    .child(field("qy-flow-email", tr("邮箱", "Email"), email, window, cx))
+                    .child(field("qy-flow-password", tr("密码", "Password"), password, window, cx))
+                    .children(error.clone().or(v.error.clone()).map(Notice::new)))
                 .child(Button::primary("qy-flow-submit").label(tr("登录", "Sign in"))
                     .on_click(cx.listener(|w, _, _, cx| w.submit_qy_login(cx))))
                 .child(div().flex().flex_wrap().justify_center().gap(px(8.))

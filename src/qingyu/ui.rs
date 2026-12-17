@@ -1373,8 +1373,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let dlg = self.qingyu.dialog.as_ref()?;
-        #[cfg(not(mobile))]
-        let g = geo();
         match dlg {
             #[cfg(mobile)]
             QingYuDialog::AccountActions => Some(self.qy_account_actions(window, cx)),
@@ -1427,26 +1425,9 @@ impl Workspace {
                                 cx.notify();
                             }))
                             .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(10.))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap(px(4.))
-                                            .child(div().text_size(px(g.text_xs)).text_color(color::muted_foreground()).child(tr("注册邮箱", "Email")))
-                                            .child(Field::new("qy-email-field").focused(email.read(cx).is_focused(window)).child(div().flex_1().min_w_0().child(email.clone()))),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap(px(4.))
-                                            .child(div().text_size(px(g.text_xs)).text_color(color::muted_foreground()).child(tr("登录密码", "Password")))
-                                            .child(Field::new("qy-pass-field").focused(password.read(cx).is_focused(window)).child(div().flex_1().min_w_0().child(password.clone()))),
-                                    )
+                                crate::design::FieldGroup::new().nested()
+                                    .child(super::account::field("qy-email-field", tr("注册邮箱", "Email"), email, window, cx))
+                                    .child(super::account::field("qy-pass-field", tr("登录密码", "Password"), password, window, cx))
                                     .children(error.clone().map(Notice::new)),
                             )
                             .footer(

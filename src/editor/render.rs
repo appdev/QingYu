@@ -1808,7 +1808,15 @@ impl Editor {
             if tries < 3
                 && let Some(ix) = self.item_of(block)
             {
-                self.list.scroll_to(ListOffset { item_ix: ix, offset_in_item: px(0.) });
+                // Coming from above (a big paste, ⌘↓): place `ix` near the bottom with the rows
+                // before it in sight; `scroll_to(ix, 0)` puts it at the very top with only what
+                // follows it below, and `scroll_by` can't walk back into unmeasured rows (#776).
+                let margin = f32::from(view.size.height) - 40.;
+                if ix > self.list.logical_scroll_top().item_ix && matches!(req, Reveal::Caret) && !self.typewriter_on() && margin > 40. {
+                    self.list.keep_at(ix, 1., px(margin));
+                } else {
+                    self.list.scroll_to(ListOffset { item_ix: ix, offset_in_item: px(0.) });
+                }
                 self.reveal = Some((req, tries + 1));
                 // A caret off the page lands in the middle in one go, not a glide from the top.
                 self.tw_snap = true;
@@ -2336,7 +2344,7 @@ impl Editor {
         if e >= ZOOM_BADGE + 0.2 { return None }
         window.request_animation_frame();
         let a = if e > ZOOM_BADGE { (ZOOM_BADGE + 0.2 - e) / 0.2 } else { 1. };
-        Some(div().absolute().bottom(px(12.)).right(px(34.)).opacity(a).child(crate::design::Badge::new(format!("{pct}%"))).into_any_element())
+        Some(div().absolute().bottom(px(12.)).right(px(34.)).opacity(a).child(crate::design::Badge::secondary(format!("{pct}%"))).into_any_element())
     }
 }
 

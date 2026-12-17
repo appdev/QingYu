@@ -120,7 +120,7 @@ pub(crate) fn render(me: &mut BoardView, window: &mut Window, cx: &mut Context<B
     let focus = fh.clone();
     let input = Textarea::new("board-mermaid-input").focused(fh.is_focused(window)).relative().h(h).p_0()
         .children(crate::devtools::anchor_probe("board-mermaid-input"))
-        .child(div().id("board-mermaid-scroll").size_full().px(px(g.area_pad)).py(px(8.)).overflow_y_scroll().cursor_text()
+        .child(div().id("board-mermaid-scroll").size_full().px(px(g.area_px)).py(px(g.area_py)).overflow_y_scroll().cursor_text()
             .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&focus, cx)).child(d.field.clone()));
     let output = div().id("board-mermaid-preview").relative().h(h).rounded(px(g.area_r)).border_1().border_color(design::color::border()).overflow_hidden()
         .children(crate::devtools::anchor_probe("board-mermaid-preview"));

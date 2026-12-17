@@ -567,7 +567,7 @@ impl Workspace {
                         cx.notify();
                     }))
             }));
-        let theme = share_tabs().w(px(108.)).children([false, true].map(|dark| {
+        let theme = share_tabs("picture-theme-tabs").w(px(108.)).children([false, true].map(|dark| {
             share_segment(if dark { "share-picture-dark" } else { "share-picture-light" },
                 if dark { tr("深色", "Dark") } else { tr("浅色", "Light") }).selected(p.picture_dark == dark)
                 .on_click(cx.listener(move |w, _, window, cx| {
@@ -579,7 +579,7 @@ impl Workspace {
                 }))
         }));
         let mark = Button::ghost("share-picture-mark").px(px(2.)).gap(px(6.)).flex_row_reverse()
-            .label(tr("轻羽标记", "QingYu mark")).child(Switch::new(p.picture_mark).keyed("picture-brand-switch"))
+            .label(tr("轻羽标记", "QingYu mark")).child(Switch::new("picture-brand-switch", p.picture_mark))
             .on_click(cx.listener(|w, _, window, cx| {
                 let Some(p) = &mut w.share_panel else { return };
                 let mark = !p.picture_mark;
