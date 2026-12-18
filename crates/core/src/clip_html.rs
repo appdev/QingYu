@@ -173,8 +173,8 @@ fn image_url(src: &str, dir: &Path) -> Option<String> {
     if src.starts_with("http://") || src.starts_with("https://") || src.starts_with("data:image/") {
         return Some(src.to_string());
     }
-    let path = crate::store::export_path_in(dir, src)?;
-    if let Some((bytes, mime)) = crate::store::read_bounded(&path, INLINE_IMAGE).ok().and_then(|b| crate::data_images::image_mime(&b).map(|m| (b, m))) {
+    let path = crate::library_paths::export_path_in(dir, src)?;
+    if let Some((bytes, mime)) = crate::vfs::read_bounded(&path, INLINE_IMAGE).ok().and_then(|b| crate::image_bytes::image_mime(&b).map(|m| (b, m))) {
         return Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)));
     }
     let p = path.to_string_lossy().replace('\\', "/");
@@ -200,14 +200,14 @@ pub fn picture_only(blocks: &[Block], dir: &Path) -> Option<(Vec<u8>, &'static s
         }
     }
     let src = first?;
-    if let Some((bytes, _)) = crate::data_images::inline_image(src) {
-        let mime = crate::data_images::image_mime(&bytes)?;
+    if let Some((bytes, _)) = crate::image_bytes::inline_image(src) {
+        let mime = crate::image_bytes::image_mime(&bytes)?;
         return Some((bytes, mime));
     }
-    let path = crate::store::export_path_in(dir, src)
-        .or_else(|| crate::store::image_path_in(dir, src).filter(|p| p.fs_is_file()))?;
-    let bytes = crate::store::read_bounded(&path, INLINE_IMAGE).ok()?;
-    let mime = crate::data_images::image_mime(&bytes)?;
+    let path = crate::library_paths::export_path_in(dir, src)
+        .or_else(|| crate::library_paths::image_path_in(dir, src).filter(|p| p.fs_is_file()))?;
+    let bytes = crate::vfs::read_bounded(&path, INLINE_IMAGE).ok()?;
+    let mime = crate::image_bytes::image_mime(&bytes)?;
     Some((bytes, mime))
 }
 

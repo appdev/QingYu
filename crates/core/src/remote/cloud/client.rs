@@ -257,7 +257,7 @@ impl QuietCloud {
     fn keep_on_disk(&self, sha: &str, bytes: &[u8]) {
         let Some(d) = &self.disk else { return };
         let f = d.join(&sha[..2]).join(sha);
-        if !f.fs_is_file() && let Some(p) = f.parent() && crate::vfs::create_dir_all(p).is_ok() { let _ = crate::store::write_atomic(&f, bytes); }
+        if !f.fs_is_file() && let Some(p) = f.parent() && crate::vfs::create_dir_all(p).is_ok() { let _ = crate::disk::write_atomic(&f, bytes); }
     }
 
     fn commit_obj(&self, sha: &str) -> Result<Commit> { Commit::decode(&self.meta(sha, Kind::Commit)?) }

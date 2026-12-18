@@ -4,6 +4,7 @@
 use crate::vfs::{PathExt as _, KindExt as _};
 use crate::model::*;
 use std::path::{Path, PathBuf};
+use crate::paths::{file_url, found_source, percent_decode};
 
 /// 导出 Markdown 设置.
 #[derive(Default)]
@@ -56,9 +57,15 @@ pub struct Options<'a> {
     /// The folder an export (`assets`) is written in: a copy there never takes the name of a
     /// different file already there (an earlier export's), which gets ` (2)`; the same file is used again.
     pub out_dir: Option<&'a Path>,
+    /// A 数据表 block as Markdown, from the library folder it is in (`table::block_markdown`, which
+    /// is above the formats); None writes nothing for one.
+    pub tables: Option<Tables>,
 }
 
 pub type ShareLink<'a> = dyn Fn(&str, Option<&str>) -> Option<String> + 'a;
+
+/// How a 数据表 block is written as Markdown (`Options::tables`).
+pub type Tables = fn(&Path, &crate::table_model::TableRef) -> String;
 
 /// Where and how an Obsidian vault keeps new attachments (`.obsidian/app.json`):
 /// `attachmentFolderPath`, `useMarkdownLinks`, `newLinkFormat`, with Obsidian's defaults.
@@ -180,9 +187,9 @@ fn not_front_matter(text: String) -> String {
 /// The folder beside an exported Markdown file its pictures and files go in (`export_to`).
 pub const EXPORT_ASSETS: &str = "assets";
 
-pub fn export_to(doc: &Document, path: &Path, sub_pages: &[String], all: bool, library: &Path) -> anyhow::Result<usize> {
+pub fn export_to(doc: &Document, path: &Path, sub_pages: &[String], all: bool, library: &Path, tables: Option<Tables>) -> anyhow::Result<usize> {
     let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-    let mut out = export(doc, &Options { sub_pages, assets: all.then_some(EXPORT_ASSETS), library_dir: Some(library), out_dir: Some(&dir), ..Default::default() });
+    let mut out = export(doc, &Options { sub_pages, assets: all.then_some(EXPORT_ASSETS), library_dir: Some(library), out_dir: Some(&dir), tables, ..Default::default() });
     // its 属性 as the file's front matter
     if let Some(yaml) = doc.props.as_deref().filter(|y| !crate::props::parse(y).is_empty()) { out.text = format!("{}{}", framed_front(yaml, ""), out.text); }
     let mut missing = out.missing;
@@ -195,8 +202,8 @@ pub fn export_to(doc: &Document, path: &Path, sub_pages: &[String], all: bool, l
     for (src, rel) in &out.files {
         let to = dir.join(rel);
         if let Some(p) = to.parent() { crate::vfs::create_dir_all(p)?; }
-        let copied = crate::store::export_path_in(library, &src.to_string_lossy()).ok_or_else(|| anyhow::anyhow!("Asset outside library"))
-            .and_then(|p| crate::store::read_bounded(&p, crate::store::EXPORT_FILE_LIMIT))
+        let copied = crate::library_paths::export_path_in(library, &src.to_string_lossy()).ok_or_else(|| anyhow::anyhow!("Asset outside library"))
+            .and_then(|p| crate::vfs::read_bounded(&p, crate::vfs::EXPORT_FILE_LIMIT))
             .and_then(|bytes| Ok(crate::vfs::write(&to, bytes)?));
         if copied.is_err() { missing += 1; }
     }
@@ -233,8 +240,8 @@ pub fn keepable(blocks: Vec<Block>) -> Vec<Block> {
 /// 复制为 Markdown (#60): `blocks` (and the title, for a whole document) as
 /// Markdown text. Equations stay LaTeX; local images and attachments are
 /// linked by their absolute paths, nothing is copied.
-pub fn clipboard(title: Option<&str>, blocks: &[Block], library_dir: &Path) -> String {
-    let opts = Options { in_place: true, absolute: true, library_dir: Some(library_dir), ..Default::default() };
+pub fn clipboard(title: Option<&str>, blocks: &[Block], library_dir: &Path, tables: Option<Tables>) -> String {
+    let opts = Options { in_place: true, absolute: true, library_dir: Some(library_dir), tables, ..Default::default() };
     let mut w = Writer { opts: &opts, files: vec![], generated: vec![], missing: 0, nest: None };
     let mut out = title.map(str::trim).filter(|t| !t.is_empty()).map(|t| format!("# {}\n\n", escape(t))).unwrap_or_default();
     out.push_str(&w.blocks(blocks));
@@ -515,7 +522,7 @@ impl Writer<'_> {
                 None => bd.plain_text().lines().map(escape).collect::<Vec<_>>().join("<br>"),
             },
             // A 数据表: the shown view as a Markdown table.
-            BlockKind::DataTable(t) => crate::table::block_markdown(&self.opts.library_dir.map(Path::to_path_buf).unwrap_or_else(crate::store::Store::active_dir), t),
+            BlockKind::DataTable(t) => self.opts.tables.map(|f| f(&self.opts.library_dir.map(Path::to_path_buf).unwrap_or_else(crate::library_paths::active_or_none), t)).unwrap_or_default(),
             BlockKind::File(f) => self.file_link(f).map(|url| format!("[{}]({url})", escape(&f.name))).unwrap_or_else(|| escape(&f.name)),
             BlockKind::SubPageList => {
                 self.opts.sub_pages.iter().map(|t| format!("- {}", escape(&crate::model::display_title(t)))).collect::<Vec<_>>().join("\n")
@@ -563,20 +570,20 @@ impl Writer<'_> {
         if self.opts.base.is_none() && self.opts.dir.is_none() && !self.opts.absolute { return src.to_string() }
         let url = file_url(src);
         let raw = url.as_deref().unwrap_or(Path::new(src));
-        let root = self.opts.library_dir.map(Path::to_path_buf).unwrap_or_else(crate::store::Store::active_dir);
+        let root = self.opts.library_dir.map(Path::to_path_buf).unwrap_or_else(crate::library_paths::active_or_none);
         // Relative sources left after `parse_file` are the library's (`.assets/…`).
         let abs = if raw.fs_is_absolute() { raw.to_path_buf() } else { root.join(raw) };
         let Some(base) = self.opts.base.or(self.opts.dir) else { return abs.to_string_lossy().into_owned() };
         // In an Obsidian vault, the library's own file: a copy where the vault keeps attachments.
         if let Some(a) = self.opts.attach.filter(|_| self.opts.base.is_none())
-            && abs.starts_with(crate::store::Store::assets_in(&root)) && abs.fs_is_file() {
+            && abs.starts_with(crate::library_paths::assets_in(&root)) && abs.fs_is_file() {
             return self.attached(a, &abs, base, image);
         }
         if let Ok(rel) = abs.strip_prefix(base) {
             return rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
         }
         // The library's own image or attachment: a copy beside the file.
-        let assets = crate::store::Store::assets_in(&root);
+        let assets = crate::library_paths::assets_in(&root);
         match self.opts.name.filter(|_| self.opts.base.is_some() && abs.starts_with(&assets) && abs.fs_is_file()) {
             Some(name) => self.beside(&abs, base, name, image),
             None => crate::paths::portable(&abs, base).unwrap_or_else(|| abs.to_string_lossy().into_owned()),
@@ -641,7 +648,7 @@ impl Writer<'_> {
         if src.starts_with("http://") || src.starts_with("https://") || src.starts_with("data:image/") {
             return src.to_string();
         }
-        let Some(path) = crate::store::export_path_in(self.opts.library_dir.unwrap_or(&crate::store::Store::active_dir()), src) else { self.missing += 1; return String::new() };
+        let Some(path) = crate::library_paths::export_path_in(self.opts.library_dir.unwrap_or(&crate::library_paths::active_or_none()), src) else { self.missing += 1; return String::new() };
         if let Some((_, rel)) = self.files.iter().find(|(p, _)| *p == path) {
             return rel.clone();
         }
@@ -663,7 +670,7 @@ impl Writer<'_> {
         if self.files.iter().any(|(_, r)| r == rel) || self.generated.iter().any(|(r, _)| r == rel) { return true }
         let Some(at) = self.opts.out_dir.map(|d| d.join(rel)).filter(|p| p.fs_exists()) else { return false };
         let theirs = crate::vfs::read(&at).ok();
-        let ours = bytes.map(<[u8]>::to_vec).or_else(|| src.and_then(|s| crate::store::read_bounded(s, crate::store::EXPORT_FILE_LIMIT).ok()));
+        let ours = bytes.map(<[u8]>::to_vec).or_else(|| src.and_then(|s| crate::vfs::read_bounded(s, crate::vfs::EXPORT_FILE_LIMIT).ok()));
         theirs.is_none() || theirs != ours
     }
 }
@@ -918,7 +925,7 @@ fn fold_holds(b: &Block) -> bool {
 /// build wrote as this computer's absolute path to a file in the library (#464), asked before
 /// the sources are resolved (they are absolute then).
 fn stale(b: &Block, opts: &Options, absolute: bool) -> bool {
-    let root = opts.library_dir.map(Path::to_path_buf).unwrap_or_else(crate::store::Store::active_dir);
+    let root = opts.library_dir.map(Path::to_path_buf).unwrap_or_else(crate::library_paths::active_or_none);
     let here = |src: &str| !src.contains("://") && !src.starts_with("data:") && {
         let p = Path::new(src);
         if p.fs_is_absolute() != absolute { false }
@@ -971,7 +978,7 @@ fn link_target(s: &str) -> String {
     s.replace(' ', "%20").replace('(', "%28").replace(')', "%29")
 }
 
-pub use fdl_document::markdown::{BLANK, find_heading, front_matter, front_yaml, heading_anchors, heading_slug, percent_decode};
+pub use fdl_document::markdown::{BLANK, find_heading, front_matter, front_yaml, heading_anchors, heading_slug};
 
 /// Front matter holding `yaml` (a page's `props`), framed as `disk` (the
 /// file's own, maybe none) frames it: `disk` itself when it says the same,
@@ -1010,6 +1017,8 @@ pub fn front_matter_times(front: &str) -> (Option<u64>, Option<u64>) {
     (first(&MADE), first(&CHANGED))
 }
 
+
+
 /// Relative and `file://` image sources made absolute against `base`.
 pub fn resolve_images(blocks: &mut [Block], base: &Path) {
     for b in blocks.iter_mut() {
@@ -1031,26 +1040,7 @@ pub fn resolve_images(blocks: &mut [Block], base: &Path) {
     }
 }
 
-/// `src` read as a path by `path`, or with the `?lastModify=…` / `#…` that Obsidian and
-/// Typora add to a link taken off, when only the name without it is a file.
-pub fn found_source(src: &str, path: impl Fn(&str) -> PathBuf) -> PathBuf {
-    let p = path(src);
-    match src.find(['?', '#']).map(|i| &src[..i]).filter(|s| !s.is_empty()) {
-        Some(s) if !p.fs_exists() && path(s).fs_exists() => path(s),
-        _ => p,
-    }
-}
 
-/// A `file://` source as the file it names: percent-decoded (Windows' `/C:/…` as `C:/…`),
-/// its query off when only that names a file (`found_source`).
-pub fn file_url(src: &str) -> Option<PathBuf> {
-    let rest = src.strip_prefix("file://")?;
-    Some(found_source(rest, |s| {
-        let d = percent_decode(s);
-        let drive = cfg!(windows) && d.starts_with('/') && d.as_bytes().get(2) == Some(&b':');
-        PathBuf::from(if drive { &d[1..] } else { &d[..] })
-    }))
-}
 
 /// The picture formats the editor shows (`src/editor/image.rs`).
 const PICTURES: [&str; 6] = ["jpeg", "jpg", "png", "gif", "webp", "bmp"];
@@ -1289,7 +1279,7 @@ pub fn resolve_wiki(name: &str, from: &Path, vault: &Path) -> Option<PathBuf> {
             let mut keys = vec![w.clone()];
             let base = Path::new(w).file_name()?.to_string_lossy().into_owned();
             let stem = base.strip_suffix(".md").unwrap_or(&base);
-            let safe = format!("{}{}", crate::store::file_name_for(stem), if base.ends_with(".md") { ".md" } else { "" });
+            let safe = format!("{}{}", crate::library_paths::file_name_for(stem), if base.ends_with(".md") { ".md" } else { "" });
             if safe != base { keys.push(Path::new(w).with_file_name(safe).to_string_lossy().into_owned()); }
             for key in keys {
                 let relative = key.starts_with("./") || key.starts_with("../");
@@ -1383,7 +1373,7 @@ pub fn write_file(doc: &Document, front: &str, base: Option<&Path>) -> String {
 /// relative to the file's folder).
 pub fn write_file_with(doc: &Document, front: &str, opts: &Options) -> Export {
     let refs = opts.original.filter(|o| o.contains("]:")).map(|o| crate::paste::link_defs(&o.lines().collect::<Vec<_>>())).filter(|d| !d.is_empty());
-    let opts = Options { in_place: true, file: true, library_dir: opts.library_dir, base: opts.base, name: opts.name, copied: opts.copied, original: opts.original, wiki: opts.wiki, dir: opts.dir, mentions: opts.mentions, attach: opts.attach, refs: refs.as_ref(), ..Default::default() };
+    let opts = Options { in_place: true, file: true, library_dir: opts.library_dir, base: opts.base, name: opts.name, copied: opts.copied, original: opts.original, wiki: opts.wiki, dir: opts.dir, mentions: opts.mentions, attach: opts.attach, refs: refs.as_ref(), tables: opts.tables, ..Default::default() };
     let mut w = Writer { opts: &opts, files: vec![], generated: vec![], missing: 0, nest: None };
     let _bare = BareHtml::set(opts.original.is_none());
     let mut pieces = w.pieces(&doc.blocks);
@@ -1838,6 +1828,7 @@ fn indent(s: &str, prefix: &str) -> String {
         .join("\n")
 }
 
+
 /// `s` with its last character as a character reference when it is a space
 /// (a no-break space, a tab): a reader drops the end of a line's spaces, and
 /// a line of only spaces is a blank one.
@@ -2153,7 +2144,7 @@ pub fn losses(doc: &Document) -> Vec<Loss> {
 /// `b` written as Markdown reads back as it was.
 fn round_trips(b: &Block) -> bool {
     let mut d = Document { title: RichText::plain("t"), icon: None, cover: None, blocks: vec![b.clone()], props: None, comments: vec![] };
-    // 评论 are kept beside a Markdown file (`comments::Sidecar`), not in it.
+    // 评论 are kept beside a Markdown file (`comment_sidecar::Sidecar`), not in it.
     crate::comments::strip(&mut d, |_| true);
     // an image's `href` (a link) and `src` (a file) read back alike
     let xml = |d: &Document| crate::docxml::serialize(d).replace(" href=", " src=");
@@ -2278,7 +2269,7 @@ mod tests {
         assert_eq!(parse_file(&md, "t", None).blocks[0].children.iter().map(|b| b.text.text.as_str()).collect::<Vec<_>>(), ["a", "", "b  "], "{md}");
         // Another editor's spacer lines are empty paragraphs too; a paste, a copy are as before.
         assert_eq!(texts(&parse_file("a\n\n&nbsp;\n\nb\n", "t", None)), ["a", "", "b"]);
-        assert_eq!(clipboard(None, &doc(&["a", "", "b "]).blocks, Path::new("/")), "a\n\nb\n");
+        assert_eq!(clipboard(None, &doc(&["a", "", "b "]).blocks, Path::new("/"), None), "a\n\nb\n");
     }
     /// A backslash ending a line with more under it is a line break (#676), not shown; the file keeps it,
     /// its line edited or not. At a paragraph's end, or escaped, it is the character.
@@ -2439,13 +2430,13 @@ mod tests {
         crate::vfs::create_dir_all(&out).unwrap();
         crate::vfs::write(root.join(".assets/6191bdf9-map.png"), b"map").unwrap();
         let doc = Document { blocks: vec![Block::new(BlockKind::Image { src_kind: "path".into(), src: ".assets/6191bdf9-map.png".into(), width: None, height: None, caption: None, crop: None, share: None }, RichText::default())], ..Default::default() };
-        assert_eq!(export_to(&doc, &out.join("A.md"), &[], true, &root).unwrap(), 0);
+        assert_eq!(export_to(&doc, &out.join("A.md"), &[], true, &root, None).unwrap(), 0);
         assert!(crate::vfs::read_to_string(out.join("A.md")).unwrap().contains("](assets/6191bdf9-map.png)"));
         assert_eq!(crate::vfs::read(out.join("assets/6191bdf9-map.png")).unwrap(), b"map");
-        export_to(&doc, &out.join("B.md"), &[], true, &root).unwrap();
+        export_to(&doc, &out.join("B.md"), &[], true, &root, None).unwrap();
         assert!(crate::vfs::read_to_string(out.join("B.md")).unwrap().contains("](assets/6191bdf9-map.png)"));
         crate::vfs::write(out.join("assets/6191bdf9-map.png"), b"someone else's").unwrap();
-        export_to(&doc, &out.join("C.md"), &[], true, &root).unwrap();
+        export_to(&doc, &out.join("C.md"), &[], true, &root, None).unwrap();
         assert!(crate::vfs::read_to_string(out.join("C.md")).unwrap().contains("](assets/6191bdf9-map%20%282%29.png)"), "{}", crate::vfs::read_to_string(out.join("C.md")).unwrap());
         assert_eq!(crate::vfs::read(out.join("assets/6191bdf9-map.png")).unwrap(), b"someone else's");
         assert_eq!(crate::vfs::read(out.join("assets/6191bdf9-map (2).png")).unwrap(), b"map");
@@ -2479,7 +2470,7 @@ mod tests {
         assert_eq!(write_file(&parse_file("\\[^a b\\] \\[^1\\](x)\n", "t", None), "", None), "\\[^a b\\] \\[^1\\](x)\n");
         // A Markdown export of a page with one writes it too.
         let mut t = RichText::plain("a");
-        t.push(crate::editor::core::EQUATION, Marks { inline: Some(crate::docxml::to_inline(InlineKind::Footnote("1".into()))), ..Default::default() });
+        t.push(crate::model::EQUATION, Marks { inline: Some(crate::docxml::to_inline(InlineKind::Footnote("1".into()))), ..Default::default() });
         assert_eq!(to_markdown(&Document { blocks: vec![Block::new(BlockKind::Text, t)], ..Default::default() }), "a[^1]\n");
     }
 
@@ -2631,11 +2622,11 @@ mod tests {
             Block::new(BlockKind::Text, eq),
             { let mut b = Block::new(BlockKind::Image { src_kind: "path".into(), src: ".assets/a b.png".into(), width: None, height: None, caption: None, crop: None, share: None }, RichText::default()); b.align = Align::Center; b },
         ];
-        let md = clipboard(Some("T"), &blocks, &root);
+        let md = clipboard(Some("T"), &blocks, &root, None);
         let img = root.join(".assets/a b.png").to_string_lossy().replace(' ', "%20");
         assert!(md.starts_with("# T\n\n## 小节\n\n- [x] done\n\ne: $X_t$\n\n![]("), "{md}");
         assert!(md.contains(&img), "{md}");
-        assert!(!clipboard(None, &blocks[..1], &root).contains("# T"));
+        assert!(!clipboard(None, &blocks[..1], &root, None).contains("# T"));
     }
 
     #[test]
@@ -2716,7 +2707,7 @@ mod tests {
         let again = to_markdown(&Document { blocks: parse_file(&fresh, "page", Some(base)).blocks, ..Default::default() });
         assert_eq!(again, fresh);
         // Copy as Markdown writes the same.
-        let copied = clipboard(None, &doc.blocks[..1], base);
+        let copied = clipboard(None, &doc.blocks[..1], base, None);
         assert_eq!(copied.trim_end(), src.lines().next().unwrap());
         // DocxXML keeps it.
         assert!(crate::docxml::serialize(&doc).contains("<u>under</u>"));
@@ -2767,7 +2758,7 @@ mod tests {
     #[test]
     fn display_math_export_keeps_surrounding_text() {
         let mut text = RichText::plain("before ");
-        text.push(crate::editor::core::EQUATION, Marks { inline: Some(crate::docxml::to_inline(InlineKind::Equation("V = I R\nQ = I^2".into()))), ..Default::default() });
+        text.push(crate::model::EQUATION, Marks { inline: Some(crate::docxml::to_inline(InlineKind::Equation("V = I R\nQ = I^2".into()))), ..Default::default() });
         text.push(" after", Marks::default());
         let doc = Document { blocks: vec![Block::new(BlockKind::Text, text)], ..Default::default() };
         assert_eq!(to_markdown(&doc), "before $$\nV = I R\nQ = I^2\n$$ after\n");
@@ -2922,7 +2913,7 @@ mod tests {
         assert!(matches!(parse_file("> [!note] Outer\n> > [!tip] Inner\n", "t", None).blocks[0].children[1].kind, BlockKind::Callout { .. }));
         assert_eq!(typed("####### seven\n"), "####### seven Z\n");
         // A display equation of one line, its block written again: still a display equation.
-        let eq = |d: &mut Document| { let b = &mut d.blocks[1]; let m = Marks { inline: Some(crate::docxml::to_inline(InlineKind::Equation("x^2".into()))), ..Default::default() }; b.text = RichText::default(); b.text.push(crate::editor::core::EQUATION, m); };
+        let eq = |d: &mut Document| { let b = &mut d.blocks[1]; let m = Marks { inline: Some(crate::docxml::to_inline(InlineKind::Equation("x^2".into()))), ..Default::default() }; b.text = RichText::default(); b.text.push(crate::model::EQUATION, m); };
         assert_eq!(preserved("a\n\n$$\nx\n$$\n", eq), "a\n\n$$\nx^2\n$$\n");
         assert_eq!(parse_file("####### seven\n", "t", None).blocks[0].kind, BlockKind::Text);
     }
@@ -3569,7 +3560,7 @@ mod tests {
     fn a_divider_first_is_not_front_matter() {
         let doc = crate::docxml::parse("<title></title><hr/><p>a</p><hr/><p>b</p>").unwrap();
         let file = write_file(&doc, "", None);
-        for text in [export(&doc, &Options::default()).text, clipboard(None, &doc.blocks, Path::new("/")), file.clone()] {
+        for text in [export(&doc, &Options::default()).text, clipboard(None, &doc.blocks, Path::new("/"), None), file.clone()] {
             assert!(text.starts_with("***\n"), "{text}");
             assert_eq!(write_file(&parse_file(&text, "", None), "", None), file);
         }

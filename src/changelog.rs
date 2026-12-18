@@ -138,12 +138,12 @@ fn notes() -> Option<&'static [(&'static str, &'static str)]> { NOTES.iter().fin
 /// before this launch and was last opened by an older version gets the card.
 /// Records this version either way, so it shows only once.
 pub fn startup(existed: bool) {
-    let mut p = crate::settings::prefs();
+    let mut p = crate::prefs::prefs();
     if p.seen_version == VERSION { return }
     let upgraded = existed && (p.seen_version.is_empty() || crate::update::newer(VERSION, &p.seen_version));
     PENDING.store(upgraded && notes().is_some(), Ordering::Relaxed);
     p.seen_version = VERSION.into();
-    if let Err(e) = crate::settings::save(&p) { log::warn!("changelog: {e:#}"); }
+    if let Err(e) = crate::prefs::save(&p) { log::warn!("changelog: {e:#}"); }
 }
 
 /// The card, while it has not been closed: this version's notes, and the
@@ -154,7 +154,7 @@ pub fn card(on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> 
     let notes = notes().filter(|_| PENDING.load(Ordering::Relaxed));
     let moved = *MIGRATED.lock().unwrap();
     if notes.is_none() && moved.is_none() { return None }
-    let title: String = if notes.is_some() { crate::localized_format!("已更新到 {}", "Updated to {}", VERSION) } else { crate::settings::tr("文档库已改为真实文件夹", "Your library now uses real folders").into() };
+    let title: String = if notes.is_some() { crate::localized_format!("已更新到 {}", "Updated to {}", VERSION) } else { crate::l10n::tr("文档库已改为真实文件夹", "Your library now uses real folders").into() };
     // the notes are the card's body: in the dark `muted-foreground` (#a3a3a3, about 6:1 on the card)
     // rather than the caption grey, which sank to 3.7:1 there
     let body = if crate::theme::dark() { crate::design::color::muted_foreground() } else { Theme::text_caption() };
@@ -165,17 +165,17 @@ pub fn card(on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> 
     let mut list = div().pt(px(6.)).w_full().min_w_0().flex().flex_col().gap(px(4.));
     if let Some((docs, folders)) = moved {
         let s = |n: usize| if n == 1 { "" } else { "s" };
-        let lang = crate::settings::lang();
+        let lang = crate::l10n::lang();
         let text = if cfg!(target_os = "macos") {
-            crate::settings::localized(lang, "文档库改为真实文件夹：访达里看到的就是侧栏，文件以标题命名（{docs} 篇文档、{folders} 个文件夹）",
+            crate::l10n::localized(lang, "文档库改为真实文件夹：访达里看到的就是侧栏，文件以标题命名（{docs} 篇文档、{folders} 个文件夹）",
                 || format!("文档库改为真实文件夹：访达里看到的就是侧栏，文件以标题命名（{docs} 篇文档、{folders} 个文件夹）"),
                 || format!("The library now uses real folders: Finder shows what the sidebar shows, files named by title ({docs} document{}, {folders} folder{})", s(docs), s(folders)))
         } else if cfg!(target_os = "windows") {
-            crate::settings::localized(lang, "文档库改为真实文件夹：文件资源管理器里看到的就是侧栏，文件以标题命名（{docs} 篇文档、{folders} 个文件夹）",
+            crate::l10n::localized(lang, "文档库改为真实文件夹：文件资源管理器里看到的就是侧栏，文件以标题命名（{docs} 篇文档、{folders} 个文件夹）",
                 || format!("文档库改为真实文件夹：文件资源管理器里看到的就是侧栏，文件以标题命名（{docs} 篇文档、{folders} 个文件夹）"),
                 || format!("The library now uses real folders: File Explorer shows what the sidebar shows, files named by title ({docs} document{}, {folders} folder{})", s(docs), s(folders)))
         } else {
-            crate::settings::localized(lang, "文档库改为真实文件夹：文件管理器里看到的就是侧栏，文件以标题命名（{docs} 篇文档、{folders} 个文件夹）",
+            crate::l10n::localized(lang, "文档库改为真实文件夹：文件管理器里看到的就是侧栏，文件以标题命名（{docs} 篇文档、{folders} 个文件夹）",
                 || format!("文档库改为真实文件夹：文件管理器里看到的就是侧栏，文件以标题命名（{docs} 篇文档、{folders} 个文件夹）"),
                 || format!("The library now uses real folders: your file manager shows what the sidebar shows, files named by title ({docs} document{}, {folders} folder{})", s(docs), s(folders)))
         };
@@ -183,7 +183,7 @@ pub fn card(on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> 
     }
     for &(zh, en) in notes.unwrap_or_default() {
         if moved.is_some() && zh == REAL_FOLDERS { continue }
-        list = list.child(line(crate::settings::tr(zh, en).into()));
+        list = list.child(line(crate::l10n::tr(zh, en).into()));
     }
     // The list's scroll position, kept between frames: the fade below shows while more is under it.
     thread_local! { static SCROLL: ScrollHandle = ScrollHandle::new(); }

@@ -12,7 +12,7 @@ use crate::ui::{ui_text};
 /// The「icon + name」column.
 const LABEL_W: f32 = 160.;
 
-fn label(s: &str) -> String { crate::settings::label(s) }
+fn label(s: &str) -> String { crate::l10n::label(s) }
 
 #[derive(Default)]
 pub(crate) struct RecordUi {

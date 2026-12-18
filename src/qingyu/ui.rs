@@ -7,7 +7,8 @@ use crate::design::{
     Spinner, color, geo, icon, scrim,
 };
 use crate::input::{TextField, TextFieldEvent};
-use crate::settings::{group, tr};
+use crate::design::rows::group;
+use crate::l10n::tr;
 use crate::ui::TipExt;
 use fdl_core::remote::qingyu::model::{API_ORIGIN, KeyState};
 use gpui::prelude::FluentBuilder;
@@ -270,7 +271,7 @@ impl Workspace {
         if self.settings_phone.get() {
             return col.child(self.qy_account_phone(&v, cx))
                 .child(self.qy_sync_group(SyncBackend::QingYu, &v, cx))
-                .child(crate::settings::phone_group("qy-footer", None, Some(tr("本机文件夹和笔记会保留，只是停止与轻羽云同步。", "Local folders and notes stay on this device; syncing with QingYu stops.")), vec![
+                .child(crate::prefs::phone_group("qy-footer", None, Some(tr("本机文件夹和笔记会保留，只是停止与轻羽云同步。", "Local folders and notes stay on this device; syncing with QingYu stops.")), vec![
                     crate::design::mobile::ListRow::new("qy-sign-out").title(tr("退出登录", "Sign out")).destructive(true).centered()
                         .on_click(cx.listener(|w, _, _, cx| QingYu::logout(w.window, cx))),
                 ]));
@@ -297,14 +298,14 @@ impl Workspace {
         #[cfg(mobile)]
         if self.settings_phone.get() {
             use crate::design::mobile::ListRow;
-            return crate::settings::phone_group("qy-master-sync", None, Some(desc), vec![
+            return crate::prefs::phone_group("qy-master-sync", None, Some(desc), vec![
                 ListRow::new("qy-master-switch").title(tr("云同步", "Cloud sync"))
                     .child(div().when(locked, |d| d.opacity(0.5)).child(crate::design::mobile::Switch::new(on)))
                     .when(locked, |r| r.passive())
                     .when(!locked, |r| r.on_click(cx.listener(|w, _, _, cx| w.qy_toggle_master_sync(cx)))),
             ]);
         }
-        let switch = crate::settings::switch("qy-master-switch", on).when(locked, |s| s.opacity(0.5))
+        let switch = crate::design::rows::switch("qy-master-switch", on).when(locked, |s| s.opacity(0.5))
             .when(!locked, |s| s.on_click(cx.listener(|w, _, _, cx| w.qy_toggle_master_sync(cx))));
         group("qy-master-sync", None, vec![
             div().w_full().child(Item::new(tr("云同步", "Cloud sync").to_string()).description(Some(desc.to_string())).child(switch)).into_any_element(),
@@ -520,7 +521,7 @@ impl Workspace {
 
         let actions = actions.child(Button::ghost("qy-refresh").sized(ButtonSize::Sm).label(tr("刷新", "Refresh"))
             .disabled(v.busy).on_click(cx.listener(|_, _, _, cx| QingYu::refresh_account(cx))));
-        let phone = self.settings_phone.get();
+        let phone = self.settings.read(cx).settings_phone.get();
         let detail = |text: String| div().text_size(px(g.text - 1.)).text_color(color::muted_foreground()).truncate().child(text);
         let names = div().flex_1().min_w_0().flex().flex_col().gap(px(2.))
             .child(div().text_size(px(g.text)).font_weight(FontWeight::MEDIUM).text_color(color::foreground()).truncate().child(who.clone()))
@@ -578,7 +579,7 @@ impl Workspace {
     #[cfg(mobile)]
     fn qy_account_phone(&self, v: &View, cx: &mut Context<Self>) -> Div {
         use crate::design::mobile::{ListRow, tone, GROUP_R, ROW_PX};
-        let t = crate::phone::text;
+        let t = crate::platform::text;
         let p = v.profile.as_ref().unwrap();
         let who = [&p.display_name, &p.name, &p.email].into_iter().find(|s| !s.is_empty()).cloned().unwrap_or_default();
         let head = div().id("qy-account-head").w_full().px(px(ROW_PX)).py(px(14.)).flex().items_center().gap(px(14.))
@@ -589,7 +590,7 @@ impl Workspace {
                 .when(who != p.email && !p.email.is_empty(), |d| d.child(div().text_size(px(t(15.))).line_height(px(t(20.))).text_color(tone::caption()).truncate().child(p.email.clone()))))
             .child(icon("chevron-right", 16., tone::chevron()).flex_none())
             .on_click(cx.listener(|w, _, _, cx| {
-                crate::phone::haptic(crate::phone::Haptic::Light);
+                crate::platform::haptic(crate::platform::Haptic::Light);
                 w.qingyu.dialog = Some(QingYuDialog::AccountActions);
                 cx.notify();
             }));
@@ -614,7 +615,7 @@ impl Workspace {
                     .child(div().h_full().w(relative(ratio)).min_w(px(6.)).rounded_full().bg(tone::accent())))
                 .into_any_element());
         }
-        crate::settings::phone_group_mixed("qy-account", None, None, rows)
+        crate::prefs::phone_group_mixed("qy-account", None, None, rows)
     }
 
     /// 手机上的「同步」：开关、笔记库和「立即同步」一组，密钥单独一组，说明放在组下面，
@@ -622,7 +623,7 @@ impl Workspace {
     #[cfg(mobile)]
     fn qy_sync_phone(&self, backend: SyncBackend, v: &View, cx: &mut Context<Self>) -> Div {
         use crate::design::mobile::ListRow;
-        use crate::settings::phone_group;
+        use crate::prefs::phone_group;
         let here = v.active == Some(backend);
         let on = v.syncing_to(backend);
         let syncing = matches!(v.sync, SyncPhase::Syncing);
@@ -639,13 +640,13 @@ impl Workspace {
             rows.push(ListRow::new("qy-sync-now").title(tr("立即同步", "Sync now"))
                 .when(idle, |r| r.passive().opacity(0.5))
                 .when(!idle, |r| r.on_click(cx.listener(|w, _, window, cx| {
-                    crate::phone::haptic(crate::phone::Haptic::Light);
+                    crate::platform::haptic(crate::platform::Haptic::Light);
                     if !QingYu::view(cx).key_unlocked { w.open_qy_key_for_sync(window, cx); return; }
                     QingYu::sync_now(cx);
                 }))));
             rows.push(ListRow::new("qy-copy-sync-log").title(tr("复制同步日志", "Copy sync log"))
                 .on_click(cx.listener(|w, _, _, cx| {
-                    crate::phone::haptic(crate::phone::Haptic::Light);
+                    crate::platform::haptic(crate::platform::Haptic::Light);
                     w.copy_qy_sync_log(cx);
                 })));
         }
@@ -706,7 +707,7 @@ impl Workspace {
             .child(ListRow::new("qy-refresh").title(tr("刷新", "Refresh"))
                 .when(busy, |r| r.passive().opacity(0.5))
                 .when(!busy, |r| r.on_click(cx.listener(|w, _, _, cx| { w.close_qy_account_actions(cx); QingYu::refresh_account(cx); }))));
-        crate::settings::phone_sheet("qy-account-actions", tr("账号操作", "Account actions").into(), false,
+        crate::prefs::phone_sheet("qy-account-actions", tr("账号操作", "Account actions").into(), false,
             body.px(px(mobile::EDGE)).into_any_element(), |w, _, cx| w.close_qy_account_actions(cx), window, cx)
     }
 
@@ -742,7 +743,7 @@ impl Workspace {
         let desc = qy_switch_desc(backend, v);
         let locked = v.busy || matches!(v.sync, SyncPhase::Syncing);
         let id = SharedString::from(format!("qy-sync-switch-{}", backend as usize));
-        let switch = crate::settings::switch(id.clone(), on).when(locked, |s| s.opacity(0.5))
+        let switch = crate::design::rows::switch(id.clone(), on).when(locked, |s| s.opacity(0.5))
             .when(!locked, |s| s.on_click(cx.listener(move |w, _, window, cx| w.qy_toggle_sync(backend, window, cx))));
         div().w_full().child(Item::new(title.to_string()).description(Some(desc.to_string()))
             .child(div().relative().child(switch).children(crate::devtools::anchor_probe(id))))
@@ -890,7 +891,7 @@ impl Workspace {
                 .on_click(cx.listener(move |_, _, _, cx| {
                     QingYu::resolve_conflict(rel_remote.clone(), super::ConflictAction::KeepRemote, cx);
                 }));
-            if self.settings_phone.get() {
+            if self.settings.read(cx).settings_phone.get() {
                 let g = geo();
                 conflict_rows.push(
                     div().w_full().px(px(g.item_px)).py(px(g.item_py)).flex().flex_col().gap(px(8.))

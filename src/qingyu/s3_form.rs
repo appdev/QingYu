@@ -4,7 +4,7 @@ use super::ui::QingYuDialog;
 use crate::app::Workspace;
 use crate::design::{Button, ButtonSize, Card, Field, FieldGroup, Item, Label, Notice, Switch, geo};
 use crate::input::TextField;
-use crate::settings::{diagnostic, tr};
+use crate::l10n::{diagnostic, tr};
 use crate::ui::TipExt;
 use fdl_core::remote::qingyu::s3::CustomS3Config;
 use gpui::{prelude::FluentBuilder, *};

@@ -1,12 +1,12 @@
 //! `quiet window`: Quiet's windows from the command line — bring it forward, full screen, center,
-//! size, place, maximize, minimize, and where they are. Through `fdl_core::control`, the running
+//! size, place, maximize, minimize, and where they are. Through `fdl_core::api::sync::control`, the running
 //! app's own channel (never a `quietmd://` link a web page could open too); `front` starts Quiet
 //! when it is not running.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use fdl_core::control::{self, Instance};
+use fdl_core::api::sync::control::{self, Instance};
 use serde_json::{Value, json};
 
 use crate::Args;

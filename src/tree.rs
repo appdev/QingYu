@@ -1,17 +1,13 @@
 //! 我的文档 as a page tree: parent links kept in the
-//! index, the sidebar's expand state, 新建子页面, 移动到 and its dialog, and
+//! index, the sidebar's expand state, 新建子页面, 移动到 (its dialog: `move_dialog`), and
 //! the ancestor chain used by the header breadcrumbs.
 
 use crate::app::Workspace;
-use crate::settings::display_title;
-use crate::editor::view::SubPage;
 use crate::input::{TextField, TextFieldEvent};
+use crate::theme::Theme;
+use gpui::*;
+
 use crate::store::Entry;
-use crate::theme::{self, Theme};
-use crate::design::{Button, Dialog, Field, FieldSize, Separator, scrim};
-use crate::design::Pointer;
-use crate::ui::{ROW_RADIUS, icon, ui_text};
-use gpui::{prelude::FluentBuilder, *};
 use std::collections::{HashMap, HashSet};
 
 /// Children of every page, keyed by parent (`None`: the top level, in list
@@ -31,7 +27,7 @@ impl<'a> Tree<'a> {
 
     /// 我的文档 ordered by the page list's setting (`order`), or — when it is
     /// not given — by the arrangement the user dragged into place.
-    pub fn with_order(entries: &'a [Entry], order: Option<crate::folder_page::Order>) -> Self {
+    pub fn with_order(entries: &'a [Entry], order: Option<crate::page_order::Order>) -> Self {
         Self::with_overrides(entries, order, None)
     }
 
@@ -39,7 +35,7 @@ impl<'a> Tree<'a> {
     /// or under a folder inside one that did — sorts by that nearest folder's field and
     /// direction. The top level and folders following the global setting sort by
     /// `order` (and `None`: the hand order, under which overrides are not used).
-    pub fn with_overrides(entries: &'a [Entry], order: Option<crate::folder_page::Order>, overrides: Option<&crate::folder_page::FolderSorts>) -> Self {
+    pub fn with_overrides(entries: &'a [Entry], order: Option<crate::page_order::Order>, overrides: Option<&crate::page_order::FolderSorts>) -> Self {
         // Only folders take children. Every step over all entries is one lookup in
         // this small table, not a set of every id: the tree is rebuilt each frame
         // the sidebar draws, and a vault of 15,000 notes made that 5 ms a frame.
@@ -81,8 +77,8 @@ impl<'a> Tree<'a> {
         };
         // Each folder's order: its nearest folder that set one (the parent chain goes
         // through documents too, so a folder deep inside a set folder still follows it).
-        let resolved: Option<Vec<Option<crate::folder_page::Order>>> = order
-            .filter(|o| o.field != crate::folder_page::PageSort::Manual && overrides.is_some_and(|ov| !ov.is_empty()))
+        let resolved: Option<Vec<Option<crate::page_order::Order>>> = order
+            .filter(|o| o.field != crate::page_order::PageSort::Manual && overrides.is_some_and(|ov| !ov.is_empty()))
             .map(|base| {
                 let up: HashMap<&str, &str> = entries.iter().filter_map(|e| Some((e.id.as_str(), e.meta.parent.as_deref()?))).collect();
                 fids.iter().map(|id| {
@@ -91,7 +87,7 @@ impl<'a> Tree<'a> {
                     for _ in 0..4096 {
                         let f = cur?;
                         if let Some(s) = overrides.and_then(|ov| ov.get(f)) {
-                            return Some(crate::folder_page::Order { field: s.field, dir: s.dir, folders_first: base.folders_first });
+                            return Some(crate::page_order::Order { field: s.field, dir: s.dir, folders_first: base.folders_first });
                         }
                         cur = up.get(f).copied().filter(|p| *p != f);
                     }
@@ -182,15 +178,6 @@ impl<'a> Tree<'a> {
 }
 
 /// What a sidebar row or a folder page's card shows of `e`: its links, reminders and body stay behind.
-/// The folders whose row shows another title or icon than their 正文 (`Entry::note`): each one's
-/// place in `entries` and the 正文's title and icon, for `sync_note_rows`.
-pub(crate) fn note_faces(entries: &[Entry]) -> Vec<(usize, String, Option<String>)> {
-    let notes: HashMap<&str, usize> = entries.iter().enumerate().filter_map(|(i, e)| Some((e.note.as_deref()?, i))).collect();
-    if notes.is_empty() { return vec![]; }
-    entries.iter().filter_map(|e| notes.get(e.id.as_str()).map(|&f| (f, e))).filter(|(f, e)| entries[*f].title != e.title || entries[*f].icon != e.icon)
-        .map(|(f, e)| (f, e.title.clone(), e.icon.clone())).collect()
-}
-
 pub(crate) fn face(e: &Entry) -> Entry {
     Entry { id: e.id.clone(), meta: e.meta.clone(), title: e.title.clone(), icon: e.icon.clone(), body: Default::default(),
         props: None, reminders: vec![], links: vec![], note: e.note.clone(), top: e.top.clone(), tags: vec![], aliases: vec![] }
@@ -215,544 +202,11 @@ pub(crate) fn shown_row<'s>(above: &[&'s str], id: &'s str, open: impl Fn(&str) 
 }
 
 /// The one top-level folder of all `keys` (`None` for one not known, or none at all).
-fn one_top(mut keys: impl Iterator<Item = Option<String>>) -> Option<String> {
+pub(crate) fn one_top(mut keys: impl Iterator<Item = Option<String>>) -> Option<String> {
     let first = keys.next()??;
     keys.all(|k| k.as_deref() == Some(first.as_str())).then_some(first)
 }
 
-/// The 移动到 dialog.
-pub struct MoveDialog {
-    /// Pages being moved (each with its subtree).
-    pub ids: Vec<String>,
-    picker: Entity<FolderPicker>,
-}
-
-pub(crate) struct FolderPicker {
-    pub target: Option<String>,
-    expanded: HashSet<String>,
-    search: Entity<TextField>,
-    scroll: ScrollHandle,
-    _search: Subscription,
-}
-
-impl FolderPicker {
-    pub(crate) fn new(top: Option<String>, cancel: fn(&mut Workspace, &mut Window, &mut Context<Workspace>), window: &mut Window, cx: &mut Context<Workspace>) -> Entity<Self> {
-        let search = cx.new(|cx| {
-            let mut field = TextField::new("搜索目标位置", cx);
-            field.placeholder_color = Theme::text_placeholder();
-            field
-        });
-        let sub = cx.subscribe_in(&search, window, move |w, _, ev: &TextFieldEvent, window, cx| {
-            if let TextFieldEvent::Cancel = ev { cancel(w, window, cx); }
-            cx.notify();
-        });
-        let expanded = top.map(|key| crate::shared_store::top_row(&key)).into_iter().collect();
-        cx.new(|_| Self { target: None, expanded, search, scroll: ScrollHandle::new(), _search: sub })
-    }
-
-    pub(crate) fn focus_handle(&self, cx: &App) -> FocusHandle { self.search.focus_handle(cx) }
-}
-
-impl Workspace {
-    /// Ancestors of `id`, top level first.
-    pub(crate) fn ancestors(&self, id: &str) -> Vec<&Entry> {
-        let mut out: Vec<&Entry> = vec![];
-        let mut cur = self.entries.iter().find(|e| e.id == id);
-        while let Some(p) = cur.and_then(|e| e.meta.parent.as_deref()).and_then(|p| self.entries.iter().find(|e| e.id == p)) {
-            if p.id == id || out.iter().any(|e| e.id == p.id) {
-                break;
-            }
-            out.push(p);
-            cur = Some(p);
-        }
-        // A folder's 正文 is the folder's row: the folder is not above it.
-        if out.first().is_some_and(|f| f.note.as_deref() == Some(id)) { out.remove(0); }
-        out.reverse();
-        out
-    }
-
-    /// The row document `id` is shown as: its folder when it is the folder's
-    /// 正文 (#357), so 删除, 移动 and 重命名 take the whole folder.
-    pub(crate) fn row_of(&self, id: &str) -> String {
-        self.entries.iter().find(|e| e.note.as_deref() == Some(id)).map_or_else(|| id.to_string(), |f| f.id.clone())
-    }
-
-    /// The document row `id` opens: a folder's 正文, or itself.
-    pub(crate) fn note_or(&self, id: &str) -> String {
-        self.entries.iter().find(|e| e.id == id).and_then(|e| e.note.clone()).unwrap_or_else(|| id.to_string())
-    }
-
-    /// Whether 新建子文档 is offered on `id`'s row: a document of the library, or one with children.
-    pub(crate) fn takes_children(&self, id: &str) -> bool {
-        self.entries.iter().find(|e| e.id == id).is_some_and(|e| match e.meta.folder {
-            // a folder with a 正文 page takes pages under it; one a 数据库 lives in (with its 笔记) doesn't
-            Some(_) => e.note.as_ref().is_some_and(|n| self.entries.iter().find(|x| &x.id == n).is_none_or(|x| x.meta.kind.is_doc())),
-            None => !e.meta.local() && e.meta.kind.is_doc() && !e.meta.markdown && self.store.can_have_children(id),
-        })
-    }
-
-    /// The folder rows show their 正文's title and icon, also while it is typed.
-    pub(crate) fn sync_note_rows(&mut self) {
-        let generation = self.entries.generation();
-        if generation == self.synced_note_generation { return; }
-        self.synced_note_generation = generation;
-        // Only when one differs: this runs on every list, a change rebuilds the rows, and the
-        // rows the windows share come with them already (`SharedStore::rows`).
-        let picks = note_faces(&self.entries);
-        if picks.is_empty() { return; }
-        let entries = self.entries.edit();
-        for (f, title, icon) in picks { let e = &mut entries[f]; e.title = title; e.icon = icon; }
-    }
-
-    /// Expand the sidebar down to `id`. Only where the row was just made or changed (renamed,
-    /// imported, created) and for 在侧栏中显示: opening a page leaves the folders as they are (#556).
-    pub(crate) fn reveal_in_tree(&mut self, id: &str) {
-        let ids: Vec<String> = self.ancestors(id).iter().map(|e| e.id.clone()).collect();
-        self.expanded.extend(ids);
-    }
-
-    /// The row the sidebar marks for the open page (the document, else the folder page): its own,
-    /// or, inside folded folders, the outermost folded one holding it (#556).
-    pub(crate) fn here_row(&self) -> Option<String> {
-        let id = match self.view {
-            crate::app::View::Doc => self.row_of(self.current.as_deref()?),
-            crate::app::View::Folder => self.folder_current.clone()?,
-            _ => return None,
-        };
-        let above: Vec<&str> = self.ancestors(&id).iter().map(|e| e.id.as_str()).collect();
-        Some(shown_row(&above, &id, |f| self.expanded.contains(f)).to_string())
-    }
-
-    /// `here_row` for this frame's sidebar, worked out again only when what it reads changed.
-    pub(crate) fn update_sidebar_here(&mut self) {
-        let from = (self.view, self.current.clone(), self.folder_current.clone(), self.entries.generation(), self.expanded.clone());
-        if self.here_from.as_ref() == Some(&from) { return; }
-        self.sidebar_here = self.here_row();
-        self.here_from = Some(from);
-    }
-
-    /// 在侧栏中显示: the open page's row, its folders unfolded, the sidebar shown and
-    /// scrolled to it (after the next layout, which places the rows that just appeared).
-    pub(crate) fn reveal_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let id = match self.view {
-            crate::app::View::Doc => self.current.as_deref().map(|c| self.row_of(c)),
-            crate::app::View::Folder => self.folder_current.clone(),
-            _ => None,
-        };
-        let Some(id) = id else { return };
-        if self.focus_mode.on() { self.leave_focus(window, cx); }
-        self.set_sidebar(true, cx);
-        self.reveal_in_tree(&id);
-        // Two frames: the first lays out the unfolded rows, the second has measured them.
-        let this = cx.entity().downgrade();
-        window.on_next_frame(move |window, _| window.on_next_frame(move |_, cx| {
-            let _ = this.update(cx, |w, cx| {
-                if let Some(i) = w.tree_rows().iter().position(|(r, _)| *r == id) { w.tree_reveal(i); cx.notify(); }
-            });
-        }));
-        cx.notify();
-    }
-
-    /// Hand the open document its child pages (for 子页面列表 blocks).
-    pub(crate) fn sync_sub_pages(&mut self, cx: &mut Context<Self>) {
-        let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else { return };
-        let pages = Tree::new(&self.entries)
-            .children(self.entries.iter().find(|e| e.id == id).and_then(|e| e.meta.parent.as_deref()))
-            .iter()
-            .filter(|e| e.id != id)
-            .map(|e| SubPage { id: e.id.clone(), title: e.title.clone(), icon: e.icon.clone() })
-            .collect();
-        ed.update(cx, |e, cx| e.set_sub_pages(pages, cx));
-        self.sync_links(cx);
-    }
-
-    /// A new page under `parent`, opened: in a folder (the folder's "+" →
-    /// 文档), or 新建子文档 under a document or a document with children (#357),
-    /// which puts a document without children in a folder of its name first.
-    pub fn new_child(&mut self, parent: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(e) = self.entries.iter().find(|e| e.id == parent) else { return };
-        let plain_folder = e.meta.folder.is_some() && e.note.is_none();
-        if !plain_folder && !self.takes_children(parent) { return; }
-        // 锁定: nothing added to a locked folder, no child under a locked page (it would move into a folder)
-        if self.refuse_locked(parent, cx) { return cx.notify() }
-        let p = parent.to_string();
-        if !self.save_before(cx, move |w, window, cx| w.new_child(&p, window, cx)) {
-            return;
-        }
-        let file_before = self.store.track_file_changes();
-        let made = if plain_folder { self.store.create().and_then(|(id, _)| self.store.set_parent(&id, Some(parent)).map(|_| id)) }
-            else { self.store.create_child(parent, &crate::model::Document::default()) };
-        match made {
-            Ok(id) => {
-                self.entries.set(self.store.list());
-                self.sort();
-                if let Some(folder) = self.entries.iter().find(|e| e.id == id).and_then(|e| e.meta.parent.clone()) {
-                    self.expanded.insert(folder.clone());
-                    self.reveal_in_tree(&folder);
-                }
-                self.open(&id, window, cx);
-                if let Some(ed) = &self.editor { let f = ed.read(cx).focus.clone(); window.focus(&f, cx); }
-            }
-            Err(e) => self.status = crate::app::SaveStatus::Failed(crate::localized_format!("新建失败：{}", "Could not create document: {}", crate::settings::diagnostic(&e.to_string()))),
-        }
-        self.remember_files(file_before, if plain_folder { crate::settings::tr("新建文档", "New document") } else { crate::settings::tr("新建子文档", "New subdocument") });
-        cx.notify();
-    }
-
-    pub(crate) fn open_move(&mut self, ids: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
-        self.row_menu = None;
-        let ids: Vec<String> = ids.iter().map(|id| self.row_of(id)).collect();
-        // 锁定: stays where it is
-        if ids.iter().any(|id| self.refuse_locked(id, cx)) { self.doc_menu = false; return cx.notify() }
-        // the top-level folder the pages are from starts open, as its tree was under 我的文档
-        let picker = FolderPicker::new(self.move_source(&ids), Self::close_move, window, cx);
-        window.focus(&picker.read(cx).focus_handle(cx), cx);
-        self.move_dlg = Some(MoveDialog { ids, picker });
-        cx.notify();
-    }
-
-    pub(crate) fn close_move(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_dlg = None;
-        // The keys back to the window, not the page: ⌘Z right away undoes the move (`capture_file_history`).
-        window.focus(&self.focus, cx);
-        cx.notify();
-    }
-
-    /// 移动到: hang each page under `target` (`None`: top level), skipping
-    /// moves into its own subtree.
-    /// Shown at once and written off the window's thread, as a drop in the
-    /// sidebar is (`tree_writes.rs`): moving a folder rewrites the links across
-    /// its edge. One that fails goes back where it was, with a toast saying why.
-    pub(crate) fn move_docs(&mut self, ids: &[String], target: Option<String>, cx: &mut Context<Self>) {
-        use crate::tree_writes::{PendingMove, TreeWrite};
-        let ids: Vec<String> = ids.iter().map(|id| self.row_of(id)).collect();
-        if ids.iter().any(|id| self.refuse_locked(id, cx)) || self.refuse_locked_folder(target.as_deref(), cx) { return cx.notify() }
-        let tree = Tree::new(&self.entries);
-        // 上层优先: what a moved folder holds goes with it, not out of it.
-        let picked = tree.outermost(&ids);
-        let ids: Vec<String> = picked.iter().filter(|id| !target.as_ref().is_some_and(|t| tree.subtree(id).contains(t))).cloned().collect();
-        if ids.is_empty() {
-            // The dialog hides the picked folders; this is its safety net.
-            if !picked.is_empty() { self.show_toast_kind(crate::ui::ToastKind::Error, crate::settings::tr("请选所选文件夹以外的位置", "Pick a place outside the selected folders"), cx); }
-            return;
-        }
-        let file_before = self.entries.to_vec();
-        let mut moves: Vec<PendingMove> = ids.iter().map(|id| PendingMove { id: id.clone(), parent: target.clone(), before: None, history: 0, joined: ids.len() > 1 }).collect();
-        for m in &moves { self.apply_tree_move(m); }
-        // One step of the file history for all of them.
-        let history = self.remember_tree_move(file_before, crate::settings::tr("移动", "Move"));
-        for mut m in moves.drain(..) { m.history = history; self.queue_tree_write(TreeWrite::Move(m), cx); }
-        if let Some(t) = &target {
-            self.expanded.insert(t.clone());
-            self.reveal_in_tree(&t.clone());
-        }
-        self.sync_sub_pages(cx);
-        self.sort();
-        self.show_toast(crate::settings::text("移动成功"), cx);
-        cx.notify();
-    }
-
-    /// 手动排序 for several rows at once (a drag of the checked rows, 移到最前 / 移到最后): `ids` under
-    /// `parent`, before `before` (`None`: last), in the list's order, as one step of the history.
-    /// A folder goes with what it holds and never into itself; top-level folders stay put.
-    pub(crate) fn place_docs(&mut self, ids: &[String], parent: Option<String>, before: Option<String>, label: &'static str, cx: &mut Context<Self>) {
-        self.place_groups(vec![(ids.to_vec(), parent, before)], label, cx);
-    }
-
-    /// Applies one or more sibling-order moves as a single undo step and a single `self.sort()`.
-    fn place_groups(&mut self, groups: Vec<(Vec<String>, Option<String>, Option<String>)>, label: &'static str, cx: &mut Context<Self>) {
-        use crate::tree_writes::{PendingMove, TreeWrite};
-        let tree = Tree::new(&self.entries);
-        let order: HashMap<String, usize> = tree.rows(|_| true).into_iter().enumerate().map(|(i, (e, _))| (e.id.clone(), i)).collect();
-        let mut prepared: Vec<(Vec<String>, Option<String>, Option<String>)> = vec![];
-        let mut total = 0usize;
-        for (raw_ids, parent, before) in groups {
-            let mut ids: Vec<String> = tree.outermost(&raw_ids).into_iter()
-                .filter(|id| crate::shared_store::top_of_row(id).is_none() && !parent.as_ref().is_some_and(|p| tree.subtree(id).contains(p))).collect();
-            ids.sort_by_key(|id| order.get(id).copied().unwrap_or(usize::MAX));
-            let before = before.filter(|b| !ids.contains(b));
-            if !ids.is_empty() {
-                total += ids.len();
-                prepared.push((ids, parent, before));
-            }
-        }
-        if total == 0 { return }
-        // 锁定: nothing moves out of or into a locked folder, nor is a locked page moved
-        if prepared.iter().any(|(ids, parent, _)| ids.iter().any(|id| self.refuse_locked(id, cx)) || self.refuse_locked_folder(parent.as_deref(), cx)) { return cx.notify() }
-        let file_before = self.entries.to_vec();
-        let mut moves: Vec<PendingMove> = Vec::with_capacity(total);
-        let mut expand: Vec<String> = vec![];
-        for (ids, parent, before) in prepared {
-            let id_set: HashSet<&str> = ids.iter().map(String::as_str).collect();
-            // Crossing into another top-level folder updates the moved subtrees' `top`.
-            for id in &ids {
-                if let Some((_, to)) = self.store.crossing(id, parent.as_deref()) {
-                    let moved = Tree::new(&self.entries).subtree(id);
-                    for e in self.entries.edit().iter_mut().filter(|e| moved.contains(&e.id)) { e.top = to.clone(); }
-                }
-            }
-            let mut siblings: Vec<String> = Tree::new(&self.entries).children(parent.as_deref()).iter()
-                .filter(|e| !id_set.contains(e.id.as_str())).map(|e| e.id.clone()).collect();
-            let pos = before.as_ref().and_then(|b| siblings.iter().position(|k| k == b)).unwrap_or(siblings.len());
-            siblings.splice(pos..pos, ids.iter().cloned());
-            let rank: HashMap<&str, usize> = siblings.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
-            for e in self.entries.edit().iter_mut() {
-                if id_set.contains(e.id.as_str()) { e.meta.parent = parent.clone(); }
-                if let Some(&i) = rank.get(e.id.as_str()) {
-                    if parent.is_none() { e.meta.top_order = Some(i as u64 + 1); }
-                    else { e.meta.order = i as u64 + 1; e.meta.top_order = None; }
-                }
-            }
-            if let Some(p) = &parent { expand.push(p.clone()); }
-            for id in ids {
-                moves.push(PendingMove { id, parent: parent.clone(), before: before.clone(), history: 0, joined: total > 1 });
-            }
-        }
-        self.sort();
-        let history = self.remember_tree_move(file_before, label);
-        for mut m in moves.drain(..) { m.history = history; self.queue_tree_write(TreeWrite::Move(m), cx); }
-        for p in expand { self.expanded.insert(p); }
-        self.sync_sub_pages(cx);
-        cx.notify();
-    }
-
-    /// 移到最前 / 移到最后 on the checked rows: each to the top or the bottom among its siblings, keeping
-    /// their order, as one undo step. Under an automatic order nothing moves and a toast says why, as a drag's does.
-    pub(crate) fn batch_to_end(&mut self, last: bool, cx: &mut Context<Self>) {
-        if self.folder_page.order().field != crate::folder_page::PageSort::Manual {
-            self.show_toast_with(crate::design::Toast::new(crate::ui::ToastKind::Info, crate::settings::tr("当前按自动顺序排列", "Pages are sorted automatically"))
-                .description(crate::settings::tr("在文件夹页的「显示」里选「手动排序」后可以拖动", "Choose Manual order in a folder's View menu to drag them")), cx);
-            return;
-        }
-        let Some(sel) = self.batch.clone() else { return };
-        let tree = Tree::new(&self.entries);
-        let ids: HashSet<String> = tree.outermost(&sel).into_iter().collect();
-        let rows: Vec<(String, Option<String>)> = tree.rows(|_| true).into_iter().map(|(e, _)| (e.id.clone(), e.meta.parent.clone())).collect();
-        let mut parents: Vec<Option<String>> = vec![];
-        for (id, p) in &rows { if ids.contains(id) && !parents.contains(p) { parents.push(p.clone()); } }
-        let label = if last { crate::settings::tr("移到最后", "Move to Bottom") } else { crate::settings::tr("移到最前", "Move to Top") };
-        let mut groups = vec![];
-        for parent in parents {
-            let siblings: Vec<String> = rows.iter().filter(|(_, p)| *p == parent).map(|(id, _)| id.clone()).collect();
-            let group: Vec<String> = siblings.iter().filter(|id| ids.contains(*id)).cloned().collect();
-            if group.is_empty() || group.len() == siblings.len() { continue }
-            if !last && siblings.starts_with(&group) { continue }
-            if last && siblings.ends_with(&group) { continue }
-            let before = if last { None } else { siblings.iter().find(|id| !ids.contains(*id)).cloned() };
-            groups.push((group, parent, before));
-        }
-        self.place_groups(groups, label, cx);
-        self.row_menu = None;
-        cx.notify();
-    }
-
-    /// The top-level folder the pages `ids` are all in; `None` when they are in several.
-    pub(crate) fn move_source(&self, ids: &[String]) -> Option<String> { one_top(ids.iter().map(|id| self.store.top_of(id))) }
-
-    pub(crate) fn render_folder_picker(&self, picker: &Entity<FolderPicker>, excluded: &[String], from: Option<&str>, single: bool, height: f32, cx: &mut Context<Self>) -> Div {
-        let tree = Tree::new(&self.entries);
-        let hidden: HashSet<String> = excluded.iter().flat_map(|id| tree.subtree(id)).collect();
-        let state = picker.read(cx);
-        let q = state.search.read(cx).query().trim().to_lowercase();
-        let selected = state.target.clone();
-        let expanded = state.expanded.clone();
-        let scroll = state.scroll.clone();
-        let search_field = state.search.clone();
-        let border = crate::design::color::border();
-
-        let search = Field::new("move-search")
-            .sized(FieldSize::Sm)
-            .mt(px(12.))
-            .mx(px(if single { 12. } else { 8. }))
-            .mb(px(10.))
-            .child(crate::design::icon("search", 16., crate::design::color::muted_foreground()))
-            .child(div().flex_1().min_w_0().flex().child(search_field));
-        // The location column reads like a sidebar: a grey surface and
-        // a quiet pill for the selected location (only needed with multiple libraries).
-        let (top_search, left) = if single {
-            (Some(search), None)
-        } else {
-            let left = div()
-                .w(px(240.))
-                .flex_none()
-                .flex()
-                .flex_col()
-                .bg(Theme::bg_overlay())
-                .rounded_l(px(9.))
-                .child(search)
-                .children(from.map(|name|
-                    div()
-                        .mx(px(8.))
-                        .h(px(30.))
-                        .pl(px(10.))
-                        .pr(px(10.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(9.))
-                        .bg(Theme::fill_hover_strong())
-                        .child(icon("folder", 15., Theme::icon()))
-                        .child(div().ml(px(8.)).text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 7.)).child(ui_text(name.to_owned())))));
-            (None, Some(left))
-        };
-
-        let row = |key: String, selected: bool| {
-            div()
-                .id(SharedString::from(key))
-                .h(px(30.))
-                .mb(px(2.))
-                .pr(px(5.))
-                .flex()
-                .items_center()
-                .rounded(px(ROW_RADIUS))
-                .cursor_default()
-                .when(selected, |d| d.bg(Theme::fill_hover_strong()))
-                .when(!selected, |d| d.hover(|s| s.bg(Theme::fill_hover())))
-        };
-        let title = |t: String| div().ml(px(9.)).flex_1().min_w_0().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 7.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(ui_text(t));
-        let page_icon = |e: &Entry| match &e.icon {
-            _ if e.meta.folder.is_some() && e.note.is_none() => icon("folder", 16., Theme::icon()).into_any_element(),
-            Some(em) => div().size(px(16.)).flex_none().flex().items_center().justify_center().text_size(px(14.)).child(em.clone()).into_any_element(),
-            None => icon(crate::search::file_glyph(&e.meta), 16., Theme::icon()).into_any_element(),
-        };
-        // rows 8 from the side: while the tree scrolls it makes room for the shared scrollbar's lane
-        let mut list = crate::design::scroll::make_room(div().id("move-tree").flex_1().min_w_0().px(px(8.)).py(px(12.)).overflow_y_scroll().track_scroll(&scroll), "move-tree", 8.);
-        if q.is_empty() {
-            // The top-level folders' rows (`top_row`) are the tree's first level.
-            for (e, depth) in tree.rows(|id| expanded.contains(id)) {
-                if hidden.contains(&e.id) || e.meta.folder.is_none() {
-                    continue;
-                }
-                let kids = tree.children(Some(&e.id)).iter().any(|c| !hidden.contains(&c.id));
-                let open = expanded.contains(&e.id);
-                let (pick, toggle) = (e.id.clone(), e.id.clone());
-                let (choice_picker, expand_picker) = (picker.clone(), picker.clone());
-                list = list.child(
-                    row(format!("move-{}", e.id), selected.as_deref() == Some(e.id.as_str()))
-                        .pl(px(16. + 20. * depth as f32))
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("move-arrow-{}", e.id)))
-                                .size(px(20.))
-                                .p(px(5.))
-                                .mr(px(8.))
-                                .flex_none()
-                                .rounded(px(5.))
-                                .when(kids, |d| {
-                                    d.cursor_control().hover(|s| s.bg(Theme::fill_hover_strong()))
-                                        .child(icon("tree-triangle", 10., Theme::icon_muted()).when(open, |s| s.with_transformation(Transformation::rotate(radians(std::f32::consts::FRAC_PI_2)))))
-                                        .on_click(cx.listener(move |_, _, _, cx| {
-                                            cx.stop_propagation();
-                                            expand_picker.update(cx, |state, _| {
-                                                if !state.expanded.remove(&toggle) { state.expanded.insert(toggle.clone()); }
-                                            });
-                                            cx.notify();
-                                        }))
-                                }),
-                        )
-                        .child(page_icon(e))
-                        .child(title(display_title(&e.title)))
-                        .relative().children(crate::devtools::anchor_probe(format!("move:{}", display_title(&e.title))))
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            choice_picker.update(cx, |state, _| state.target = Some(pick.clone()));
-                            cx.notify();
-                        })),
-                );
-            }
-        } else {
-            let hits: Vec<&Entry> = self.entries.iter().filter(|e| e.meta.folder.is_some() && !e.meta.local() && !hidden.contains(&e.id) && { let t = display_title(&e.title); t.to_lowercase().contains(&q) || fdl_core::spell::matches(&t, &q) }).collect();
-            if hits.is_empty() {
-                list = list.child(div().pt(px(80.)).flex().justify_center().text_size(px(theme::ui_font())).text_color(Theme::text_caption()).child(crate::settings::text("无搜索结果")));
-            }
-            for e in hits {
-                let pick = e.id.clone();
-                let picker = picker.clone();
-                list = list.child(
-                    row(format!("move-hit-{}", e.id), selected.as_deref() == Some(e.id.as_str()))
-                        .pl(px(16.))
-                        .child(page_icon(e))
-                        .child(title(display_title(&e.title)))
-                        .relative().children(crate::devtools::anchor_probe(format!("move:{}", display_title(&e.title))))
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            picker.update(cx, |state, _| state.target = Some(pick.clone()));
-                            cx.notify();
-                        })),
-                );
-            }
-        }
-
-        let tree_box = list.child(crate::design::scroll::bar("move-tree", &scroll, crate::design::geo().button_r));
-        if let Some(left) = left {
-            div()
-                .h(px(height))
-                .flex()
-                .border_1()
-                .border_color(border)
-                .rounded(px(crate::design::geo().button_r))
-                .overflow_hidden()
-                .child(left)
-                .child(Separator::new().vertical())
-                .child(tree_box)
-        } else {
-            div()
-                .h(px(height))
-                .flex()
-                .flex_col()
-                .border_1()
-                .border_color(border)
-                .rounded(px(crate::design::geo().button_r))
-                .overflow_hidden()
-                .children(top_search)
-                .child(Separator::new())
-                .child(tree_box)
-        }
-    }
-
-    /// The 移动到 dialog puts each top-level folder's tree on the right.
-    pub(crate) fn render_move_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let dlg = self.move_dlg.as_ref()?;
-        let from = self.move_source(&dlg.ids).map(|k| self.folder_name(&k));
-        let single = crate::local_folders::single_workspace();
-        let body = self.render_folder_picker(&dlg.picker, &dlg.ids, from.as_deref(), single, if single { 460. } else { 512. }, cx);
-        let ready = dlg.picker.read(cx).target.is_some();
-        let ok = Button::primary("move-ok").label(crate::settings::text("确定")).disabled(!ready).relative().children(crate::devtools::anchor_probe("move-ok"));
-        let dialog = Dialog::new("move-dialog")
-            .relative()
-            .w(px(if single { 480. } else { 828. }))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .title(match &from {
-                Some(_) if single => crate::settings::text("移动到…").to_string(),
-                Some(name) => crate::localized_format!("从「{}」移动到", "Move from {} to", name),
-                None => crate::settings::text("移动到…").to_string(),
-            })
-            .closable(cx.listener(|w, _, window, cx| w.close_move(window, cx)))
-            .child(body)
-            .footer(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(px(8.))
-                    .child(Button::outline("move-cancel").label(crate::settings::text("取消")).on_click(cx.listener(|w, _, window, cx| w.close_move(window, cx))))
-                    .child(ok.on_click(cx.listener(|w, _, window, cx| {
-                        let Some(d) = w.move_dlg.as_ref() else { return };
-                        let Some(target) = d.picker.read(cx).target.clone() else { return };
-                        let ids = d.ids.clone();
-                        w.batch = None;
-                        w.move_docs(&ids, Some(target), cx);
-                        w.close_move(window, cx);
-                    }))),
-            );
-        Some(
-            deferred(
-                scrim()
-                    .id("move-mask")
-                    .on_mouse_down(MouseButton::Left, cx.listener(|w, _, window, cx| w.close_move(window, cx)))
-                    .child(dialog),
-            )
-            .with_priority(3)
-            .into_any_element(),
-        )
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -784,23 +238,23 @@ mod tests {
 
     #[test]
     fn move_title_names_the_folder_in_every_language() {
-        use crate::settings::{localized, Lang};
+        use crate::l10n::{localized, Lang};
         for l in Lang::ALL {
             let t = localized(l, "从「{}」移动到", || format!("从「{}」移动到", "Obsidian Vault"), || format!("Move from {} to", "Obsidian Vault"));
             assert!(t.contains("Obsidian Vault") && !t.contains("{}"), "{l:?}: {t}");
             if l != Lang::En { assert_ne!(t, "Move from Obsidian Vault to", "{l:?} falls back to English"); }
-            assert!(!crate::settings::translate("移动到…", l).is_empty());
+            assert!(!crate::l10n::translate("移动到…", l).is_empty());
         }
-        assert_eq!(crate::settings::translate("移动到…", Lang::En), "Move to…");
+        assert_eq!(crate::l10n::translate("移动到…", Lang::En), "Move to…");
     }
     use std::collections::{HashMap, HashSet};
     use crate::store::Entry;
-    use crate::folder_page::{PageSort, Order, SortDir};
+    use crate::page_order::{PageSort, Order, SortDir};
     use crate::store::Meta;
 
     // The tree as it was built before #big-library-perf, to hold the faster one to.
     impl<'a> Tree<'a> {
-    fn old(entries: &'a [Entry], order: Option<crate::folder_page::Order>) -> Self {
+    fn old(entries: &'a [Entry], order: Option<crate::page_order::Order>) -> Self {
         let ids: HashSet<&str> = entries.iter().filter(|e| e.meta.folder.is_some()).map(|e| e.id.as_str()).collect();
         let parent = |e: &'a Entry| e.meta.parent.as_deref().filter(|p| ids.contains(p) && *p != e.id);
         let notes: HashMap<&str, &str> = entries.iter().filter_map(|e| Some((e.id.as_str(), e.note.as_deref()?))).collect();
@@ -921,7 +375,7 @@ mod tests {
             // Only folders take children: a page under a page sits at the top level in both.
             let folders: HashSet<String> = entries.iter().filter(|e| e.meta.folder.is_some()).map(|e| e.id.clone()).collect();
             for e in &mut entries { if e.meta.parent.as_ref().is_some_and(|p| !folders.contains(p)) { e.meta.parent = None; } }
-            if n > 2 { crate::folder_page::hold(&entries[next(n as u64) as usize]); }
+            if n > 2 { crate::page_order::hold(&entries[next(n as u64) as usize]); }
             for field in fields { for dir in [SortDir::Asc, SortDir::Desc] { for folders_first in [false, true] {
                 let order = Order { field, dir, folders_first };
                 let tree = Tree::with_order(&entries, Some(order));
@@ -931,7 +385,7 @@ mod tests {
                     assert_eq!(side, page, "round {round}, {order:?}, level {level:?}");
                 }
             } } }
-            crate::folder_page::release_visits(None);
+            crate::page_order::release_visits(None);
         }
     }
 
@@ -962,3 +416,30 @@ mod tests {
         }
     }
 }
+
+pub(crate) struct FolderPicker {
+    pub target: Option<String>,
+    pub(crate) expanded: HashSet<String>,
+    pub(crate) search: Entity<TextField>,
+    pub(crate) scroll: ScrollHandle,
+    _search: Subscription,
+}
+
+impl FolderPicker {
+    pub(crate) fn new(top: Option<String>, cancel: fn(&mut Workspace, &mut Window, &mut Context<Workspace>), window: &mut Window, cx: &mut Context<Workspace>) -> Entity<Self> {
+        let search = cx.new(|cx| {
+            let mut field = TextField::new("搜索目标位置", cx);
+            field.placeholder_color = Theme::text_placeholder();
+            field
+        });
+        let sub = cx.subscribe_in(&search, window, move |w, _, ev: &TextFieldEvent, window, cx| {
+            if let TextFieldEvent::Cancel = ev { cancel(w, window, cx); }
+            cx.notify();
+        });
+        let expanded = top.map(|key| crate::shared_store::top_row(&key)).into_iter().collect();
+        cx.new(|_| Self { target: None, expanded, search, scroll: ScrollHandle::new(), _search: sub })
+    }
+
+    pub(crate) fn focus_handle(&self, cx: &App) -> FocusHandle { self.search.focus_handle(cx) }
+}
+

@@ -1,5 +1,5 @@
 use crate::app::Workspace;
-use crate::settings::tr;
+use crate::l10n::tr;
 use gpui::*;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{cell::RefCell, sync::Arc};

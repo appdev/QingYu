@@ -132,7 +132,7 @@ static UNDRAWN: LazyLock<Mutex<(Option<String>, Arc<HashSet<&'static str>>)>> = 
 
 /// Looks for them, once for each 表情样式; before a picker opens.
 pub fn detect(window: &gpui::Window) {
-    let style = crate::settings::prefs().emoji_style;
+    let style = crate::prefs::prefs().emoji_style;
     if UNDRAWN.lock().unwrap().0.as_ref() == Some(&style) { return }
     let no = undrawn(window.text_system(), window.text_style().font(), DATA.all.iter().map(|e| (e.id, e.char)));
     *UNDRAWN.lock().unwrap() = (Some(style), Arc::new(no));

@@ -187,7 +187,7 @@ impl Workspace {
         if !view.ready { return base.into_any_element(); }
         let form = self.qingyu.dialog.is_some() || view.connected();
         let cover = div().flex().flex_col().items_center().child(img(settings::about_icon()).size(px(88.)).flex_none())
-            .child(div().pt(px(20.)).text_size(px(34.)).line_height(px(41.)).font_weight(FontWeight::BOLD).child(crate::settings::app_name()))
+            .child(div().pt(px(20.)).text_size(px(34.)).line_height(px(41.)).font_weight(FontWeight::BOLD).child(crate::l10n::app_name()))
             // 限宽 300：中文简介正好在「同步笔记，」处折行，不会把「端」单独甩在行尾
             .child(div().pt(px(8.)).max_w(px(300.)).text_center().text_size(px(17.)).line_height(px(24.)).text_color(color::muted_foreground())
                 .child(crate::ui::ui_para(tr("用轻羽云在手机和电脑之间同步笔记，端到端加密，也能和轻羽 App 互通。",

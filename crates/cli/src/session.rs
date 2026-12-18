@@ -15,10 +15,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use fdl_core::editor::core::{Core, DropPlace};
-use fdl_core::model::{Align, Block, BlockId, BlockKind, ColorName, Document, RichText};
-use fdl_core::store::{DocKind, Entry, Store};
-use fdl_core::top_folders::{TopFolderEntry, TopFolders};
+use fdl_core::api::session::editor::core::{Core, DropPlace};
+use fdl_core::api::doc::model::{Align, Block, BlockId, BlockKind, ColorName, Document, RichText};
+use fdl_core::api::library::{DocKind, Entry, Store};
+use fdl_core::api::library::top_folders::{TopFolderEntry, TopFolders};
 use serde_json::{Value, json};
 
 use crate::blocks;
@@ -98,7 +98,7 @@ pub(crate) enum Pending {
     /// 清理未使用的资源 of `top`: these files out of its `.assets/`.
     CleanAssets { top: String, names: Vec<String> },
     /// What the index keeps of a document's look: 页宽, 阅读模式, 引用列表, 目录, 文档信息 row.
-    Props { id: String, width: Option<fdl_core::store::PageWidth>, reading: Option<bool>, refs: Option<bool>, outline: Option<bool>, info: Option<fdl_core::store::InfoRow> },
+    Props { id: String, width: Option<fdl_core::api::library::store::PageWidth>, reading: Option<bool>, refs: Option<bool>, outline: Option<bool>, info: Option<fdl_core::api::library::store::InfoRow> },
     /// 转换为 Markdown (`markdown`) / 转换为 Quiet 文档.
     Convert { id: String, markdown: bool },
     /// 从模板新建: template `id` copied into `folder` of `top`, placeholders filled; renamed `title` if given.
@@ -114,7 +114,7 @@ pub(crate) fn date_ms(ms: u64) -> String { date(ms / 1000) }
 
 pub fn rev_of(bytes: &[u8]) -> String { sha1_smol::Sha1::from(bytes).digest().to_string()[..12].to_string() }
 
-pub(crate) fn date(secs: u64) -> String { let (y, m, d, h, mi) = fdl_core::time::civil(secs); format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}") }
+pub(crate) fn date(secs: u64) -> String { let (y, m, d, h, mi) = fdl_core::api::util::time::civil(secs); format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}") }
 
 pub(crate) fn kind_of(e: &Entry) -> &'static str {
     if e.meta.folder.is_some() { return "folder"; }
@@ -157,7 +157,7 @@ fn folders_named<'a>(list: &'a [Entry], s: &str) -> Vec<&'a Entry> {
 /// made anew, and copies a crash left stay for the app to restore and report.
 pub(crate) fn open_top(e: &TopFolderEntry) -> anyhow::Result<Store> {
     anyhow::ensure!(e.path.is_dir(), "the folder is not there");
-    anyhow::ensure!(!Store::flat_at(&e.path), "it still has the old layout: open it in QingYu once");
+    anyhow::ensure!(!fdl_core::api::library::library_paths::flat_at(&e.path), "it still has the old layout: open it in QingYu once");
     Store::open_for_tools_as(e.path.clone(), &e.key)
 }
 
@@ -183,10 +183,10 @@ impl Session {
                 // began and never wrote into (an earlier version stopped at its
                 // first-launch pages): the app opens it, so does the CLI. A plain
                 // folder is no library, and the CLI never makes one of it.
-                if !Store::is_library(&dir) && !dir.join(fdl_core::store::INTERNAL).is_dir() {
-                    return Err(fail("no_library", format!("{} is not a QingYu library", dir.display())).hint("pass a folder QingYu has open, or leave out --library to use every folder it has open"));
+                if !Store::is_library(&dir) && !dir.join(fdl_core::api::library::library_paths::INTERNAL).is_dir() {
+                    return Err(fail("no_library", format!("{} is not a QingYu library", dir.display())).hint("pass a library folder or drop --library to use the open ones"));
                 }
-                if Store::flat_at(&dir) {
+                if fdl_core::api::library::library_paths::flat_at(&dir) {
                     return Err(fail("old_library", "this library still has the old layout").hint("open it in QingYu once to move it to real folders"));
                 }
                 TopFolders::open_with(vec![TopFolderEntry { key: "library".into(), path: dir, bookmark: None, added: 0 }], true, open_top)
@@ -227,7 +227,7 @@ impl Session {
         let s = raw.trim_start_matches("./").trim_matches('/');
         let (first, rest) = s.split_once('/').unwrap_or((s, ""));
         if first.is_empty() { return Ok(None); }
-        let mut hits: Vec<&fdl_core::top_folders::TopFolder> = self.tops.folders.iter().filter(|r| r.key == first).collect();
+        let mut hits: Vec<&fdl_core::api::library::top_folders::TopFolder> = self.tops.folders.iter().filter(|r| r.key == first).collect();
         if hits.is_empty() { hits = self.tops.folders.iter().filter(|r| r.name().to_lowercase() == first.to_lowercase()).collect(); }
         match hits.as_slice() {
             [] => Ok(None),
@@ -238,8 +238,8 @@ impl Session {
     }
 
     /// `r`'s key, when it opens.
-    fn usable(&self, r: &fdl_core::top_folders::TopFolder) -> R<String> {
-        if let Some(e) = &r.error { return Err(fail("unavailable", format!("{} ({}) cannot be opened: {e}", r.name(), r.path.display())).hint("`qingyu ls` shows every top-level folder and whether it opens")); }
+    fn usable(&self, r: &fdl_core::api::library::top_folders::TopFolder) -> R<String> {
+        if let Some(e) = &r.error { return Err(fail("unavailable", format!("{} ({}) cannot be opened: {e}", r.name(), r.path.display())).hint("`quiet ls` shows every top-level folder and whether it opens")); }
         Ok(r.key.clone())
     }
 
@@ -582,7 +582,7 @@ impl Session {
             "trash_purge" => self.trash_purge(a),
             "settings" => self.settings(a),
             "version_save" | "version_label" | "version_delete" | "version_copy" => self.version_op(op, a),
-            "assets" => { let l = self.unused_assets()?; Ok(json!({ "unused": l.iter().map(|(k, n, size)| json!({ "path": self.full_path(k, &format!("{}/{n}", fdl_core::store::ASSETS)), "name": n, "size": size })).collect::<Vec<_>>() })) }
+            "assets" => { let l = self.unused_assets()?; Ok(json!({ "unused": l.iter().map(|(k, n, size)| json!({ "path": self.full_path(k, &format!("{}/{n}", fdl_core::api::library::library_paths::ASSETS)), "name": n, "size": size })).collect::<Vec<_>>() })) }
             "assets_clean" => self.assets_clean(a),
             "info" => self.doc_info(a),
             "props" => self.props(a),
@@ -690,7 +690,7 @@ impl Session {
             // off), then the Finder's order in Quiet's language (拼音 in 简体中文).
             "title" => {
                 let first = self.tops.folders.iter().filter_map(|r| r.store.as_ref()).all(|s| s.settings().page_folders_first != Some(false));
-                out.sort_by(|a, b| (first && a.meta.folder.is_none()).cmp(&(first && b.meta.folder.is_none())).then_with(|| fdl_core::natural::cmp(&a.title, &b.title)).then_with(|| a.meta.rel.cmp(&b.meta.rel)))
+                out.sort_by(|a, b| (first && a.meta.folder.is_none()).cmp(&(first && b.meta.folder.is_none())).then_with(|| fdl_core::api::util::natural::cmp(&a.title, &b.title)).then_with(|| a.meta.rel.cmp(&b.meta.rel)))
             }
             // Folders first, then each name of the path in the same order as titles.
             _ => out.sort_by(|a, b| (order(a), a.meta.folder.is_none()).cmp(&(order(b), b.meta.folder.is_none())).then_with(|| path_cmp(&a.meta.rel, &b.meta.rel))),
@@ -782,20 +782,20 @@ impl Session {
         let i = self.doc_arg(a)?;
         let d = &self.docs[i];
         let block = match arg(a, "at") {
-            Some(x) => { let id = blocks::resolve(&d.doc, x)?; Some(fdl_core::block_ref::items(&d.doc).iter().position(|it| it.block.id == id).unwrap_or(0)) }
+            Some(x) => { let id = blocks::resolve(&d.doc, x)?; Some(fdl_core::api::doc::block_ref::items(&d.doc).iter().position(|it| it.block.id == id).unwrap_or(0)) }
             None => None,
         };
-        let pin = block.and_then(|n| fdl_core::block_ref::items(&d.doc).get(n).and_then(|it| blocks::pin_of(&d.doc, it.block.id)));
+        let pin = block.and_then(|n| fdl_core::api::doc::block_ref::items(&d.doc).get(n).and_then(|it| blocks::pin_of(&d.doc, it.block.id)));
         // `--section`: a heading and what is under it, to the section's last block
         let block_end = match (block, flag(a, "section")) {
             (Some(n), true) => {
-                let items = fdl_core::block_ref::items(&d.doc);
+                let items = fdl_core::api::doc::block_ref::items(&d.doc);
                 let ids = blocks::section(&d.doc, items[n].block.id);
                 ids.last().and_then(|l| items.iter().position(|it| it.block.id == *l))
             }
             _ => None,
         };
-        let xml = fdl_core::docxml::serialize(&d.doc);
+        let xml = fdl_core::api::convert::docxml::serialize(&d.doc);
         // the documents it mentions, so their titles show as in the app
         let titles: Vec<Value> = self.entries.iter().filter(|e| e.id.len() >= 6 && xml.contains(e.id.as_str())).map(|e| json!({ "id": e.id, "title": e.title, "icon": e.icon })).collect();
         Ok(json!({ "path": d.path, "title": d.title, "kind": d.kind, "root": self.top_dir(&d.top), "xml": xml, "block": block, "block_end": block_end, "ref": pin, "titles": titles }))
@@ -813,7 +813,7 @@ impl Session {
         }
         let text = match as_ {
             // The body only: the title is the document's name, not a line of it.
-            "md" | "markdown" => blocks::wiki_back(&fdl_core::markdown::clipboard(None, &chosen, &self.top_dir(&d.top)), &names),
+            "md" | "markdown" => blocks::wiki_back(&fdl_core::api::convert::markdown::clipboard(None, &chosen, &self.top_dir(&d.top), Some(fdl_core::api::table::block_markdown)), &names),
             "text" => chosen.iter().map(sub_text).collect::<Vec<_>>().join("\n"),
             "xml" => {
                 if picked.is_some() { return Err(fail("bad_args", "--as xml reads whole documents only")); }
@@ -866,7 +866,7 @@ impl Session {
     /// `top`: the top-level folder the document is in, whose assets take the pictures.
     fn link(&mut self, list: &mut [Block], markdown: bool, top: &str) -> R<()> {
         let dir = self.top_dir(top);
-        let assets = Store::assets_in(&dir);
+        let assets = fdl_core::api::library::library_paths::assets_in(&dir);
         let mut err = None;
         blocks::each_block(list, &mut |b| {
             let BlockKind::Image { src, .. } = &mut b.kind else { return };
@@ -942,12 +942,12 @@ impl Session {
         let (q, with, regex) = (need(a, "find")?.to_string(), arg(a, "with").unwrap_or("").to_string(), flag(a, "regex"));
         if q.is_empty() { return Err(fail("bad_args", "nothing to find")); }
         if self.docs[i].kind == "board" || self.docs[i].kind == "table" { return Err(fail("bad_kind", format!("{} is a {}: replace text in a document", self.docs[i].path, self.docs[i].kind))); }
-        let n = self.edit(i, |core| fdl_core::find::replace_all(core, &q, &with, regex).map_err(|e| fail("bad_args", format!("{q:?} is no regular expression: {e}"))))?;
+        let n = self.edit(i, |core| fdl_core::api::session::editor::find::replace_all(core, &q, &with, regex).map_err(|e| fail("bad_args", format!("{q:?} is no regular expression: {e}"))))?;
         if n > 0 { return Ok(json!({ "path": self.docs[i].path, "replaced": n })); }
         // Text is matched as it reads: `**粗**`, `_斜_`, `` `代码` ``, `[文字](链接)` are their text, styles kept.
         let plain = blocks::inline_text(&q, false).text;
         if !regex && plain != q && !plain.trim().is_empty() {
-            let n = self.edit(i, |core| Ok(fdl_core::find::replace_all(core, &plain, &with, false).unwrap_or(0)))?;
+            let n = self.edit(i, |core| Ok(fdl_core::api::session::editor::find::replace_all(core, &plain, &with, false).unwrap_or(0)))?;
             if n > 0 { return Ok(json!({ "path": self.docs[i].path, "replaced": n, "found": plain, "warning": format!("Markdown marks ignored: matched the text {plain:?}, its styles kept") })); }
         }
         // A script's replaceText answers with the count, 0 included.
@@ -980,8 +980,8 @@ impl Session {
                 Some(c) => Err(fail("bad_args", format!("{k} {c:?}: one of none, {}", from.iter().flatten().copied().collect::<Vec<_>>().join(", ")))),
             }
         };
-        let fonts: Vec<Option<&str>> = fdl_core::palette::FONT_COLORS.iter().map(|(n, _)| *n).collect();
-        let (bg, fg, mark) = (color("bg", &fdl_core::palette::CELL_BG_COLORS)?, color("color", &fonts)?, color("highlight", &fdl_core::palette::BG_COLORS)?);
+        let fonts: Vec<Option<&str>> = fdl_core::api::render::palette::FONT_COLORS.iter().map(|(n, _)| *n).collect();
+        let (bg, fg, mark) = (color("bg", &fdl_core::api::render::palette::CELL_BG_COLORS)?, color("color", &fonts)?, color("highlight", &fdl_core::api::render::palette::BG_COLORS)?);
         // a table's 自动换行: --wrap / --nowrap COLS (numbers from 1, or all)
         // (None inside: all of them)
         let wrap_cols = |k: &str| -> R<Option<Option<Vec<usize>>>> {
@@ -1073,7 +1073,7 @@ impl Session {
             (None, None) => { let (top, f) = self.landing(folder.as_deref())?; let base = self.folder_rel(f.as_deref()); (top, base) }
         };
         let ext = match kind { "md" => "md", "board" => "excalidraw", "table" => "sqlite", _ => "xml" };
-        let path = self.full_path(&top, &join(&base, &format!("{}.{ext}", fdl_core::store::file_name_for(&title))));
+        let path = self.full_path(&top, &join(&base, &format!("{}.{ext}", fdl_core::api::library::library_paths::file_name_for(&title))));
         let folder = Some(base).filter(|b| !b.is_empty());
         if kind == "table" {
             // Columns from a CSV (its first row names them), or just their names.
@@ -1086,7 +1086,7 @@ impl Session {
             self.pending.push(Pending::CreateTable { top, title, folder, csv });
             return Ok(json!({ "path": path, "kind": "table", "new": true }));
         }
-        let doc = if kind == "board" { fdl_core::whiteboard::file_doc(fdl_core::whiteboard::Board::default(), &title) } else {
+        let doc = if kind == "board" { fdl_core::api::board::whiteboard::file_doc(fdl_core::api::board::whiteboard::Board::default(), &title) } else {
             let mut doc = Document { title: RichText::plain(&title), ..Default::default() };
             if let Some(md) = arg(a, "md") { let mut b = blocks::from_markdown(md); self.link(&mut b, kind == "md", &top)?; if !b.is_empty() { doc.blocks = b; } }
             doc
@@ -1100,7 +1100,7 @@ impl Session {
     fn mkdir(&mut self, a: &Value) -> R<Value> {
         let name = need(a, "name")?.trim().to_string();
         let (top, f) = self.landing(arg(a, "folder"))?;
-        let path = self.full_path(&top, &join(&self.folder_rel(f.as_deref()), &fdl_core::store::file_name_for(&name)));
+        let path = self.full_path(&top, &join(&self.folder_rel(f.as_deref()), &fdl_core::api::library::library_paths::file_name_for(&name)));
         self.pending.push(Pending::Mkdir { top, name, folder: f });
         Ok(json!({ "path": path, "mkdir": true }))
     }
@@ -1170,7 +1170,7 @@ impl Session {
         // Each top-level folder's assets against its own documents.
         let tops: Vec<String> = self.tops.folders.iter().filter(|r| r.store.is_some()).map(|r| r.key.clone()).collect();
         for top in tops {
-            let assets = self.full_path(&top, fdl_core::store::ASSETS);
+            let assets = self.full_path(&top, fdl_core::api::library::library_paths::ASSETS);
             match Store::unused_assets_at(self.top_dir(&top), live.remove(&top).unwrap_or_default(), vec![]) {
                 Ok(list) => for (name, size) in list { issues.push(json!({ "path": format!("{assets}/{name}"), "code": "unused_asset", "message": format!("not used by any document ({size} bytes)") })); },
                 Err(e) => issues.push(json!({ "path": assets, "code": "assets_unchecked", "message": format!("{e:#}") })),
@@ -1330,7 +1330,7 @@ impl Session {
                     let id = match (d.kind, &child_of) {
                         (_, Some(p)) => store.create_child(p, &d.doc),
                         ("md", _) => store.create_markdown_in(&d.doc, "", parent.as_deref()),
-                        ("board", _) => store.create_board_in(&d.title, fdl_core::whiteboard::board_of(&d.doc).unwrap_or(&Default::default()), parent.as_deref()),
+                        ("board", _) => store.create_board_in(&d.title, fdl_core::api::board::whiteboard::board_of(&d.doc).unwrap_or(&Default::default()), parent.as_deref()),
                         _ => store.create_from_in(&d.doc, parent.as_deref()),
                     }.map_err(crate::fail::Fail::from)?;
                     let disk = store.file_path(&id).and_then(|f| std::fs::read(f).ok()).unwrap_or_default();
@@ -1344,8 +1344,8 @@ impl Session {
                 }
                 Pending::CreateTable { top, title, folder, csv } => {
                     let parent = self.folder_in(&top, folder.as_deref().unwrap_or(""))?;
-                    let mut base = fdl_core::table::Base::default();
-                    let t = fdl_core::table::csv::import(&mut base, &title, &csv);
+                    let mut base = fdl_core::api::table::Base::default();
+                    let t = fdl_core::api::table::csv::import(&mut base, &title, &csv);
                     base.tables.push(t);
                     let id = self.lib(&top)?.create_table_in(&title, &base, parent.as_deref()).map_err(crate::fail::Fail::from)?;
                     self.refresh();
@@ -1368,7 +1368,7 @@ impl Session {
                     let src = self.top_of(&id)?;
                     if src == top { self.lib(&top)?.move_in_tree(&id, folder.as_deref(), before.as_deref())?; } else {
                         let (a, b) = self.tops.pair(&src, &top).ok_or_else(|| fail("unavailable", "one of the two top-level folders cannot be opened"))?;
-                        a.move_across(b, &id, folder.as_deref(), fdl_core::store::Place::Before(before))?;
+                        a.move_across(b, &id, folder.as_deref(), fdl_core::api::library::store::Place::Before(before))?;
                         self.tops.forget_owners();
                     }
                     self.refresh();
@@ -1385,8 +1385,8 @@ impl Session {
                 }
                 Pending::Pin { id, on } => {
                     let path = self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default();
-                    // on top of 置顶, as the app pins (`fdl_core::pins`)
-                    let pin = on.then(|| Some(fdl_core::pins::top_key(&fdl_core::pins::sorted(&self.entries))));
+                    // on top of 置顶, as the app pins (`fdl_core::api::library::pins`)
+                    let pin = on.then(|| Some(fdl_core::api::library::pins::top_key(&fdl_core::api::library::pins::sorted(&self.entries))));
                     self.lib_of(&id)?.set_pin(&id, pin).map_err(crate::fail::Fail::from)?;
                     self.refresh();
                     report.push(json!({ "path": path, "action": if on { "pinned" } else { "unpinned" } }));
@@ -1402,7 +1402,7 @@ impl Session {
                     let parent = self.folder_in(&top, folder.as_deref().unwrap_or(""))?;
                     let zh = std::env::var("LANG").is_ok_and(|l| l.starts_with("zh"));
                     let lib = self.lib(&top)?;
-                    let made = lib.from_template(&id, parent.as_deref(), fdl_core::time::now(), zh).map_err(crate::fail::Fail::from)?;
+                    let made = lib.from_template(&id, parent.as_deref(), fdl_core::api::util::time::now(), zh).map_err(crate::fail::Fail::from)?;
                     if let Some(t) = &title { lib.rename(&made, t)?; }
                     self.refresh();
                     report.push(json!({ "path": self.entry_by_id(&made).map(|e| self.label(e)).unwrap_or_default(), "action": "made from template", "source": from }));
@@ -1493,7 +1493,7 @@ impl Session {
                     let still = Store::unused_assets_at(self.top_dir(&top), live, vec![]).map_err(crate::fail::Fail::from)?;
                     let names: Vec<String> = names.into_iter().filter(|n| still.iter().any(|(s, _)| s == n)).collect();
                     let moved = Store::remove_unused_assets(&self.top_dir(&top), &names);
-                    report.push(json!({ "path": self.full_path(&top, fdl_core::store::ASSETS), "action": format!("moved {moved} unused file(s) out") }));
+                    report.push(json!({ "path": self.full_path(&top, fdl_core::api::library::library_paths::ASSETS), "action": format!("moved {moved} unused file(s) out") }));
                 }
                 Pending::Props { id, width, reading, refs, outline, info } => {
                     let path = self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default();
@@ -1566,16 +1566,16 @@ impl Session {
             },
             Pending::Props { id, .. } => json!({ "path": rel(id), "action": "would save settings" }),
             Pending::Convert { id, markdown } => json!({ "path": rel(id), "action": if *markdown { "would convert to Markdown" } else { "would convert to a Quiet document" } }),
-            Pending::CleanAssets { top, names } => json!({ "path": self.full_path(top, fdl_core::store::ASSETS), "action": format!("would move {} unused file(s) out", names.len()), "changes": names }),
+            Pending::CleanAssets { top, names } => json!({ "path": self.full_path(top, fdl_core::api::library::library_paths::ASSETS), "action": format!("would move {} unused file(s) out", names.len()), "changes": names }),
         })
     }
 }
 
-/// Paths a name at a time, each as Quiet lists names (`fdl_core::natural`): a folder before what
+/// Paths a name at a time, each as Quiet lists names (`fdl_core::api::util::natural`): a folder before what
 /// is in it, `第2章` before `第10章`, 拼音 in 简体中文.
 fn path_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     let (x, y) = (a.trim_end_matches('/'), b.trim_end_matches('/'));
-    x.split('/').zip(y.split('/')).map(|(p, q)| fdl_core::natural::cmp(p, q)).find(|o| o.is_ne())
+    x.split('/').zip(y.split('/')).map(|(p, q)| fdl_core::api::util::natural::cmp(p, q)).find(|o| o.is_ne())
         .unwrap_or_else(|| x.split('/').count().cmp(&y.split('/').count())).then_with(|| a.cmp(b))
 }
 
@@ -1607,13 +1607,13 @@ fn sub_chars(b: &Block) -> usize { sub_text(b).chars().count() }
 
 /// What a save would change, as Markdown lines added and removed.
 pub(crate) fn diff(old: &Document, new: &Document, top: &Path) -> Vec<String> {
-    let md = |d: &Document| fdl_core::markdown::clipboard(Some(&d.title.text), &d.blocks, top);
-    diff_lines(&fdl_core::diff::diff(&md(old), &md(new), true))
+    let md = |d: &Document| fdl_core::api::convert::markdown::clipboard(Some(&d.title.text), &d.blocks, top, Some(fdl_core::api::table::block_markdown));
+    diff_lines(&fdl_core::api::doc::diff::diff(&md(old), &md(new), true))
 }
 
 /// Changed lines as `+ added` / `- removed`, at most 200.
-pub(crate) fn diff_lines(lines: &[fdl_core::diff::Line]) -> Vec<String> {
-    let mut out: Vec<String> = lines.iter().filter(|l| l.kind != fdl_core::diff::Kind::Same).map(|l| format!("{} {}", if l.kind == fdl_core::diff::Kind::Added { "+" } else { "-" }, l.text)).collect();
+pub(crate) fn diff_lines(lines: &[fdl_core::api::doc::diff::Line]) -> Vec<String> {
+    let mut out: Vec<String> = lines.iter().filter(|l| l.kind != fdl_core::api::doc::diff::Kind::Same).map(|l| format!("{} {}", if l.kind == fdl_core::api::doc::diff::Kind::Added { "+" } else { "-" }, l.text)).collect();
     if out.len() > 200 { let n = out.len() - 200; out.truncate(200); out.push(format!("… {n} more lines")); }
     out
 }

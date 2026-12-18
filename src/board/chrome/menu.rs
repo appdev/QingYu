@@ -18,7 +18,7 @@
 
 use super::*;
 use crate::board::action::BoardAction;
-use crate::settings::tr;
+use crate::l10n::tr;
 use crate::design::toolbar::TOOLBAR_H;
 use crate::design::{self, Button, ButtonSize, MenuItem, MenuLabel, MenuSeparator, Popover, Segment, Segmented};
 use crate::board::app_state::{BoxSelectionMode, InputDevice};

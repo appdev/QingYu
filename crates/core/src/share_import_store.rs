@@ -55,7 +55,7 @@ impl Store {
             crate::versions::snapshot(&self.history_base(), &id, "xml", text, crate::time::now_ms(), self.settings().history_limit(), true)?;
         }
 
-        let assets = Self::assets_in(&self.top_dir);
+        let assets = crate::library_paths::assets_in(&self.top_dir);
         let batch = format!("share-{}-{}", &sha256_hex(id.as_bytes())[..16], uuid::Uuid::new_v4());
         let asset_rel = format!("{}/{batch}", if self.flat { "assets" } else { ASSETS });
         let asset_dir = assets.join(batch);
@@ -81,7 +81,7 @@ impl Store {
         let share_url = url(&slug);
         let link = |href: &str, file: Option<&str>| {
             if let Some(asset) = fdl_document::share_markdown::attachment_id(href).and_then(|key| names.get(&key)) {
-                return Some(if file.is_some() { asset.clone() } else { relative(&dir, asset) });
+                return Some(if file.is_some() { asset.clone() } else { crate::paths::relative(&dir, asset) });
             }
             if file.is_some() { return None }
             if let Some(slug) = href.strip_prefix("/n/").filter(|s| crate::app_url::valid_share(s)) { return Some(url(slug)); }
@@ -168,7 +168,7 @@ mod tests {
         assert!(!xml.contains("pane-file:") && !xml.contains("/private/"));
         assert_eq!(doc.asset_sources().len(), 1);
         let asset = PathBuf::from(&doc.asset_sources()[0]);
-        assert!(asset.starts_with(Store::assets_in(&library.0)));
+        assert!(asset.starts_with(crate::library_paths::assets_in(&library.0)));
         assert_eq!(vfs::read(asset).unwrap(), b"abc");
         assert!(doc.links()[0].starts_with("../.assets/"));
         let props = doc.props.unwrap();
@@ -202,7 +202,7 @@ mod tests {
         assert_eq!(kinds(&restored), kinds(&public));
         assert_eq!(restored.plain_text(), public.plain_text());
         assert!(restored.comments.is_empty() && restored.cover.is_none());
-        assert!(restored.asset_sources().iter().all(|src| src.starts_with(Store::assets_in(&library.0).to_str().unwrap())));
+        assert!(restored.asset_sources().iter().all(|src| src.starts_with(crate::library_paths::assets_in(&library.0).to_str().unwrap())));
     }
 
     #[test]

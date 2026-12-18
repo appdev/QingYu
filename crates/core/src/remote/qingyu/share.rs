@@ -261,14 +261,14 @@ fn cached_image(src: &str, path: &Path, cache: &Path) -> std::result::Result<(St
         ShareFailure::AttachmentTooLarge => RemoteIssue::Limit,
         _ => RemoteIssue::DownloadFailed,
     })?;
-    let ext = match crate::data_images::image_mime(&bytes) {
+    let ext = match crate::image_bytes::image_mime(&bytes) {
         Some("image/png") if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => "png",
         Some("image/gif") if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") => "gif",
         Some("image/jpeg") => "jpg",
         Some("image/webp") => "webp",
         _ => return Err(RemoteIssue::UnsupportedFormat),
     };
-    let stem = url::Url::parse(src).ok().and_then(|url| url.path_segments()?.next_back().map(markdown::percent_decode))
+    let stem = url::Url::parse(src).ok().and_then(|url| url.path_segments()?.next_back().map(crate::paths::percent_decode))
         .filter(|name| name_ok(name) && !name.chars().any(char::is_control))
         .and_then(|name| Path::new(&name).file_stem()?.to_str().map(str::to_owned));
     let name = format!("{}.{ext}", stem.as_deref().unwrap_or("image"));
@@ -300,7 +300,7 @@ fn snapshot(note: &SavedNote, previous: Option<Revision>, dir: Option<&Path>, sc
         hash.update([0]);
         hash.update(bytes);
         let id = uuid::Builder::from_random_bytes(hash.finalize()[..16].try_into().unwrap()).into_uuid().to_string();
-        if let Some(dir) = dir { store::write_atomic(&dir.join(&id), bytes).context("Could not save an attachment for retry")?; }
+        if let Some(dir) = dir { crate::disk::write_atomic(&dir.join(&id), bytes).context("Could not save an attachment for retry")?; }
         let target = format!("pane-file:{id}");
         files.borrow_mut().insert(key, Attachment { id, name });
         total.set(size);
@@ -309,16 +309,16 @@ fn snapshot(note: &SavedNote, previous: Option<Revision>, dir: Option<&Path>, sc
     let add = |src: &str, explicit: Option<&str>, register: bool| -> Result<Option<String>> {
         if crate::paste::link_ok(src) || explicit.is_none() && src.starts_with('#') { return Ok(Some(src.into())); }
         let src = if explicit.is_none() { src.split('#').next().unwrap_or(src) } else { src };
-        if explicit.is_none() && !crate::paste::relative_link(src) && markdown::file_url(src).is_none() { return Ok(None); }
-        let decoded = markdown::percent_decode(src);
-        let url_path = markdown::file_url(src);
+        if explicit.is_none() && !crate::paste::relative_link(src) && crate::paths::file_url(src).is_none() { return Ok(None); }
+        let decoded = crate::paths::percent_decode(src);
+        let url_path = crate::paths::file_url(src);
         let raw = url_path.as_deref().unwrap_or(Path::new(&decoded));
         if explicit.is_none() && raw.extension().and_then(|e| e.to_str()).is_none_or(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown" | "xml" | "sqlite" | "excalidraw")) { return Ok(None); }
         let key = if src.starts_with("data:image/") && explicit == Some("") {
             src.to_owned()
         } else {
             let relative = if raw.is_relative() && raw.starts_with(".assets") { root.join(raw) } else { base.join(raw) };
-            let path = store::export_path_in(&root, &relative.to_string_lossy()).ok_or(ShareFailure::MissingAttachment)?;
+            let path = crate::library_paths::export_path_in(&root, &relative.to_string_lossy()).ok_or(ShareFailure::MissingAttachment)?;
             let rel = path.strip_prefix(&root)?;
             ensure!(!rel.components().any(|c| matches!(c.as_os_str().to_str(), Some(".quiet" | ".git" | ".qingyu" | ".qingyu-server" | ".quiet-server"))), "A private library file cannot be attached");
             if explicit.is_none() && path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown" | "xml" | "sqlite" | "excalidraw")) { return Ok(None); }
@@ -351,7 +351,7 @@ fn snapshot(note: &SavedNote, previous: Option<Revision>, dir: Option<&Path>, sc
     let original = export(doc, &link);
     if let Some(error) = error.into_inner() { return Err(error); }
     let images = remote_images(doc);
-    let cache = store::Store::assets_in(&root).join("remote");
+    let cache = crate::library_paths::assets_in(&root).join("remote");
     let mut uploaded = BTreeMap::new();
     let mut issues = Vec::new();
     // Register every local attachment before reserving space for optional network images.
@@ -571,9 +571,9 @@ fn publish<H: Http>(api: &ApiClient<H>, source: &str, dir: &Path, scope: &str, n
                 let target = dir.join(&file.id);
                 if !target.exists() { fs::rename(stage.join(&file.id), target)?; }
             }
-            store::write_atomic(&dir.join("publish.json"), &journal)?;
+            crate::disk::write_atomic(&dir.join("publish.json"), &journal)?;
         } else {
-            store::write_atomic(&stage.join("publish.json"), &journal)?;
+            crate::disk::write_atomic(&stage.join("publish.json"), &journal)?;
             fs::rename(&stage, dir)?;
         }
         Ok::<_, anyhow::Error>(pending)
@@ -632,7 +632,7 @@ mod tests {
 
     fn note_with_images(doc: Document) -> SavedNote {
         let root = std::env::temp_dir().join(format!("quiet-remote-share-{}", Uuid::new_v4()));
-        fs::create_dir_all(store::Store::assets_in(&root).join("remote")).unwrap();
+        fs::create_dir_all(crate::library_paths::assets_in(&root).join("remote")).unwrap();
         SavedNote { doc, base: root.clone(), root, theme: None, remote: BTreeMap::new() }
     }
 
@@ -641,7 +641,7 @@ mod tests {
     }
 
     fn cache(note: &mut SavedNote, url: &str, bytes: &[u8]) -> PathBuf {
-        let path = store::Store::assets_in(&note.root).join("remote").join(sha256_hex(url.as_bytes()));
+        let path = crate::library_paths::assets_in(&note.root).join("remote").join(sha256_hex(url.as_bytes()));
         fs::write(&path, bytes).unwrap();
         note.remote.insert(url.into(), path.clone());
         path

@@ -16,6 +16,7 @@
 //! ends when the mouse moves. Out of it nothing here draws or changes, so the
 //! desktop stays as it is.
 
+use crate::rich_text::edit_menu::Item;
 use super::core::{self, Pos, Selection};
 use super::keymap as k;
 use super::overlays::at;
@@ -129,9 +130,6 @@ pub fn release(phase: TouchPhase, started: bool) -> Release {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Item { Cut, Copy, Paste, Select, SelectAll, Delete, Comment }
-
 /// What the edit menu offers over whole blocks picked out (a text block's: pictures,
 /// files and tables have bars of their own).
 pub fn block_items(read_only: bool) -> &'static [Item] {
@@ -146,20 +144,6 @@ pub fn items(read_only: bool, caret: bool) -> &'static [Item] {
         (true, false) => &[Item::Copy, Item::Comment, Item::SelectAll],
         (false, true) => &[Item::Paste, Item::Select, Item::SelectAll],
         (false, false) => &[Item::Cut, Item::Copy, Item::Paste, Item::Comment, Item::SelectAll],
-    }
-}
-
-impl Item {
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Item::Cut => crate::settings::text("剪切"),
-            Item::Copy => crate::settings::text("复制"),
-            Item::Paste => crate::settings::text("粘贴"),
-            Item::Select => crate::settings::tr("选择", "Select"),
-            Item::SelectAll => crate::settings::text("全选"),
-            Item::Delete => crate::settings::text("删除"),
-            Item::Comment => crate::settings::text("评论"),
-        }
     }
 }
 

@@ -219,7 +219,7 @@ pub fn entries(doc: &Document) -> Vec<CatEntry> {
         None => (text, rich),
     };
     let (text, rich) = match label(&doc.title) {
-        (t, None) => (crate::settings::display_title(&t), None),
+        (t, None) => (crate::l10n::display_title(&t), None),
         l => l,
     };
     let (text, rich) = lead(doc.icon.clone(), (text, rich));
@@ -255,8 +255,8 @@ thread_local! {
 
 /// A rich label: the row's size and weight, inline formulas sized to the
 /// text and kept in the 22px line (as captions), drawn only (`inert`).
-fn rich_label(id: BlockId, text: &RichText, color: Hsla, strong: bool) -> super::text::RichTextElement {
-    let mut spec = super::text::TextSpec::body();
+fn rich_label(id: BlockId, text: &RichText, color: Hsla, strong: bool) -> crate::rich_text::text::RichTextElement {
+    let mut spec = crate::rich_text::text::TextSpec::body();
     spec.size = if id == TITLE { 14. } else { 13. };
     spec.line_height = ROW_H - 8.;
     spec.wrap = false;
@@ -264,7 +264,7 @@ fn rich_label(id: BlockId, text: &RichText, color: Hsla, strong: bool) -> super:
     spec.caption_math = true;
     spec.color = color;
     spec.weight = if strong { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
-    super::text::RichTextElement {
+    crate::rich_text::text::RichTextElement {
         id,
         text: text.clone(),
         spec,
@@ -346,7 +346,7 @@ impl Editor {
     pub(crate) fn column_max(&self) -> Option<f32> {
         #[cfg(all(feature = "devtools", any(target_os = "macos", target_os = "windows", target_os = "linux")))]
         if crate::devtools::picture_parity_width() { return Some(crate::docshare::picture::CardSize::current().body_width()); }
-        match self.page_width.unwrap_or_else(crate::settings::page_width) {
+        match self.page_width.unwrap_or_else(crate::prefs::page_width) {
             crate::store::PageWidth::Standard => Some(crate::editor_theme::style().num("page.width")),
             w => w.max(),
         }
@@ -398,7 +398,7 @@ impl Editor {
         let column = if self.comment_column() { super::comments::COLUMN } else { 0. };
         let o = f32::from(self.pane_size().width) - column;
         // 外观 › 文档大纲 off, or 专注模式: as a document without headings, no outline and no button
-        let p = crate::settings::prefs();
+        let p = crate::prefs::prefs();
         let shown = !p.hide_outline && !self.focus_mode && !self.cat_entries.is_empty();
         let pinned = if crate::theme::compact(o) { self.cat_float } else { self.cat_pinned };
         self.layout = page_layout(o, self.column_max(), shown.then_some(self.cat_width.1), pinned, p.outline_right && column == 0.);
@@ -540,17 +540,32 @@ impl Editor {
     pub(super) fn render_catalogue(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let mode = self.layout.cat;
         self.cat_rect.set(None);
+        self.cat_pin_rect.set(None);
         if mode == CatMode::None {
             return None;
         }
         // Touch: a tapped block's handle sits where the folded outline's
         // button does (the first paragraph on screen); the button steps aside
-        // while it shows.
+        // while it shows. On desktop (#781), when a narrow-margin block handle
+        // overlaps the button, hide the button's visual while hovering the text
+        // or grip, but keep its rect tracked so moving onto the button's spot
+        // clears `hover` and brings the button right back.
         if self.touch.on && mode == CatMode::Unpinned && self.handle_block().is_some() {
             return None;
         }
         let compact = crate::theme::compact(f32::from(self.pane_size().width));
         if compact { return Some(self.render_outline_drawer(window, cx)); }
+        // Below the cover while it is in view, and below the top bar floating over the page with
+        // its frosted fade (`header_overlap`): the button would be blurred under it, as the text is.
+        let top = CAT_TOP + f32::from(self.header_overlap).max(self.core.doc.cover.as_ref().map_or(0., |_| {
+            let at = self.list.logical_scroll_top();
+            if at.item_ix == 0 { (super::cover::cover_height(window) - f32::from(at.offset_in_item)).max(0.) } else { 0. }
+        }));
+        let overlapped = !self.touch.on && mode == CatMode::Unpinned
+            && self.handle_block().is_some_and(|hb| {
+                let pr = unpinned_button_bounds(self.content_origin.get(), self.pane_size(), top, self.layout.right);
+                self.handle_rect(hb, self.is_empty_line(hb)).is_some_and(|hr| hr.intersects(&pr))
+            });
         let floating = mode == CatMode::Forced;
         let pinned = self.cat_pinned;
         let right = self.layout.right;
@@ -561,9 +576,21 @@ impl Editor {
             .absolute()
             .map(|b| if right { b.right(pin_x) } else { b.left(pin_x) })
             .top(px(10.))
+            .when(overlapped, |b| b.opacity(0.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when(mode == CatMode::Unpinned, |b| b.on_hover(cx.listener(|ed, on: &bool, _, cx| {
+                if *on && ed.hover.take().is_some() { cx.notify(); }
+            })))
             .child(icon(if pinned { "catalogue-collapse" } else { "catalogue-list" }, 16., crate::design::color::muted_foreground()))
-            .tip_label(if pinned { crate::settings::text("收起目录") } else { crate::settings::text("展开目录") }.into(), TipSide::Above)
+            .tip_label(if pinned { crate::l10n::text("收起目录") } else { crate::l10n::text("展开目录") }.into(), TipSide::Above)
             .on_click(cx.listener(move |ed, _, _, cx| ed.set_cat_pinned(!pinned, cx)));
+        // When unpinned, wrap the toggle in `deferred` with priority 2 (above block handles at 1)
+        // so a handle on a narrow margin never covers or blocks the 展开目录 button (#781).
+        let pin: AnyElement = if mode == CatMode::Unpinned {
+            deferred(pin).with_priority(2).into_any_element()
+        } else {
+            pin.into_any_element()
+        };
 
         let pane = self.pane_size();
         let list_w = match mode {
@@ -571,14 +598,9 @@ impl Editor {
             CatMode::Forced => Some(self.cat_width.1.min(f32::from(pane.width) - 2. * FLOAT_X) - 4.),
             _ => None,
         };
-        // Below the cover while it is in view, and below the top bar floating over the page with
-        // its frosted fade (`header_overlap`): the button would be blurred under it, as the text is.
-        let top = CAT_TOP + f32::from(self.header_overlap).max(self.core.doc.cover.as_ref().map_or(0., |_| {
-            let at = self.list.logical_scroll_top();
-            if at.item_ix == 0 { (super::cover::cover_height(window) - f32::from(at.offset_in_item)).max(0.) } else { 0. }
-        }));
         let body = list_w.map(|w| self.catalogue_list(w, f32::from(pane.height) - top - PIN_H - 40., window, cx));
         let edge = px(if floating { FLOAT_X } else { 0. });
+        let pin_rect = self.cat_pin_rect.clone();
         Some(
             div()
                 .id("catalogue")
@@ -587,9 +609,13 @@ impl Editor {
                 .top(px(top))
                 .pl(px(4.))
                 .pt(px(PIN_H))
-                .block_mouse_except_scroll()
+                .when(list_w.is_some(), |d| d.block_mouse_except_scroll().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
                 .cursor(CursorStyle::Arrow)
-                .when(list_w.is_none(), |d| d.w(px(42.)).h(px(PIN_H)).pt_0())
+                .when(list_w.is_none(), |d| d.w(px(42.)).h(px(PIN_H)).pt_0()
+                    .child(canvas(move |b, _, _| pin_rect.set(Some(Bounds::new(
+                        point(if right { b.right() - px(14. + 28.) } else { b.left() + px(14.) }, b.top() + px(10.)),
+                        size(px(28.), px(24.)),
+                    ))), |_, _, _, _| {}).absolute().inset_0()))
                 // Glass over the text: the popover's face, translucent, with its ring and drop, so
                 // the list reads as a layer above the page, not as text over text.
                 // Opaque (飞书's): text showing through at 5% read as text over text in the dark.
@@ -601,7 +627,6 @@ impl Editor {
                     d.bg(crate::design::color::popover()).rounded(px(crate::design::R)).shadow(sh)
                         .child(canvas(move |b, _, _| rect.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
                 })
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .when(!compact, |d| d.child(pin))
                 .when(compact, |d| d.pt(px(8.)).bg(Theme::bg_body()).shadow(crate::design::shadow::popover()))
                 .children(body)
@@ -627,7 +652,7 @@ impl Editor {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     // Named, as a panel is: 目录.
                     .child(div().h(px(44.)).pl(px(24.)).flex().items_center().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::text())
-                        .child(crate::settings::tr("目录", "Outline")))
+                        .child(crate::l10n::tr("目录", "Outline")))
                     // Clipped under the header: a scrolled row doesn't show above it.
                     .child(div().overflow_hidden().child(body))),
         )).with_priority(3).into_any_element()
@@ -879,10 +904,18 @@ impl Editor {
     }
 }
 
+/// The unpinned 展开目录 button's bounds in window coordinates, for a pane at `origin` of `pane`
+/// size with the catalogue container at `top` (#781).
+fn unpinned_button_bounds(origin: Point<Pixels>, pane: Size<Pixels>, top: f32, right: bool) -> Bounds<Pixels> {
+    let left = if right { origin.x + pane.width - px(BAR_LANE + 14. + 28.) } else { origin.x + px(4. + 14.) };
+    Bounds::new(point(left, origin.y + px(top + 10.)), size(px(28.), px(24.)))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{CAT_MIN, CatMode, EDITOR_MIN, GAP, PAD, UNFOLD, bleed, cat_width, entries, page_layout};
+    use super::{CAT_MIN, CAT_TOP, CatMode, EDITOR_MIN, GAP, PAD, UNFOLD, bleed, cat_width, entries, page_layout, unpinned_button_bounds};
     use crate::model::*;
+    use gpui::{Bounds, point, px, size};
 
     #[test]
     fn a_table_bleeds_into_the_margin_but_not_under_the_comment_column() {
@@ -1044,4 +1077,19 @@ mod tests {
         assert_eq!((a.ml, a.mr, a.content, a.cat, a.right), (b.mr, b.ml, b.content, b.cat, true));
     }
 
+    /// #781: in a narrow margin (`ml == PAD == 66`), a block handle (`-48..0` from `ml`, i.e. `[18, 60]`)
+    /// overlaps the unpinned left outline button (`[18, 46]`), leaving the grip on `[46, 60]` clear;
+    /// in a wide centred column (`ml == 280`) the two are far apart.
+    #[test]
+    fn unpinned_outline_button_detects_narrow_margin_handle_overlap() {
+        let btn = unpinned_button_bounds(point(px(280.), px(48.)), size(px(620.), px(652.)), CAT_TOP, false);
+        assert_eq!(btn, Bounds::new(point(px(298.), px(112.)), size(px(28.), px(24.))));
+        let narrow = page_layout(620., None, Some(140.), false, false);
+        let narrow_handle = Bounds::new(point(px(280. + narrow.ml - 48.), px(110.)), size(px(42.), px(26.)));
+        assert!(narrow_handle.intersects(&btn));
+        assert!(narrow_handle.right() >= btn.right() + px(12.), "grip side stays reachable");
+        let wide = page_layout(1380., Some(820.), Some(140.), false, false);
+        let wide_handle = Bounds::new(point(px(280. + wide.ml - 48.), px(110.)), size(px(42.), px(26.)));
+        assert!(!wide_handle.intersects(&btn));
+    }
 }

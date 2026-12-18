@@ -39,14 +39,23 @@
 //! enables the check in unsigned builds, and allows http and any host). The public key can be replaced at
 //! build time with `QUIET_MD_UPDATE_PUBKEY`.
 
-use gpui::{prelude::FluentBuilder, *};
+use gpui::*;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
+use crate::curl::{CurlProxy, curl_proxy, curl_via};
+#[cfg(any(target_os = "macos", not(unix)))]
+use crate::platform::command;
+use std::process::Command;
 
 const BASE: &str = "https://download.qynotes.com/qingyu/latest";
+
+/// What updating asks of the app, given at the start (`app::update::host`): to quit for the
+/// installer, and the window in front to say things in (none with every window closed).
+pub struct Host { pub quit: fn(&mut App), pub main_window: fn(&App) -> Option<AnyWindowHandle> }
+pub static HOST: std::sync::OnceLock<Host> = std::sync::OnceLock::new();
 /// Where every package lives (`v<version>/<name>`); a manifest naming any
 /// other host is refused.
 const PACKAGES: &str = "https://download.qynotes.com/qingyu/";
@@ -117,7 +126,7 @@ pub fn init(cx: &mut App) {
     cx.spawn(async |cx| {
         cx.background_executor().timer(Duration::from_secs(10)).await;
         loop {
-            cx.update(|cx| if crate::settings::prefs().auto_update && due(cx) { check(false, cx) });
+            cx.update(|cx| if crate::prefs::prefs().auto_update && due(cx) { check(false, cx) });
             cx.background_executor().timer(LOOK_EVERY).await;
         }
     }).detach();
@@ -146,7 +155,7 @@ fn due(cx: &App) -> bool {
 pub fn check_if_stale(cx: &mut App) {
     let Some(u) = cx.try_global::<Updater>() else { return };
     // Before the first check (10s after launch) the timer has it.
-    if !crate::settings::prefs().auto_update || u.busy || u.failures > 0 || u.last.is_none_or(|t| t.elapsed() < Duration::from_secs(3600)) { return }
+    if !crate::prefs::prefs().auto_update || u.busy || u.failures > 0 || u.last.is_none_or(|t| t.elapsed() < Duration::from_secs(3600)) { return }
     check(false, cx);
 }
 
@@ -249,11 +258,6 @@ fn fetch(m: Manifest, manual: bool, cx: &mut App) {
     }).detach();
 }
 
-/// Quitting to restart into another version: what is left of a sync is not waited for, as the
-/// new version takes it up at once (`qingyu::runtime::quit`).
-static RESTARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub fn restarting() -> bool { RESTARTING.load(std::sync::atomic::Ordering::Relaxed) }
-
 /// Hands the downloaded version to a helper that installs it once this
 /// process has exited, then quits (asking first if a document did not save).
 /// A failure says so in a toast with the way round it: the website.
@@ -263,7 +267,7 @@ pub fn install(cx: &mut App) {
     crate::devtools::mark("helper-started");
     match started {
         // After the click's window update: the quit asks every window to save.
-        Ok(()) => { RESTARTING.store(true, std::sync::atomic::Ordering::Relaxed); set(State::Installing(m), cx); cx.defer(crate::app::quit); }
+        Ok(()) => { crate::platform::RESTARTING.store(true, std::sync::atomic::Ordering::Relaxed); set(State::Installing(m), cx); cx.defer(|cx| if let Some(h) = HOST.get() { (h.quit)(cx) }); }
         // A required update keeps its package and says why in the banner
         // (the dialog would otherwise come straight back, blocking the notes).
         Err(e) if cx.global::<Updater>().forced.is_some() => {
@@ -281,12 +285,100 @@ pub fn install(cx: &mut App) {
 /// Where a copy that cannot update itself gets the new version.
 const WEBSITE: &str = "https://qynotes.com";
 
+/// A package is ready: a toast says so once per version (立即重启 / 稍后), in the window in front.
+/// Not over a required update's banner, which already asks.
+fn offer(m: &Manifest, cx: &mut App) {
+    use crate::l10n::tr;
+    let mut p = crate::prefs::prefs();
+    if p.update_offered == m.version || cx.global::<Updater>().forced.is_some() { return }
+    let Some(w) = HOST.get().and_then(|h| (h.main_window)(cx)) else { return };
+    p.update_offered = m.version.clone();
+    if let Err(e) = crate::prefs::save(&p) { crate::logging::write(&format!("update offer: {e}")); }
+    let t = crate::design::Toast::new(crate::ui::ToastKind::Info, crate::localized_format!("轻羽 {} 已准备好，重启即可更新", "QingYu {} is ready. Restart to update", m.version))
+        .action(tr("立即重启", "Restart now"), |_, cx| install(cx)).cancel(tr("稍后", "Later"), |_, _| {}).lasting();
+    crate::design::toast::show(w, t, cx);
+}
+
+// ---- 回滚 (设置 › 更新日志)
+
+/// A rollback under way: the version coming down, and the last one's error.
+#[derive(Clone, Default)]
+pub struct RollbackState { pub version: Option<String>, pub error: Option<String> }
+impl Global for RollbackState {}
+
+pub fn rollback_state(cx: &App) -> RollbackState { cx.try_global::<RollbackState>().cloned().unwrap_or_default() }
+
+/// This copy can put another version in its place (an installed, release-signed build): else
+/// 更新日志 offers the version's download page instead.
+pub fn can_replace_itself() -> bool { supported() }
+
+/// Where `version`'s packages are: `v<version>/` beside `latest/` (a test server's too).
+fn release_base(version: &str) -> String {
+    let base = override_url().map(|u| u.trim_end_matches('/').trim_end_matches("/latest").to_string()).unwrap_or_else(|| PACKAGES.trim_end_matches('/').to_string());
+    format!("{base}/v{version}")
+}
+
+/// `version`'s manifest made from what `v<version>/` holds: the package's size (a HEAD request)
+/// and its `.minisig`, then validated as an update's.
+fn release_manifest(version: &str) -> Result<Manifest, String> {
+    let platform = platform().ok_or("platform")?;
+    let url = format!("{}/{}", release_base(version), package_name(version, platform));
+    let head = String::from_utf8_lossy(&curl(&["-I", "--max-time", "20", &url])?).into_owned();
+    let size = head.lines().rev().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.trim().parse::<u64>().ok())).unwrap_or(0);
+    let signature = String::from_utf8(curl(&["--max-time", "20", &format!("{url}.minisig")])?).map_err(|e| e.to_string())?;
+    let m = Manifest { version: version.to_string(), url, size, signature };
+    validate(&m, platform, override_url().is_some())?;
+    Ok(m)
+}
+
+/// 回滚到此版本, once confirmed: `version`'s package from download.quiet.md, checked as an
+/// update is (size, signature under its own name, on macOS the team), then installed as one
+/// (the bundle swapped, the installer run, the AppImage replaced) and Quiet restarted. 自动检查更新
+/// goes off first, so the older copy does not update itself straight back (it reads the same
+/// switch); 关于 turns it on again. A failure says why on the page and changes nothing.
+pub fn rollback(version: String, cx: &mut App) {
+    if rollback_state(cx).version.is_some() || cx.global::<Updater>().busy { return }
+    cx.set_global(RollbackState { version: Some(version.clone()), error: None });
+    cx.refresh_windows();
+    let task = cx.background_executor().spawn({ let v = version.clone(); async move { release_manifest(&v).and_then(|m| fetch_package(&m)) } });
+    cx.spawn(async move |cx| {
+        let result = task.await;
+        cx.update(|cx| {
+            let path = match result {
+                Ok(p) => p,
+                Err(e) => { crate::logging::write(&format!("rollback to {version}: {e}")); cx.set_global(RollbackState { version: None, error: Some(e) }); cx.refresh_windows(); return }
+            };
+            drop_newer(&updates_dir(), &version);
+            let mut p = crate::prefs::prefs();
+            let was = std::mem::replace(&mut p.auto_update, false);
+            if let Err(e) = crate::prefs::save(&p) { cx.set_global(RollbackState { version: None, error: Some(e.to_string()) }); cx.refresh_windows(); return }
+            match start_installer(&path) {
+                Ok(()) => { crate::platform::RESTARTING.store(true, std::sync::atomic::Ordering::Relaxed); crate::logging::write(&format!("rolling back to {version}")); cx.defer(|cx| if let Some(h) = HOST.get() { (h.quit)(cx) }); }
+                Err(e) => {
+                    p.auto_update = was;
+                    let _ = crate::prefs::save(&p);
+                    cx.set_global(RollbackState { version: None, error: Some(e) });
+                    cx.refresh_windows();
+                }
+            }
+        });
+    }).detach();
+}
+
+/// Before going back to `version`: packages staged for later versions go (this one's among
+/// them), else the older copy would find one at launch and offer it straight away.
+fn drop_newer(root: &Path, version: &str) {
+    for e in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.split('.').all(|p| p.parse::<u64>().is_ok()) && newer(&name, version) { let _ = std::fs::remove_dir_all(e.path()); }
+    }
+}
+
 fn install_failed(e: &str, cx: &mut App) {
-    use crate::settings::tr;
+    use crate::l10n::tr;
     let t = crate::design::Toast::new(crate::ui::ToastKind::Error, tr("无法完成更新", "Couldn't finish the update")).description(e.to_string())
-        .action(tr("下载新版本", "Download"), |_, cx| { crate::editor::open_link(cx, WEBSITE); }).close_button();
-    let window = cx.active_window().or_else(|| cx.windows().first().copied()).and_then(|w| w.downcast::<crate::app::Workspace>());
-    if let Some(w) = window { let _ = w.update(cx, |ws, _, cx| ws.show_toast_with(t, cx)); }
+        .action(tr("下载新版本", "Download"), |_, cx| { crate::urls::open(cx, WEBSITE); }).close_button();
+    if let Some(w) = HOST.get().and_then(|h| (h.main_window)(cx)) { crate::design::toast::show(w, t, cx); }
 }
 
 // ---- 强制更新
@@ -324,8 +416,8 @@ impl Forced {
     /// The policy's note in the interface language (Chinese for both Chinese
     /// interfaces, English otherwise), or the other one when that is empty.
     pub fn message(&self) -> Option<&str> {
-        use crate::settings::Lang;
-        let zh = matches!(crate::settings::lang(), Lang::Zh | Lang::ZhTw);
+        use crate::l10n::Lang;
+        let zh = matches!(crate::l10n::lang(), Lang::Zh | Lang::ZhTw);
         let (a, b) = if zh { (&self.message_zh, &self.message_en) } else { (&self.message_en, &self.message_zh) };
         [a, b].into_iter().map(|s| s.trim()).find(|s| !s.is_empty())
     }
@@ -348,7 +440,7 @@ const POLICY_RETRY: Duration = Duration::from_secs(600);
 fn policy_due(cx: &App) -> bool {
     let Some(u) = cx.try_global::<Updater>() else { return false };
     let waiting = u.forced.is_some() && !matches!(u.state, State::Downloading(_) | State::Ready(..) | State::Installing(_));
-    policy_due_of(crate::settings::prefs().auto_update, u.policy_busy, waiting, u.policy_last.map(|t| t.elapsed()))
+    policy_due_of(crate::prefs::prefs().auto_update, u.policy_busy, waiting, u.policy_last.map(|t| t.elapsed()))
 }
 
 /// #771: with 自动检查更新 off the policy is never read on its own, so neither is the 日活 ping that rides on it.
@@ -484,46 +576,6 @@ fn fetch_required() -> Result<Required, Error> {
     Ok(Required::Update { min, policy, manifest })
 }
 
-/// The required update in a window: the dialog once the package is ready
-/// ([`blocking`]), else a banner at the foot of the window that leaves the
-/// notes usable (downloading, offline, a failed download or install).
-pub fn prompt(window: &mut Window, cx: &mut Context<crate::app::Workspace>) -> Option<AnyElement> {
-    use crate::{settings::tr, theme::{self, craft}, ui};
-    use crate::design::{Button, ButtonSize, Dialog, Popover, color, scrim};
-    let f = forced(cx)?;
-    let state = state(cx);
-    if blocking(cx) {
-        let State::Ready(m, _) = &state else { return None };
-        let body = crate::localized_format!("这个版本需要更新后才能继续使用。{} 已下载好，重启即可完成更新，打开的文档会先保存。", "This version must be updated before you continue. Version {} is downloaded; QingYu restarts to finish, and open documents are saved first.", m.version);
-        let dialog = Dialog::alert("forced-update-dialog").title(tr("需要更新轻羽", "QingYu needs to update"))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().flex().flex_col().gap(px(8.))
-                .children(f.message().map(|t| div().child(ui::ui_para(t.to_string()))))
-                .child(div().text_color(color::muted_foreground()).child(ui::ui_para(body))))
-            .footer(div().flex().justify_end()
-                .child(Button::primary("forced-update-restart").label(tr("立即重启更新", "Restart and Update")).on_click(|_, _, cx| install(cx))));
-        return Some(deferred(scrim().id("forced-update-mask").occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .child(dialog)).with_priority(4).into_any_element());
-    }
-    let (text, retry): (String, bool) = match (&state, &f.error) {
-        (State::Installing(_), _) => return None,
-        (State::Ready(..), Some(e)) => (crate::localized_format!("无法完成必需的更新：{}", "Couldn't finish a required update: {}", e), true),
-        (State::Downloading(m), _) => (crate::localized_format!("正在下载必需的更新 {}… {:.0}%", "Downloading a required update ({})… {:.0}%", m.version, progress(m) * 100.), false),
-        _ => (crate::localized_format!("这个版本需要更新到 {} 或更高。暂时无法下载，联网后会自动重试。", "This version must be updated to {} or later. The download retries automatically once you're online.", f.min), true),
-    };
-    let width = (f32::from(window.viewport_size().width) - 32.).clamp(200., 560.);
-    let card = Popover::new("forced-update-banner").w(px(width)).flex().items_start().gap(px(10.)).px(px(14.)).py(px(10.))
-        .child(div().relative().mt(px(2.)).size(px(16.)).flex_none().flex().items_center().justify_center()
-            .child(ui::icon("circle-filled", 16., theme::c(craft::O400)).absolute().top_0().left_0())
-            .child(ui::icon("info-mark", 12., gpui::white())))
-        .child(div().flex_1().min_w_0().flex().flex_col()
-            .child(ui::ui_para(text))
-            .children(f.message().map(|t| div().text_size(px(12.)).line_height(px(18.)).text_color(color::muted_foreground()).truncate().child(t.to_string()))))
-        .when(retry, |d| d.child(Button::outline("forced-update-retry").sized(ButtonSize::Tool).label(tr("重试", "Retry")).on_click(|_, _, cx| retry_forced(cx))));
-    Some(deferred(div().absolute().left_0().right_0().bottom(px(16.)).flex().justify_center().child(card)).with_priority(2).into_any_element())
-}
 
 // ---- the server
 
@@ -555,6 +607,7 @@ impl Manifest {
 
 /// The release self-test's local server and download folder (`selftest.rs`).
 static REDIRECT: std::sync::OnceLock<(String, PathBuf)> = std::sync::OnceLock::new();
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn redirect(url: String, dir: PathBuf) { let _ = REDIRECT.set((url, dir)); }
 
 fn override_url() -> Option<String> { REDIRECT.get().map(|r| r.0.clone()).or_else(|| std::env::var("QUIET_MD_UPDATE_URL").ok().filter(|u| !u.is_empty())) }
@@ -610,7 +663,7 @@ fn read_manifest(platform: &str) -> Result<Manifest, String> {
     let url = format!("{}/update-{platform}.json", override_url().as_deref().unwrap_or(BASE).trim_end_matches('/'));
     // Past any cache: an older manifest would point at an older package.
     let body = curl(&[NO_CACHE, &["--max-time", "20", &url]].concat())?;
-    let m: Manifest = serde_json::from_slice(&body).map_err(|e| format!("{}: {e}", crate::settings::tr("更新信息无法识别", "Unrecognised update information")))?;
+    let m: Manifest = serde_json::from_slice(&body).map_err(|e| format!("{}: {e}", crate::l10n::tr("更新信息无法识别", "Unrecognised update information")))?;
     validate(&m, platform, override_url().is_some())?;
     Ok(m)
 }
@@ -619,7 +672,7 @@ fn read_manifest(platform: &str) -> Result<Manifest, String> {
 /// with a signature for that very file.
 fn validate(m: &Manifest, platform: &str, testing: bool) -> Result<(), String> {
     let name = m.package_name(platform);
-    let bad = |what: &str| Err(format!("{}: {what}", crate::settings::tr("更新信息无效", "Invalid update information")));
+    let bad = |what: &str| Err(format!("{}: {what}", crate::l10n::tr("更新信息无效", "Invalid update information")));
     if m.version.split('.').any(|p| p.parse::<u64>().is_err()) { return bad("version") }
     if !(m.url.starts_with(PACKAGES) || testing) || !m.url.ends_with(&format!("/{name}")) { return bad("url") }
     if m.size == 0 || m.size > 1 << 30 { return bad("size") }
@@ -671,7 +724,7 @@ fn stage(m: &Manifest, download: bool) -> Result<PathBuf, String> {
     let name = m.package_name(platform);
     let dir = updates_dir().join(&m.version);
     private_dir(&updates_dir())?;
-    let failed = |what: &str| format!("{}: {what}", crate::settings::tr("更新包校验失败", "The update package failed verification"));
+    let failed = |what: &str| format!("{}: {what}", crate::l10n::tr("更新包校验失败", "The update package failed verification"));
     let key = public_key().ok_or_else(|| failed("key"))?;
     let file = stage_package(m, &dir, &name, &key, download)?;
     let discard = || { let _ = std::fs::remove_file(&file); let _ = std::fs::remove_file(dir.join("manifest.json")); };
@@ -755,7 +808,7 @@ fn stage_package(m: &Manifest, dir: &Path, name: &str, key: &minisign_verify::Pu
         let _ = std::fs::remove_file(&file);
         if !download {
             let _ = std::fs::remove_file(dir.join("manifest.json"));
-            return Err(format!("{}: staged", crate::settings::tr("更新包校验失败", "The update package failed verification")));
+            return Err(format!("{}: staged", crate::l10n::tr("更新包校验失败", "The update package failed verification")));
         }
         let part = dir.join(part_name(name));
         let got = download_verified(m, name, key, &part);
@@ -842,7 +895,7 @@ fn download_verified(m: &Manifest, name: &str, key: &minisign_verify::PublicKey,
         let bytes = std::fs::read(part).map_err(|e| e.to_string())?;
         match wrong(&bytes) { None => return Ok(()), Some(w) => what = w }
     }
-    Err(format!("{} ({what})", crate::settings::tr("下载到的安装包和预期不一致，可能是网络缓存造成的。可以到官网下载最新版直接安装。", "The downloaded update doesn't match what was expected, possibly because of a network cache. You can download the latest version from the website and install it directly.")))
+    Err(format!("{} ({what})", crate::l10n::tr("下载到的安装包和预期不一致，可能是网络缓存造成的。可以到官网下载最新版直接安装。", "The downloaded update doesn't match what was expected, possibly because of a network cache. You can download the latest version from the website and install it directly.")))
 }
 
 /// `url` with a query no cache has seen.
@@ -862,46 +915,7 @@ fn curl_to(args: &[&str], stdout: &dyn Fn() -> Result<Stdio, String>) -> Result<
     if matches!(out.status.code(), Some(5 | 7 | 97)) && proxy.as_ref().is_some_and(|p| p.direct) { out = run(None)? }
     if out.status.success() { return Ok(out.stdout) }
     let msg = String::from_utf8_lossy(&out.stderr).trim().trim_start_matches("curl: ").to_string();
-    Err(format!("{}: {msg}", crate::settings::tr("无法连接更新服务器", "Could not reach the update server")))
-}
-
-/// `curl` as every download here runs it (fonts too: font_downloads):
-/// HTTPS only, redirects too, unless `testing` (a test server may be plain
-/// http); the proxy from the environment, as curl reads it, else the one
-/// Settings › Network & Privacy or the system names (a PAC script's too, `remote::proxy`).
-pub(crate) fn curl_command(testing: bool) -> Command { curl_via(testing, curl_proxy().as_ref()) }
-
-fn curl_via(testing: bool, proxy: Option<&CurlProxy>) -> Command {
-    let proto = if testing { "=https,http" } else { "=https" };
-    let mut c = command("curl");
-    c.args(["-fsSL", "--proto", proto, "--proto-redir", proto, "--connect-timeout", "15"]);
-    if let Some(p) = proxy { c.arg("-x").arg(&p.url).arg("--noproxy").arg(&p.bypass); }
-    c
-}
-
-/// A proxy for curl's `-x`, the hosts that skip it (`--noproxy`), and whether to go
-/// directly when it can't be reached (the system's, which a proxy client may have left
-/// behind when it quit).
-#[cfg_attr(any(target_family = "wasm", target_os = "ios"), allow(dead_code))]
-struct CurlProxy { url: String, bypass: String, direct: bool }
-
-/// None when there is none. The environment's is passed too, as `remote::proxy` tidied it (#767:
-/// curl read `HTTPS_PROXY=" http://127.0.0.1:7892"` itself and refused the space), skipping NO_PROXY's hosts.
-fn curl_proxy() -> Option<CurlProxy> {
-    #[cfg(any(target_family = "wasm", target_os = "ios"))]
-    { None }
-    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
-    { curl_proxy_of(&fdl_core::remote::proxy::route(), ["no_proxy", "NO_PROXY"].iter().find_map(|k| std::env::var(k).ok())) }
-}
-
-#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
-fn curl_proxy_of(r: &fdl_core::remote::proxy::Route, no_proxy: Option<String>) -> Option<CurlProxy> {
-    let env = r.from == fdl_core::remote::proxy::Source::Env;
-    let bypass = match no_proxy.map(|n| n.split(',').map(str::trim).filter(|h| !h.is_empty()).collect::<Vec<_>>().join(",")) {
-        Some(n) if env && !n.is_empty() => n,
-        _ => r.bypass.clone(),
-    };
-    r.proxies.first().map(|url| CurlProxy { url: url.clone(), bypass, direct: r.direct })
+    Err(format!("{}: {msg}", crate::l10n::tr("无法连接更新服务器", "Could not reach the update server")))
 }
 
 /// Whether the automatic check may use the connection: not while offline,
@@ -984,15 +998,6 @@ mod network {
 
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     pub fn state() -> Net { Net::Free }
-}
-
-/// A command that opens no console window on Windows.
-fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
-    #[allow(unused_mut)]
-    let mut c = Command::new(program);
-    #[cfg(target_os = "windows")]
-    { use std::os::windows::process::CommandExt; c.creation_flags(0x0800_0000); }
-    c
 }
 
 #[cfg(target_os = "macos")]
@@ -1113,17 +1118,17 @@ fn relaunch_args() -> Vec<String> {
 #[cfg(target_os = "macos")]
 fn start_installer(new: &Path) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
-    let app = app_bundle().ok_or_else(|| crate::settings::tr("找不到正在运行的应用", "Could not find the running app").to_string())?;
+    let app = app_bundle().ok_or_else(|| crate::l10n::tr("找不到正在运行的应用", "Could not find the running app").to_string())?;
     let parent = app.parent().ok_or("parent")?;
     if app.to_string_lossy().contains("/AppTranslocation/") {
-        return Err(crate::settings::tr("请先把轻羽移到「应用程序」文件夹，再更新", "Move QingYu to the Applications folder first, then update").into());
+        return Err(crate::l10n::tr("请先把轻羽移到「应用程序」文件夹，再更新", "Move QingYu to the Applications folder first, then update").into());
     }
     // The folder must take the new bundle (a standard user cannot write to /Applications).
     let probe = parent.join(format!(".quiet.md-update-{}", fdl_core::vfs::process_id()));
     if let Err(e) = std::fs::create_dir(&probe) {
         // Opened straight from the mounted .dmg (/Volumes/…, a read-only volume).
         if e.kind() == std::io::ErrorKind::ReadOnlyFilesystem {
-            return Err(crate::settings::tr("轻羽正在安装盘里运行。请先把它拖到「应用程序」文件夹，从那里打开后再更新", "QingYu is running from the installer disk image. Drag it to the Applications folder, open it from there, then update").into());
+            return Err(crate::l10n::tr("轻羽正在安装盘里运行。请先把它拖到「应用程序」文件夹，从那里打开后再更新", "QingYu is running from the installer disk image. Drag it to the Applications folder, open it from there, then update").into());
         }
         return Err(crate::localized_format!("没有写入 {} 的权限，请从网站下载新版本", "No permission to write to {}. Download the new version from the website instead.", parent.display()));
     }
@@ -1307,7 +1312,7 @@ rm -rf -- "$stage""#;
 #[cfg(target_os = "linux")]
 fn start_installer(new: &Path) -> Result<(), String> {
     use std::os::unix::{fs::{MetadataExt, PermissionsExt}, process::CommandExt};
-    let app = appimage().ok_or_else(|| crate::settings::tr("请使用 AppImage 版本更新", "Use the AppImage edition to update in the app").to_string())?;
+    let app = appimage().ok_or_else(|| crate::l10n::tr("请使用 AppImage 版本更新", "Use the AppImage edition to update in the app").to_string())?;
     let parent = app.parent().ok_or("parent")?;
     let metadata = std::fs::metadata(&app).map_err(|e| e.to_string())?;
     let identity = format!("{}:{}", metadata.dev(), metadata.ino());
@@ -1338,24 +1343,6 @@ fn start_installer(_: &Path) -> Result<(), String> { Err("unsupported".into()) }
 
 #[cfg(test)]
 mod tests {
-    /// #767: an environment proxy written with a space (`HTTPS_PROXY=" http://127.0.0.1:7892"`) reaches
-    /// curl tidied, as `-x`, with NO_PROXY's hosts as `--noproxy`; curl no longer reads the variable itself.
-    #[test]
-    fn environment_proxy_goes_to_curl_tidied() {
-        use super::{curl_proxy_of, curl_via};
-        use fdl_core::remote::proxy::{Route, Source, url_of};
-        let env = Route { proxies: vec![url_of(" http://127.0.0.1:7892 ")], direct: false, bypass: "localhost,127.0.0.1,::1".into(), from: Source::Env };
-        let p = curl_proxy_of(&env, Some(" example.com , .corp ,".into())).unwrap();
-        assert_eq!((p.url.as_str(), p.bypass.as_str(), p.direct), ("http://127.0.0.1:7892", "example.com,.corp", false));
-        assert_eq!(curl_proxy_of(&env, None).unwrap().bypass, "localhost,127.0.0.1,::1");
-        let args: Vec<String> = curl_via(false, Some(&p)).get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-        assert!(args.windows(2).any(|w| w[0] == "-x" && w[1] == "http://127.0.0.1:7892"), "{args:?}");
-        // a setting's or the system's keeps its own bypass list; none: no proxy
-        let set = Route { from: Source::Setting, ..env.clone() };
-        assert_eq!(curl_proxy_of(&set, Some("example.com".into())).unwrap().bypass, "localhost,127.0.0.1,::1");
-        assert!(curl_proxy_of(&Route::direct(), None).is_none());
-    }
-
     #[test]
     fn policy_is_never_due_with_automatic_updates_off() {
         use super::{policy_due_of, POLICY_EVERY, POLICY_RETRY};

@@ -60,8 +60,8 @@ impl RenderOnce for CardHeader {
         let mut d = self.base;
         let caller = std::mem::take(d.style());
         let mut d = d.w_full().px(px(pad)).flex().flex_col().gap(px(4.))
-            .child(div().text_size(px(title)).line_height(px(title * 1.5)).font_weight(FontWeight::MEDIUM).text_color(color::foreground()).child(crate::ui::ui_para(self.title)))
-            .when_some(self.description, |d, s| d.child(div().text_size(px(g.text)).line_height(px(super::text::SM_LINE)).text_color(color::muted_foreground()).child(crate::ui::ui_para(s))));
+            .child(div().text_size(px(title)).line_height(px(title * 1.5)).font_weight(FontWeight::MEDIUM).text_color(color::foreground()).child(crate::design::ui_text::ui_para(self.title)))
+            .when_some(self.description, |d, s| d.child(div().text_size(px(g.text)).line_height(px(super::text::SM_LINE)).text_color(color::muted_foreground()).child(crate::design::ui_text::ui_para(s))));
         d.style().refine(&caller);
         d
     }
@@ -130,6 +130,7 @@ pub struct Item { base: Div, title: SharedString, description: Option<SharedStri
 impl Styled for Item { fn style(&mut self) -> &mut StyleRefinement { self.base.style() } }
 impl ParentElement for Item { fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) { self.actions.extend(elements) } }
 impl Item {
+    pub fn stacked(self, _on: bool) -> Self { self }
     pub fn new(title: impl Into<SharedString>) -> Self { Item { base: div(), title: title.into(), description: None, actions: vec![], wide: false } }
     pub fn description(mut self, s: Option<impl Into<SharedString>>) -> Self { self.description = s.map(Into::into); self }
     /// On a phone, the control goes on its own line, the row's full width.
@@ -141,8 +142,8 @@ impl RenderOnce for Item {
         let Item { base: mut d, title, description, actions, wide } = self;
         let caller = std::mem::take(d.style());
         if crate::theme::compact(f32::from(window.viewport_size().width)) {
-            let t17 = crate::phone::text(17.);
-            let t15 = crate::phone::text(15.);
+            let t17 = crate::platform::text(17.);
+            let t15 = crate::platform::text(15.);
             let title = div().text_size(px(t17)).line_height(px(t17 + 5.)).text_color(super::mobile::tone::title()).child(label(title));
             let about = description.map(|s| div().w_full().text_size(px(t15)).line_height(px(t15 + 5.)).text_color(super::mobile::tone::caption()).child(crate::ui::ui_para(s)));
             let has_actions = !actions.is_empty();
@@ -163,7 +164,7 @@ impl RenderOnce for Item {
         let mut d = d.w_full().px(px(g.item_px)).py(px(g.item_py)).flex().flex_wrap().items_center().justify_between().gap(px(14.))
             .child(div().flex_grow(1.).flex_shrink(1.).flex_basis(px(200.)).min_w_0().flex().flex_col().gap(px(4.))
                 .child(div().text_size(px(g.text)).line_height(px(g.text * 1.375)).text_color(color::foreground()).truncate().child(label(title)))
-                .when_some(description, |d, s| d.child(div().text_size(px(g.text)).line_height(px(g.text * 1.5)).text_color(color::muted_foreground()).child(crate::ui::ui_para(s)))))
+                .when_some(description, |d, s| d.child(div().text_size(px(g.text)).line_height(px(g.text * 1.5)).text_color(color::muted_foreground()).child(crate::design::ui_text::ui_para(s)))))
             .child(div().flex_none().max_w_full().flex().items_center().gap(px(8.)).children(actions));
         d.style().refine(&caller);
         d

@@ -45,7 +45,7 @@ impl Render for FieldDrag {
     }
 }
 
-fn label(s: &str) -> String { crate::settings::label(s) }
+fn label(s: &str) -> String { crate::l10n::label(s) }
 
 pub(crate) fn open(v: &mut TableView, kind: Kind, pos: Point<Pixels>, window: &mut Window, cx: &mut Context<TableView>) {
     let search = (kind == Kind::Fields).then(|| {

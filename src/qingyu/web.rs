@@ -1,7 +1,7 @@
 //! Adapt the server's library and account state to the shared QingYu settings.
 
 use super::{BoundFolder, QingYu, SyncPhase, View};
-use crate::settings::tr;
+use crate::l10n::tr;
 use fdl_core::remote::qingyu::model::{KeyState, Profile};
 use fdl_core::web_library::{QINGYU, QingYuCommand, QingYuKey, QingYuStatus, WRITE_HEADER};
 use gpui::App;

@@ -162,7 +162,7 @@ pub fn save(app_data: &Path, root_key: &str, c: &Conflict) -> Result<PathBuf> {
     crate::vfs::create_dir_all(&d).map_err(|e| Error::Local(format!("{}: {e}", d.display())))?;
     let p = d.join(format!("{}.json", c.time));
     let bytes = serde_json::to_vec_pretty(c).map_err(|e| Error::Local(e.to_string()))?;
-    crate::store::write_atomic(&p, &bytes).map_err(|e| Error::Local(format!("{}: {e}", p.display())))?;
+    crate::disk::write_atomic(&p, &bytes).map_err(|e| Error::Local(format!("{}: {e}", p.display())))?;
     Ok(p)
 }
 

@@ -1,8 +1,9 @@
 //! Share a snapshot of the open note, including edits still in the editor.
 
-use crate::app::{View, Workspace};
+use crate::shell::View;
+use crate::app::{Workspace};
 use crate::design::{Align, Button, ButtonSize, Popover, Segment, Segmented, color};
-use crate::settings::tr;
+use crate::l10n::tr;
 use gpui::{prelude::FluentBuilder, *};
 
 const MAX_PANEL_WIDTH: f32 = 316.;
@@ -103,7 +104,7 @@ impl Workspace {
             excerpt: body.trim().chars().take(240).collect(),
             id: id.clone(), text: text.trim().into(), tab: initial_tab,
             #[cfg(not(target_family = "wasm"))]
-            title: crate::settings::display_title(&doc.title.text),
+            title: crate::l10n::display_title(&doc.title.text),
             focus: focus.clone(),
             #[cfg(not(target_family = "wasm"))]
             web: web::WebPanel::from_cached(cached_web),
@@ -112,9 +113,9 @@ impl Workspace {
             #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
             picture_background: picture::PictureBackground::current(),
             #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-            picture_dark: crate::settings::prefs().share_picture_dark.unwrap_or_else(crate::theme::dark),
+            picture_dark: crate::prefs::prefs().share_picture_dark.unwrap_or_else(crate::theme::dark),
             #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-            picture_mark: crate::settings::prefs().share_picture_mark,
+            picture_mark: crate::prefs::prefs().share_picture_mark,
             #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
             picture_render: None,
             #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -138,7 +139,7 @@ impl Workspace {
         #[cfg(not(target_family = "wasm"))]
         if let Some(dialog) = self.render_web_confirmation(window, cx) { return Some(dialog); }
         let p = self.share_panel.as_ref()?;
-        let bounds = self.folder_page.anchor("doc-share")?;
+        let bounds = self.folder_page.read(cx).anchor("doc-share")?;
         let (mut at, anchor) = crate::design::hang(bounds, Align::Start, None);
         let above = anchor == Anchor::BottomLeft;
         at.y += px(if above { -8. } else { 8. });
@@ -195,7 +196,7 @@ impl Workspace {
                 let title = p.title.clone();
                 w.close_doc_share(cx);
                 #[cfg(target_os = "macos")]
-                if let Some(bounds) = w.folder_page.anchor("doc-share") { mac::share_text(window, bounds, &text); }
+                if let Some(bounds) = w.folder_page.read(cx).anchor("doc-share") { mac::share_text(window, bounds, &text); }
                 #[cfg(target_os = "windows")]
                 w.share_windows_text(window, title, text, cx);
             })));

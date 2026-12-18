@@ -79,7 +79,7 @@ fn top_hint(tops: &[(String, PathBuf)], path: &Path) -> Option<String> {
 fn shown_in(entries: &[(String, Vec<Entry>)], id: &str, key: &str) -> bool { entries.iter().any(|(k, v)| k == key && v.iter().any(|e| e.id == id)) }
 
 /// Said when something needs a top-level folder and none is open (or can be).
-pub fn no_folder() -> anyhow::Error { anyhow::anyhow!("{}", crate::settings::tr("还没有打开任何文件夹", "No folder is open yet")) }
+pub fn no_folder() -> anyhow::Error { anyhow::anyhow!("{}", crate::l10n::tr("还没有打开任何文件夹", "No folder is open yet")) }
 
 impl gpui::Global for SharedStore {}
 impl SharedStore {
@@ -91,7 +91,7 @@ impl SharedStore {
         s
     }
     /// After top-level folders came or went: whether there is a top-level folder's look to use.
-    fn folders_changed(&self) { crate::settings::set_has_folders(self.0.borrow().tops.first().is_some()); crate::disk_watch::look_again(); }
+    fn folders_changed(&self) { crate::prefs::set_has_folders(self.0.borrow().tops.first().is_some(), crate::prefs::Looks { read: crate::store::Store::look_at, write: crate::store::Store::save_look_at }); crate::disk_watch::look_again(); }
     pub fn file_task_busy(&self) -> bool { self.1.load(Ordering::Acquire) }
     pub fn begin_file_task(&self) -> Option<FileTaskGuard> {
         self.1.compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed).is_ok().then(|| FileTaskGuard(self.1.clone()))
@@ -160,15 +160,21 @@ impl SharedStore {
         let key_path = self.shown_tops().into_iter().find(|t| t.0 == key)?.2;
         top_hint(&tops, &key_path)
     }
+    /// `.quiet/format.json` say: what an older release would have to read (更新日志's 回滚).
+    pub fn library_format(&self) -> u32 {
+        let read = |p: &Path| fdl_core::vfs::read(p.join(fdl_core::library_paths::INTERNAL).join("format.json")).ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).and_then(|v| v.get("format")?.as_u64()).map(|f| f as u32);
+        self.top_folders().iter().filter_map(|t| read(&t.2)).max().unwrap_or(fdl_core::library_paths::FORMAT)
+    }
     /// Each top-level folder against the disk: one whose folder is gone (no `.quiet/format.json`
     /// any more) closes and leaves the window; one gone before that is back opens again.
     /// The keys lost and found.
     pub fn check_presence(&self) -> (Vec<String>, Vec<String>) {
         let mut sh = self.0.borrow_mut();
-        let here = |p: &Path| p.join(crate::store::INTERNAL).join("format.json").fs_exists();
+        let here = |p: &Path| p.join(fdl_core::library_paths::INTERNAL).join("format.json").fs_exists();
         let lost: Vec<String> = sh.tops.folders.iter().filter(|r| r.store.is_some() && !here(&r.path)).map(|r| r.key.clone()).collect();
         let back: Vec<String> = sh.tops.folders.iter().filter(|r| r.store.is_none() && here(&r.path)).map(|r| r.key.clone()).collect();
-        for k in &lost { sh.tops.lose(k, crate::settings::tr("文件夹不在原来的位置了", "The folder is no longer where it was").to_string()); sh.entries.retain(|(e, _)| e != k); sh.entries_gen += 1; }
+        for k in &lost { sh.tops.lose(k, crate::l10n::tr("文件夹不在原来的位置了", "The folder is no longer where it was").to_string()); sh.entries.retain(|(e, _)| e != k); sh.entries_gen += 1; }
         for k in &back { sh.tops.retry(k); }
         let back: Vec<String> = back.into_iter().filter(|k| sh.tops.store(k).is_some()).collect();
         if !lost.is_empty() || !back.is_empty() { crate::disk_watch::look_again(); }
@@ -190,7 +196,7 @@ impl SharedStore {
         };
         rows.sort_by(crate::entries::newest_first);
         // as each window would make them (`Workspace::sync_note_rows`), so none needs a copy of its own
-        for (f, title, icon) in crate::tree::note_faces(&rows) { rows[f].title = title; rows[f].icon = icon; }
+        for (f, title, icon) in crate::entries::note_faces(&rows) { rows[f].title = title; rows[f].icon = icon; }
         let rows = Arc::new(rows);
         self.0.borrow_mut().rows = Some((key, Arc::downgrade(&rows)));
         rows
@@ -221,7 +227,7 @@ impl SharedStore {
     pub fn can_rename_folder_top(&self, key: &str) -> bool { self.0.borrow().tops.can_rename(key) }
     pub fn folder_top_keeps_name(&self, key: &str) -> bool { self.0.borrow().tops.keeps_name(key) }
     /// Where a 快速笔记 goes: the top-level folder picked in Settings while it is open, else the first open one.
-    pub fn quick_note_folder(&self) -> Option<String> { self.0.borrow().tops.quick_note_folder(&crate::settings::prefs().quick_note_folder).map(|r| r.key.clone()) }
+    pub fn quick_note_folder(&self) -> Option<String> { self.0.borrow().tops.quick_note_folder(&crate::prefs::prefs().quick_note_folder).map(|r| r.key.clone()) }
     pub fn top_path(&self, key: &str) -> Option<PathBuf> { self.0.borrow().tops.folder(key).map(|r| r.path.clone()) }
     /// The top-level folder `id` is in (a top-level folder's row: that top-level folder).
     pub fn top_of(&self, id: &str) -> Option<String> {
@@ -280,7 +286,7 @@ impl SharedStore {
         if a == b { return true }
         let mut sh = self.0.borrow_mut();
         if top_of_row(a).is_some() || top_of_row(b).is_some() || !sh.tops.nests() { return false }
-        let mut at = |id: &str| sh.tops.store_of(id).and_then(|s| s.file_path(id)).map(|p| fdl_core::top_folders::plain(p.fs_canonicalize().unwrap_or(p)));
+        let mut at = |id: &str| sh.tops.store_of(id).and_then(|s| s.file_path(id)).map(|p| fdl_core::vfs::plain(p.fs_canonicalize().unwrap_or(p)));
         let x = at(a);
         x.is_some() && x == at(b)
     }
@@ -289,12 +295,12 @@ impl SharedStore {
         let mut sh = self.0.borrow_mut();
         if top_of_row(id).is_some() || !sh.tops.nests() { return vec![] }
         let Some(path) = sh.tops.store_of(id).and_then(|s| s.file_path(id)) else { return vec![] };
-        let path = fdl_core::top_folders::plain(path.fs_canonicalize().unwrap_or(path));
+        let path = fdl_core::vfs::plain(path.fs_canonicalize().unwrap_or(path));
         let mut out = vec![];
         for r in sh.tops.folders.iter() {
             let Some(s) = r.store.as_ref() else { continue };
             // Both as the system names them (`\\?\` left off on Windows, links followed): a path, not text.
-            let top = fdl_core::top_folders::plain(s.top_dir().fs_canonicalize().unwrap_or_else(|_| s.top_dir().to_path_buf()));
+            let top = fdl_core::vfs::plain(s.top_dir().fs_canonicalize().unwrap_or_else(|_| s.top_dir().to_path_buf()));
             let Ok(rel) = path.strip_prefix(&top) else { continue };
             let rel = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
             out.extend(s.ids_at(&rel).into_iter().filter(|k| k != id));
@@ -377,9 +383,11 @@ impl SharedStore {
     }
     /// The first listing goes off the main thread: until `end_loading`,
     /// `list` reads no document (one opened from the Finder still works).
+    #[cfg(not(target_family = "wasm"))]
     pub fn begin_loading(&self) { let mut sh = self.0.borrow_mut(); sh.loading = true; sh.listed_meanwhile = false; }
     /// Takes over each top-level folder's `tree_writer` that listed it; true
     /// when something was written (and listed) meanwhile, so a `list` is due.
+    #[cfg(not(target_family = "wasm"))]
     pub fn end_loading(&self, done: Vec<(String, Store)>) -> bool {
         let mut sh = self.0.borrow_mut();
         for (key, w) in done { if let Some(s) = sh.tops.store(&key) { s.adopt(w); } }
@@ -483,6 +491,7 @@ impl SharedStore {
     }
     /// `separate` for every top-level folder, before what writers listed is shown (the first
     /// listing): true when ids changed, so those lists are out of date.
+    #[cfg(not(target_family = "wasm"))]
     pub fn separate_all(&self) -> bool {
         let mut sh = self.0.borrow_mut();
         let Shared { tops, entries, .. } = &mut *sh;
@@ -722,7 +731,7 @@ impl SharedStore {
     pub fn same_top(&self, id: &str, parent: Option<&str>) -> Result<()> {
         // With top-level folders as rows, the very top is no top-level folder's: nothing goes there.
         let stray = parent.is_none() && self.top_rows();
-        if stray || parent.is_some_and(|p| self.top_of(p) != self.top_of(id)) { anyhow::bail!("{}", crate::settings::tr("暂不支持在文件夹之间移动", "Moving between folders isn't supported yet")); }
+        if stray || parent.is_some_and(|p| self.top_of(p) != self.top_of(id)) { anyhow::bail!("{}", crate::l10n::tr("暂不支持在文件夹之间移动", "Moving between folders isn't supported yet")); }
         Ok(())
     }
     /// `Store::set_pin`: 置顶 at a place of its own (`fdl_core::pins`), or off.
@@ -744,7 +753,7 @@ impl SharedStore {
         }
     }
     pub fn is_markdown(&self, id: &str) -> bool { self.on(id, |s| s.is_markdown(id)).unwrap_or(false) }
-    pub fn kind(&self, id: &str) -> crate::store::DocKind { self.on(id, |s| s.kind(id)).unwrap_or_default() }
+    pub fn kind(&self, id: &str) -> crate::doc_kind::DocKind { self.on(id, |s| s.kind(id)).unwrap_or_default() }
     pub fn create_markdown(&mut self, doc: &Document, front: &str) -> Result<String> { self.put(None, |s, _| s.create_markdown(doc, front)) }
     pub fn create_markdown_in(&mut self, doc: &Document, front: &str, parent: Option<&str>) -> Result<String> { self.put(parent, |s, parent| s.create_markdown_in(doc, front, parent)) }
     pub fn create_from_in(&mut self, doc: &Document, parent: Option<&str>) -> Result<String> { self.put(parent, |s, parent| s.create_from_in(doc, parent)) }

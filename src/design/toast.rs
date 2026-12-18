@@ -46,7 +46,7 @@ const LIFE_LASTING: f32 = 3600.;
 const FADE: f32 = 0.4;
 /// A phone's: below the window's header (and the status bar above it), clear of the path in it (a toast over the breadcrumbs hid
 /// where a move went), above the keyboard.
-const TOP: f32 = crate::app::HEADER_H + 8.;
+const TOP: f32 = crate::design::HEADER_H + 8.;
 /// Elsewhere Sonner's `bottom-right` (shadcn's `Toaster` keeps it), its offset 24 from both edges.
 const BOTTOM: Option<f32> = if super::touch() { None } else { Some(24.) };
 
@@ -79,7 +79,7 @@ impl Toast {
         let g = geo();
         let mark = match self.tone { ToastTone::Success => "circle-check", ToastTone::Error => "octagon-x", ToastTone::Info => "info" };
         // wrapping as long as it runs, as Sonner's does
-        let text = |s: &SharedString, line: f32| div().min_w_0().line_height(px(line)).child(SharedString::from(crate::settings::label(s).to_string()));
+        let text = |s: &SharedString, line: f32| div().min_w_0().line_height(px(line)).child(SharedString::from(crate::l10n::label(s).to_string()));
         div().id(("toast", id as usize)).relative().w(px(WIDTH)).flex().items_center().gap(px(6.)).px(px(g.toast_px)).py(px(g.toast_py)).rounded(px(g.toast_r))
             .bg(color::popover()).shadow(shadow::toast())
             .font_family(crate::theme::ui_family()).text_size(px(13.)).line_height(px(super::text::SM_LINE)).text_color(color::foreground())
@@ -90,12 +90,12 @@ impl Toast {
                 .when_some(self.description.as_ref(), |d, s| d.child(text(s, DESCRIPTION_LINE).text_color(color::muted_foreground()))))
             .when_some(self.cancel.clone(), |d, (name, run)| {
                 let close = close.clone();
-                d.child(Button::secondary(("toast-cancel", id as usize)).sized(ButtonSize::Xs).label(crate::settings::label(&name))
+                d.child(Button::secondary(("toast-cancel", id as usize)).sized(ButtonSize::Xs).label(crate::l10n::label(&name))
                     .on_click(move |_, window, cx| { cx.stop_propagation(); run(window, cx); if let Some(c) = &close { c(window, cx) } }))
             })
             .when_some(self.action.clone(), |d, (name, run)| {
                 let close = close.clone();
-                d.child(Button::primary(("toast-action", id as usize)).sized(ButtonSize::Xs).label(crate::settings::label(&name))
+                d.child(Button::primary(("toast-action", id as usize)).sized(ButtonSize::Xs).label(crate::l10n::label(&name))
                     .on_click(move |_, window, cx| { cx.stop_propagation(); run(window, cx); if let Some(c) = &close { c(window, cx) } }))
             })
             .when(self.close, |d| {

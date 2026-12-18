@@ -96,7 +96,7 @@ impl RenderOnce for Calendar {
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| { cx.stop_propagation(); let (y, m) = step(vy, vm, by); if let Some(f) = &nav { f(y, m, window, cx) } })
         };
         let caption = div().relative().h(px(CELL)).flex().items_center().justify_center()
-            .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).text_color(color::foreground()).child(if crate::settings::english() { format!("{} {vy}", month_name(vm)) } else { format!("{vy}年{vm}月") }))
+            .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).text_color(color::foreground()).child(if crate::l10n::english() { format!("{} {vy}", month_name(vm)) } else { format!("{vy}年{vm}月") }))
             .child(div().absolute().left_0().child(arrow("prev", "chevron-left", -1)))
             .child(div().absolute().right_0().child(arrow("next", "chevron-right", 1)));
         let shift = usize::from(self.monday);
@@ -129,7 +129,7 @@ impl RenderOnce for Calendar {
         };
         let mut grid = div().id(gid).track_focus(&focus).on_key_down(keys).mt(px(16.)).flex().flex_col().gap(px(8.))
             .child(div().flex().children((0..7).map(|i| div().w(px(32.)).flex().justify_center().text_size(px(12.8)).text_color(color::muted_foreground())
-                .h(px(18.)).items_center().child(if crate::settings::english() { en[(i + shift) % 7] } else { heads[(i + shift) % 7] }))));
+                .h(px(18.)).items_center().child(if crate::l10n::english() { en[(i + shift) % 7] } else { heads[(i + shift) % 7] }))));
         for w in 0..6 {
             let mut row = div().flex();
             for c in 0..7 {

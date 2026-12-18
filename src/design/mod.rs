@@ -14,17 +14,22 @@
 #![allow(dead_code)]
 
 mod base;
+pub mod tooltip;
+pub mod ui_text;
 pub mod badge;
 pub mod button;
 pub mod calendar;
 pub mod card;
 pub mod control;
+#[cfg(test)]
+mod contract;
 pub mod dialog;
 pub mod field;
 pub mod focus;
 pub mod menu;
 pub mod mobile;
 pub mod motion;
+pub mod rows;
 pub mod scroll;
 pub mod status;
 pub mod toast;
@@ -32,7 +37,7 @@ pub mod toolbar;
 
 // The library's surface, whether or not every piece has a caller yet.
 #[allow(unused_imports)]
-pub use base::icon;
+pub use base::{editor_icon, icon, shell_icon};
 #[allow(unused_imports)]
 pub use badge::{Badge, Kbd, KbdGroup};
 #[allow(unused_imports)]
@@ -52,8 +57,10 @@ pub use field::{Field, FieldError, FieldGroup, FieldSize, Label, Textarea};
 pub use scroll::ScrollBar;
 #[allow(unused_imports)]
 pub use status::{Avatar, Notice, Progress, Spinner, StatusDot};
-pub use menu::{Align, MenuItem, MenuLabel, MenuSeparator, Popover, beside, menu_has_focus, beside_in, hang, room, sub_hover, sub_move, submenu_area, window_room};
-pub use toolbar::{ButtonGroup, ButtonGroupSeparator, Toggle, ToggleGroup, ToggleSize, Toolbar};
+pub use menu::{Align, MenuItem, MenuLabel, MenuSeparator, Popover, beside, beside_row, record_row, painted_row, menu_has_focus, beside_in, hang, room, sub_hover, sub_move, submenu_area, window_room};
+pub use toolbar::{ButtonGroup, ButtonGroupSeparator, Toggle, ToggleGroup, Toolbar};
+#[cfg(not(target_family = "wasm"))]
+pub use toolbar::ToggleSize;
 
 /// The pointer over a control (docs/design/DESIGN_SYSTEM.md「指针」): a button, a select's trigger, a
 /// switch, a checkbox, a tab, a swatch, a card takes the pointing hand (maintainer 2026-12-05, after
@@ -69,31 +76,7 @@ impl<T: gpui::Styled> Pointer for T {}
 use crate::theme::{dark, rgbaf};
 use gpui::{BoxShadow, Hsla, point, px, rgb};
 
-/// The neutral ramp (Tailwind's neutral, which shadcn's Neutral theme is built from).
-pub mod neutral {
-    pub const N0: u32 = 0xffffff;
-    /// oklch(0.985 0 0)
-    pub const N50: u32 = 0xfafafa;
-    /// oklch(0.97 0 0)
-    pub const N100: u32 = 0xf5f5f5;
-    /// oklch(0.922 0 0)
-    pub const N200: u32 = 0xe5e5e5;
-    pub const N300: u32 = 0xd4d4d4;
-    /// oklch(0.708 0 0)
-    pub const N400: u32 = 0xa1a1a1;
-    /// oklch(0.556 0 0)
-    pub const N500: u32 = 0x737373;
-    /// oklch(0.439 0 0)
-    pub const N600: u32 = 0x525252;
-    /// oklch(0.371 0 0)
-    pub const N700: u32 = 0x404040;
-    /// oklch(0.269 0 0)
-    pub const N800: u32 = 0x262626;
-    /// oklch(0.205 0 0)
-    pub const N900: u32 = 0x171717;
-    /// oklch(0.145 0 0)
-    pub const N950: u32 = 0x0a0a0a;
-}
+pub use crate::theme::neutral;
 
 fn hex(v: u32) -> Hsla { rgb(v).into() }
 /// `light` in the light look, `dark` in the dark one.
@@ -298,6 +281,63 @@ pub mod chip {
     }
 }
 
+use gpui::{Bounds, Corners, Pixels, Window};
+
+/// How round the window's own corners are, in points: what a highlight drawn up to the window's
+/// edge takes at a corner it shares with the window (`window_corners`), its outer edge on the
+/// system's and its line, inside, as wide there as along the sides (a smaller radius has the
+/// system's corner cut it thin and crooked: group report, 2026-12-10). 0 where the window has
+/// none: full screen; on Windows also maximized.
+/// - macOS: what AppKit rounds this window by, read from the window itself (`-[NSWindow
+///   _cornerRadius]`, there from macOS 11 to 27): 16 on macOS 27.2 for Quiet's window, with or
+///   without a toolbar (read and measured from a `winshot`, 2026-12-10). Where AppKit doesn't
+///   answer: 16 from macOS 26 (the same reading on 27; 26's titled windows without a toolbar),
+///   10 before (macOS 11–15's titled windows, the long-standing value; not read here).
+/// - Windows: 8 on Windows 11 (build 22000 on), DWM's `DWMWCP_ROUND`, the default for a window
+///   with a frame (Microsoft Learn, "Apply rounded corners in desktop apps for Windows 11"; 4 is
+///   `DWMWCP_ROUNDSMALL`, which Quiet doesn't ask for); 0 on Windows 10, whose windows are square.
+/// - Linux: 0, Quiet draws its own frame square (`WindowDecorations::Client`).
+pub fn window_radius(window: &Window) -> f32 {
+    if window.is_fullscreen() { return 0. }
+    #[cfg(target_os = "macos")]
+    {
+        use objc::{msg_send, sel, sel_impl, runtime::{Object, Sel, BOOL, YES}};
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let read = || -> Option<f32> {
+            let RawWindowHandle::AppKit(h) = HasWindowHandle::window_handle(window).ok()?.as_raw() else { return None };
+            unsafe {
+                let win: *mut Object = msg_send![h.ns_view.as_ptr() as *mut Object, window];
+                if win.is_null() { return None }
+                let sel = Sel::register("_cornerRadius");
+                let can: BOOL = msg_send![win, respondsToSelector: sel];
+                if can != YES { return None }
+                let r: f64 = msg_send![win, _cornerRadius];
+                (r.is_finite() && (0. ..=64.).contains(&r)).then_some(r as f32)
+            }
+        };
+        // macOS 26 on: the system's glass is there (`NSGlassEffectView`, new in 26)
+        return read().unwrap_or_else(|| if crate::platform::glass() { 16. } else { 10. });
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if window.is_maximized() { return 0. }
+        static WIN11: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        return if *WIN11.get_or_init(|| crate::theme::windows_build().is_some_and(|b| b >= 22000)) { 8. } else { 0. };
+    }
+    #[allow(unreachable_code)]
+    0.
+}
+
+/// Corner radii for a box `b` (window coordinates) that runs up to the window's edges: a corner it
+/// shares with the window's takes `window_radius`, concentric with the window's own; the rest `r`.
+pub fn window_corners(b: Bounds<Pixels>, r: f32, window: &Window) -> Corners<Pixels> {
+    let (wr, v) = (window_radius(window), window.viewport_size());
+    let near = |a: Pixels, e: Pixels| (a - e).abs() <= px(0.5);
+    let (l, t, rt, bt) = (near(b.left(), px(0.)), near(b.top(), px(0.)), near(b.right(), v.width), near(b.bottom(), v.height));
+    let pick = |x: bool, y: bool| px(if x && y && wr > 0. { wr } else { r });
+    Corners { top_left: pick(l, t), top_right: pick(rt, t), bottom_right: pick(rt, bt), bottom_left: pick(l, bt) }
+}
+
 /// A menu's width: one of three, as shadcn sets each DropdownMenuContent by hand (`w-56`, `w-64`,
 /// `w-72`), never its content's, so a menu is as wide in every language. A label too long is cut
 /// with an ellipsis; a description wraps to two lines.
@@ -314,6 +354,8 @@ pub mod menu_w {
 pub mod radius {
     /// Badges and switches (`rounded-4xl` / `rounded-full`).
     pub const PILL: f32 = 999.;
+    /// A sidebar row, and what is dragged as one (a block picked up in a note).
+    pub const ROW: f32 = 9.;
 }
 
 /// Type sizes (Tailwind's text-sm / text-xs).
@@ -455,7 +497,7 @@ pub const T: Geo = Geo {
 /// foot: the header's margin round its buttons, so the surface lines up with them. At the top it
 /// starts at the header's foot (that margin is already above it). The 数据库's sheet and the board's
 /// floating controls (menu, tool bar, styles panel, zoom, help) both keep to it.
-pub const PAGE_INSET: f32 = (crate::app::HEADER_H - crate::app::HEADER_ACTIONS_H) / 2.;
+pub const PAGE_INSET: f32 = (crate::design::HEADER_H - crate::design::HEADER_ACTIONS_H) / 2.;
 
 /// The geometry (a function, so a later density or step-up can choose): `T` on touch.
 pub fn geo() -> &'static Geo { if touch() { &T } else { &G } }
@@ -533,3 +575,18 @@ pub mod shadow {
         vec![ring(rgbaf(0, 0, 0, 0.08), 0.5), s(rgbaf(0, 0, 0, 0.18), 24., 48., -12.), s(rgbaf(0, 0, 0, 0.06), 4., 12., -4.)]
     }
 }
+
+// ---- the window header (app.rs draws it; the features line up with it)
+
+/// Header and action group share an 8px top/right inset.
+pub const HEADER_H: f32 = 48.;
+/// The narrowest the main pane (document, folder page, settings) gets and the
+/// window's minimum width: a narrower window hides the sidebar.
+pub const DOC_MIN_W: f32 = 480.;
+/// 44pt on touch (the HIG's smallest target).
+pub(crate) const HEADER_ACTIONS_H: f32 = if touch() { 44. } else { 32. };
+/// The header's left inset beside the sidebar: where the breadcrumbs start, and the board's chrome under them (#526).
+pub(crate) const HEADER_INSET_L: f32 = 18.;
+/// Between the icon buttons of a header row: a folder page's (搜索 … "+") and the sidebar's
+/// (添加文件夹, the toggle). 2, the folder header's spacing since #421.
+pub(crate) const HEADER_ACTIONS_GAP: f32 = 2.;

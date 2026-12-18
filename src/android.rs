@@ -28,7 +28,7 @@ pub extern "system" fn Java_org_holool_gpui_GpuiNative_start(mut env: JNIEnv, _:
         documents(&mut env, &activity);
         for (k, v) in env_extras(&mut env, &activity) { unsafe { std::env::set_var(k, v) } }
         keystore(&mut env, &activity);
-        if let Some(m) = string(&mut env, &activity, "deviceName") { fdl_core::store::set_device_name(&m) }
+        if let Some(m) = string(&mut env, &activity, "deviceName") { fdl_core::device::set_device_name(&m) }
         gpui_android::initialize(&mut env, activity, surface, width, height, scale)?;
         crate::main();
         Ok(())
@@ -49,19 +49,7 @@ fn documents(env: &mut JNIEnv, activity: &JObject) {
     let _ = std::fs::create_dir_all(&config);
     let line = format!("XDG_DOCUMENTS_DIR=\"{}\"\n", docs.replace('\\', "\\\\").replace('"', "\\\""));
     if std::fs::read_to_string(config.join("user-dirs.dirs")).ok().as_deref() != Some(&line) { let _ = std::fs::write(config.join("user-dirs.dirs"), line); }
-    *DOCUMENTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(PathBuf::from(docs));
-}
-
-static DOCUMENTS: Mutex<Option<PathBuf>> = Mutex::new(None);
-
-/// `path` as someone finds it on the phone: 「文件」 › 轻羽 › … for the app's own storage,
-/// 内部存储 › Documents › 轻羽 › … for the shared folder; None for a path elsewhere.
-pub fn shown(path: &std::path::Path) -> Option<String> {
-    use crate::settings::tr;
-    let docs = DOCUMENTS.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
-    let rest = path.strip_prefix(&docs).ok()?;
-    let start = if docs.starts_with("/storage/") || docs.starts_with("/sdcard") { tr("内部存储 › Documents › 轻羽", "Internal storage › Documents › QingYu") } else { tr("「文件」› 轻羽", "Files › QingYu") };
-    Some(rest.components().fold(start.to_string(), |s, c| format!("{s} › {}", c.as_os_str().to_string_lossy())))
+    crate::platform::set_documents(PathBuf::from(docs));
 }
 
 /// `activity.<method>()` (a `java.io.File`) as a path.
@@ -103,39 +91,6 @@ fn keystore(env: &mut JNIEnv, activity: &JObject) {
     }
 }
 
-/// The system's Back (the button, or the swipe in from either side): what Esc would close goes
-/// first (a menu, a picker, a dialog; Radix's order), then a phone's drawer, then the page goes back a level (the
-/// phone's 「‹」), and at the top level the app goes to the background as Android's own apps do
-/// (QuietActivity keeps it, it isn't closed). The Activity hides an open keyboard before this.
-pub(crate) fn install_back() {
-    gpui_android::on_back(|cx| {
-        let Some(h) = cx.windows().into_iter().find_map(|w| w.downcast::<crate::app::Workspace>()) else { return false };
-        let Ok(ws) = h.entity(cx) else { return false };
-        // The editor's own menus and selections first; then, the editor out of the way (it spends Esc
-        // on selecting its block, which Back is not), what Esc closes in the window.
-        let closed = gpui::AppContext::update_window(cx, h.into(), |_, window, cx| {
-            // 轻羽云登录的子页面先退一步，和页面左上角的返回一致（Esc 会直接关掉整个设置页）
-            if ws.update(cx, |w, cx| w.qy_flow_back(window, cx)) { return true }
-            let editor = ws.read(cx).editor.clone();
-            if let Some(e) = editor {
-                if e.update(cx, |e, cx| e.back(window, cx)) { return true }
-                if e.read(cx).focus.is_focused(window) { window.blur(cx); }
-            }
-            gpui::Keystroke::parse("escape").is_ok_and(|k| window.dispatch_keystroke(k, cx))
-        }).unwrap_or(false);
-        closed || h.update(cx, |w, window, cx| {
-            // 首次启动的欢迎页在三个选项时，返回就离开 App，不去动它下面的页面
-            if !crate::settings::prefs().welcomed { return false }
-            if w.close_list_menus(window, cx) { return true }
-            // A phone's drawer closes before the page goes back.
-            if w.sidebar_open && w.drawer(window) { w.sidebar_open = false; cx.notify(); return true }
-            // 设置页（和从设置进的回收站）按顶栏 ← 的规则退：子页回列表，列表回原来的页面
-            if matches!(w.view, crate::app::View::Settings) || w.view == crate::app::View::Trash && w.trash_from_settings { w.close_settings(cx); return true }
-            if w.back_target().is_none() { return false }
-            w.go_back(window, cx);
-            true
-        }).unwrap_or(false)
-    });
 }
 
 /// Runs `f` with this thread's JNI env and the Activity (any thread; app classes are reached

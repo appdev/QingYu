@@ -221,6 +221,9 @@ pub struct Run {
     pub marks: Marks,
 }
 
+/// The object replacement character standing for an inline object (an
+/// equation, a file, a link to a page …) in a line's text; `Marks::inline` says which.
+
 /// Plain text plus a run-length list of marks. `runs` always covers `text`
 /// exactly (sum of lens == text.len()), with no zero-length runs and adjacent
 /// runs having different marks.
@@ -838,10 +841,10 @@ pub enum BlockKind {
     File(FileBlock),
     /// 画板 (`<whiteboard type="excalidraw">`): an Excalidraw scene, shared
     /// between undo snapshots until it changes.
-    Board(std::sync::Arc<crate::whiteboard::Board>),
+    Board(std::sync::Arc<crate::board_model::Board>),
     /// 数据表 (`<datatable src=…/>`): a view onto a `.sqlite` file; the data
     /// lives in the file, the page only says which one.
-    DataTable(crate::table::TableRef),
+    DataTable(crate::table_model::TableRef),
     /// Any element we don't model; kept verbatim for round-tripping.
     Raw { tag: String, xml: String },
 }
@@ -1069,7 +1072,7 @@ pub struct Document {
     pub props: Option<String>,
     /// 评论: the discussion threads, oldest first (`comments.rs`). Their anchors
     /// are in the text (`Marks::comments`, `Block::comments`).
-    pub comments: Vec<crate::comments::Thread>,
+    pub comments: Vec<Thread>,
 }
 
 /// 封面: a local image plus `offset_ratio_x/y` (0 = centred).
@@ -1298,7 +1301,8 @@ impl Document {
                     let InlineKind::File(file) = &mut inline.kind else { continue };
                     if file.src_kind != "path" { continue }
                     let Some(new) = f(&file.src) else { continue };
-                    let attr = |s: &str| format!("path=\"{}\"", crate::docxml::esc_attr(s));
+                    // as `docxml` writes an attribute (no newline in a path)
+                    let attr = |s: &str| format!("path=\"{}\"", s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;"));
                     inline.xml = inline.xml.replacen(&attr(&file.src), &attr(&new), 1);
                     file.src = new;
                 }
@@ -1328,6 +1332,86 @@ impl Document {
         });
         out
     }
+}
+
+// ---------------------------------------------------------------- 评论
+
+// A document's 评论 as it holds them (`Document::comments`): threads of replies, solved or not.
+// What is done with them, their anchors in the text and their merge, is `comments`.
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Thread {
+    /// `c` and 12 base-36 digits (`new_id`), unique in its document.
+    pub id: String,
+    /// The words it is about: what was selected, refreshed on save to what the
+    /// anchor still covers (`refresh_quotes`), so a lost anchor shows the last.
+    pub quote: String,
+    /// 全文评论 (Feishu's `is_whole`): about the whole page, never anchored.
+    pub whole: bool,
+    pub solved: Option<Solved>,
+    /// The first is the comment itself.
+    pub replies: Vec<Reply>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Solved {
+    pub by: String,
+    /// Unix ms.
+    pub at: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reply {
+    /// `r` and 12 base-36 digits.
+    pub id: String,
+    pub author: String,
+    /// Unix ms.
+    pub at: u64,
+    pub edited: Option<u64>,
+    /// Inline content as a paragraph holds it: links and mentions too.
+    pub text: RichText,
+    /// 回应: (emoji, who), in the order given; one each per person and emoji.
+    pub reactions: Vec<(String, String)>,
+}
+
+impl Thread {
+    pub fn new(quote: String, whole: bool, author: &str, text: RichText) -> Thread {
+        Thread { id: new_id('c'), quote, whole, solved: None, replies: vec![Reply::new(author, text)] }
+    }
+    pub fn author(&self) -> &str { self.replies.first().map_or("", |r| r.author.as_str()) }
+    /// When it was made: its first reply's time.
+    pub fn at(&self) -> u64 { self.replies.first().map_or(0, |r| r.at) }
+    /// The last time anything in it happened, for sorting lists.
+    pub fn touched(&self) -> u64 {
+        self.replies.iter().map(|r| r.edited.unwrap_or(r.at)).chain(self.solved.as_ref().map(|s| s.at)).max().unwrap_or(0)
+    }
+    pub fn reply(&self, id: &str) -> Option<&Reply> { self.replies.iter().find(|r| r.id == id) }
+}
+
+impl Reply {
+    pub fn new(author: &str, text: RichText) -> Reply {
+        Reply { id: new_id('r'), author: author.to_string(), at: crate::time::now_ms(), edited: None, text, reactions: vec![] }
+    }
+
+    /// `who`'s `emoji` on this reply given, or taken back if it was there.
+    pub fn toggle_reaction(&mut self, who: &str, emoji: &str) {
+        match self.reactions.iter().position(|(e, w)| e == emoji && w == who) {
+            Some(i) => { self.reactions.remove(i); }
+            None => self.reactions.push((emoji.to_string(), who.to_string())),
+        }
+    }
+}
+
+/// A fresh id: `prefix` and 12 base-36 digits from a random UUID.
+pub fn new_id(prefix: char) -> String {
+    let mut n = uuid::Uuid::new_v4().as_u128();
+    let mut s = String::with_capacity(13);
+    s.push(prefix);
+    for _ in 0..12 {
+        s.push(char::from_digit((n % 36) as u32, 36).unwrap_or('0'));
+        n /= 36;
+    }
+    s
 }
 
 #[cfg(test)]

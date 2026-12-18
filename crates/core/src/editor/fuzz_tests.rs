@@ -350,9 +350,9 @@ fn step(c: &mut Core, rng: &mut Rng, vim: &mut super::vim::VimState, base: &mut 
         }
         27 if c.cell_sel.is_none() => vim_step(c, rng, vim),
         28 => {
-            // 全部替换 (`find::replace_all`): a letter or a short pattern, in either mode.
+            // 全部替换 (`editor::find::replace_all`): a letter or a short pattern, in either mode.
             let (q, with, regex) = *rng.pick(&[("a", "xy", false), ("e", "", false), ("[a-c]+", "$0$0", true), ("(\\w)(\\w)", "$2$1", true), ("\\n", " ", true)]);
-            let n = crate::find::replace_all(c, q, with, regex).unwrap_or(0);
+            let n = crate::editor::find::replace_all(c, q, with, regex).unwrap_or(0);
             format!("replace_all({q:?}, {with:?}, {regex}) = {n}")
         }
         29 => group_step(c, rng),
@@ -549,7 +549,7 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
                 0 => ("divider", Block::new(BlockKind::Divider, RichText::default())),
                 1 => ("countdown", Block::new(BlockKind::Countdown(Default::default()), RichText::default())),
                 2 => ("board", Block::new(BlockKind::Board(std::sync::Arc::default()), RichText::default())),
-                3 => ("datatable", Block::new(BlockKind::DataTable(crate::table::TableRef::new(".assets/n.sqlite")), RichText::default())),
+                3 => ("datatable", Block::new(BlockKind::DataTable(crate::table_model::TableRef::new(".assets/n.sqlite")), RichText::default())),
                 4 => {
                     let (nr, nc) = (1 + rng.below(3), 1 + rng.below(3));
                     let t = Table { col_widths: vec![100.; nc], header_rows: 0, header_col: false, caption: None, rows: (0..nr).map(|_| (0..nc).map(|_| TableCell::empty()).collect()).collect(), nowrap: vec![] };
@@ -726,7 +726,7 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
                     let b = crate::paste::html_to_blocks(&html);
                     if !b.is_empty() && c.sel.head.block != TITLE && !c.is_code(c.sel.head.block) { c.paste_blocks(b) } else { c.paste_text(&text) }
                 }
-                _ => c.paste_markdown(&crate::markdown::clipboard(None, &blocks, std::path::Path::new("/lib"))),
+                _ => c.paste_markdown(&crate::markdown::clipboard(None, &blocks, std::path::Path::new("/lib"), None)),
             }
             format!("{} + paste (way {how})", if cut { "cut" } else { "copy" })
         }
@@ -1014,13 +1014,13 @@ fn board_step(c: &mut Core, rng: &mut Rng) -> String {
                     _ => r,
                 }
             } else {
-                let sel: Vec<&crate::board::types::Element> = bd.elements.iter().filter(|e| a.selected_element_ids.contains(&e.id)).collect();
+                let sel: Vec<&crate::board_model::types::Element> = bd.elements.iter().filter(|e| a.selected_element_ids.contains(&e.id)).collect();
                 let t = get_conversion_type_from_elements(&sel);
                 convert_element_types(&bd.elements, &a, t, None, rng.chance(50), &ConversionCache::default(), m, hooks)
             };
             if let Some(next) = r.elements { bd.elements = next.into_iter().filter(|e| !e.is_deleted).collect(); }
             // as saving then loading would leave it (a label's `boundElements: null` reads back as [], as upstream's restore has it)
-            bd = crate::whiteboard::Board::from_scene(&bd.scene_json(), bd.height).unwrap();
+            bd = crate::board_model::Board::from_scene(&bd.scene_json(), bd.height).unwrap();
         }
         0 if !bd.elements.is_empty() => {
             let i = rng.below(bd.elements.len());
@@ -1038,10 +1038,10 @@ fn board_step(c: &mut Core, rng: &mut Rng) -> String {
         _ => {
             let n = bd.elements.len();
             let json = format!(r#"{{"elements":[{{"id":"n{n}","type":"ellipse","x":{},"y":{},"width":30,"height":{},"seed":{n}}}]}}"#, rng.below(300), rng.below(300), 1 + rng.below(90));
-            let extra = crate::whiteboard::Board::from_scene(&json, bd.height).unwrap().elements;
+            let extra = crate::board_model::Board::from_scene(&json, bd.height).unwrap().elements;
             bd.elements.extend(extra);
             // as saving then loading would leave it (indices, versions)
-            bd = crate::whiteboard::Board::from_scene(&bd.scene_json(), bd.height).unwrap();
+            bd = crate::board_model::Board::from_scene(&bd.scene_json(), bd.height).unwrap();
         }
     }
     let changed = c.set_board(id, bd.clone(), false);
@@ -1256,7 +1256,7 @@ fn table_step(c: &mut Core, rng: &mut Rng) -> String {
             // 填充柄: a range dragged by its corner to another slot, as a series or copied
             let (a, b) = ((rng.below(nr), rng.below(nc)), (rng.below(nr), rng.below(nc)));
             c.select_cells(CellSel { table, anchor: a, head: b, kind: CellSelKind::Range });
-            let mode = if rng.chance(50) { crate::table::fill::Fill::Series } else { crate::table::fill::Fill::Copy };
+            let mode = if rng.chance(50) { crate::table_model::fill::Fill::Series } else { crate::table_model::fill::Fill::Copy };
             c.table_fill((rng.below(nr + 1), rng.below(nc + 1)), mode);
             "fill"
         }

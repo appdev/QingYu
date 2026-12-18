@@ -6,7 +6,7 @@ use crate::app::Workspace;
 use crate::design::{Button, ButtonSize, Spinner, Swatch, Switch, color};
 use crate::editor::view::Editor;
 use crate::model::{Block, BlockKind, Document, RichText, Table, TableCell};
-use crate::settings::tr;
+use crate::l10n::tr;
 use crate::ui::TipExt;
 use futures::{FutureExt, channel::oneshot, future::{self, Shared}};
 use gpui::{prelude::FluentBuilder, *};
@@ -128,7 +128,7 @@ impl PictureBackground {
     const ALL: [Self; 6] = [Self::Hills, Self::Sea, Self::Dusk, Self::Orchard, Self::Paper, Self::Ink];
 
     pub(super) fn current() -> Self {
-        let stored = crate::settings::prefs().share_picture_background;
+        let stored = crate::prefs::prefs().share_picture_background;
         Self::ALL.into_iter().find(|background| background.key() == stored)
             .unwrap_or_else(|| if crate::theme::dark() { Self::Dusk } else { Self::Hills })
     }
@@ -322,7 +322,7 @@ async fn wait_for_resources(cx: &AsyncWindowContext, deadline: web_time::Instant
 }
 
 fn picture_look<T>(dark: bool, scale: f32, f: impl FnOnce() -> T) -> T {
-    crate::theme::with_dark(dark, || crate::editor::image::with_picture_scale(scale, f))
+    crate::theme::with_dark(dark, || crate::pictures::with_picture_scale(scale, f))
 }
 
 /// What the panel's choices change: none of them changes the note's layout.
@@ -610,7 +610,7 @@ impl Workspace {
                     let Some(_title) = w.share_panel.as_ref().map(|p| p.title.clone()) else { return };
                     w.close_doc_share(cx);
                     #[cfg(target_os = "macos")]
-                    if let Some(bounds) = w.folder_page.anchor("doc-share") { super::mac::share_image(window, bounds, &image); }
+                    if let Some(bounds) = w.folder_page.read(cx).anchor("doc-share") { super::mac::share_image(window, bounds, &image); }
                     #[cfg(target_os = "windows")]
                     w.share_windows_image(window, _title, image, cx);
                 });

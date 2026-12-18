@@ -94,7 +94,7 @@ impl PublicShare {
         for (id, file) in &source.files {
             let bytes = self.request("GET", &format!("/files/{id}"), file.size)?;
             ensure!(bytes.len() as u64 == file.size, "Attachment length changed");
-            files.insert(id.clone(), (crate::store::file_name_for(&file.name), bytes));
+            files.insert(id.clone(), (crate::library_paths::file_name_for(&file.name), bytes));
         }
         if self.source()? != source { return Err(Unavailable::Changed.into()); }
         Ok(Download { slug: self.slug.clone(), source, files })

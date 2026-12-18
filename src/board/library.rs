@@ -40,7 +40,7 @@ use fdl_core::board::library::*;
 use super::types::Element;
 use crate::design::{self, Button, ButtonSize, Checkbox, MenuItem, Toggle};
 use crate::input::{TextField, TextFieldEvent};
-use crate::settings::tr;
+use crate::l10n::tr;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use rustc_hash::FxHashMap;

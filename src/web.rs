@@ -4,7 +4,7 @@
 use crate::*;
 use std::borrow::Cow;
 use wasm_bindgen::JsCast;
-use wasm_bindgen_futures::JsFuture;
+use crate::platform::{asset_url, fetch};
 
 #[cfg(feature = "web-library")]
 mod selfhost;
@@ -25,23 +25,6 @@ const FONTS: &[&str] = &["Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBol
 /// …and the rest, fetched once the window is up (text in them is laid out again as they arrive);
 /// Arabic too, which no other font here has (العربية in the language list).
 const LATER_FONTS: &[&str] = &["Inter-Italic.ttf", "Inter-MediumItalic.ttf", "Inter-SemiBoldItalic.ttf", "Inter-BoldItalic.ttf", "JetBrainsMono-Italic.ttf", "JetBrainsMono-Bold.ttf", "NotoSansArabic-Regular.ttf"];
-
-/// Where a file the build puts beside the page is: the web client's are renamed by content
-/// (web/build-cloud.sh lists them in `window.QUIET_ASSETS`, from its boot script), the
-/// demo's keep their names.
-pub(crate) fn asset_url(name: &str) -> String {
-    web_sys::window().and_then(|w| js_sys::Reflect::get(&w, &"QUIET_ASSETS".into()).ok()).filter(|m| m.is_object())
-        .and_then(|m| js_sys::Reflect::get(&m, &name.into()).ok()).and_then(|v| v.as_string()).unwrap_or_else(|| name.to_string())
-}
-
-pub(crate) async fn fetch(url: &str) -> Result<Vec<u8>, String> {
-    let window = web_sys::window().ok_or("no window")?;
-    let resp: web_sys::Response = JsFuture::from(window.fetch_with_str(url)).await
-        .map_err(|e| format!("{url}: {e:?}"))?.dyn_into().map_err(|_| format!("{url}: not a response"))?;
-    if !resp.ok() { return Err(format!("{url}: HTTP {}", resp.status())) }
-    let buf = JsFuture::from(resp.array_buffer().map_err(|e| format!("{e:?}"))?).await.map_err(|e| format!("{url}: {e:?}"))?;
-    Ok(js_sys::Uint8Array::new(&buf).to_vec())
-}
 
 /// `?lib=<name>` picks `libraries/<name>.qmdb`; the page can also set
 /// `window.QUIET_MD_LIBRARY`.
@@ -110,27 +93,7 @@ fn register_lazy(root: &std::path::Path, base: &str) {
     }));
 }
 
-type Late = futures::future::Shared<futures::future::LocalBoxFuture<'static, Result<(), String>>>;
-thread_local! { static LATE: std::cell::RefCell<Option<Late>> = const { std::cell::RefCell::new(None) }; }
-
-/// `assets-late.bin` (build.rs `LATE`: boards' and math's fonts, cover pictures, the guides' pictures),
-/// fetched once and taken in (`assets::set_late`), after the first frame. Clears cache on error so retries work.
-async fn late_assets() -> Result<(), String> {
-    use futures::FutureExt as _;
-    LATE.with(|l| l.borrow_mut().get_or_insert_with(|| async {
-        let url = asset_url("assets-late.bin");
-        let res = match fetch(&url).await {
-            Ok(b) => if crate::assets::set_late(b) { Ok(()) } else { Err(format!("{url}: malformed")) },
-            Err(e) => Err(e),
-        };
-        if res.is_err() { LATE.with(|l| *l.borrow_mut() = None); }
-        res
-    }.boxed_local().shared()).clone()).await
-}
-
-/// Whether `assets-late.bin` came (fetched now if nothing asked for it yet).
-pub(crate) async fn late_ready() -> bool { late_assets().await.is_ok() }
-
+use crate::assets::Late;
 /// `guides.bin` (build.rs `guides_bundle`): the guides' words, all a first visit waits for before it
 /// opens on them; their pictures come in assets-late.bin after the first frame.
 async fn guides() -> Result<(), String> {
@@ -147,16 +110,6 @@ async fn guides() -> Result<(), String> {
     }.boxed_local().shared()).clone()).await
 }
 
-/// A window has drawn a frame (src/app.rs `render`): the skeleton can go without a blank between.
-pub static DRAWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// The first time: the skeleton goes right after this frame's task (by then the canvas holds the frame),
-/// not at the next tick.
-pub fn drawn() {
-    if DRAWN.swap(true, std::sync::atomic::Ordering::Relaxed) { return }
-    let Some(w) = web_sys::window() else { return };
-    let f = wasm_bindgen::closure::Closure::once_into_js(skeleton_off);
-    let _ = w.set_timeout_with_callback(f.unchecked_ref());
-}
 /// Set when a lazy fetch settled: the windows redraw the picture, or its missing state.
 static ARRIVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -167,19 +120,8 @@ fn status(text: &str) {
     if let Some(el) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id("status")) { el.set_text_content(Some(text)); }
 }
 
-/// The page's own picture of the window (web/boot.js) gives way: to ours, or to a message.
-fn skeleton_off() {
-    let Some(w) = web_sys::window() else { return };
-    if let Some(el) = w.document().and_then(|d| d.get_element_by_id("skeleton")) {
-        // web/boot.js fades it out; without that, it just goes.
-        let fade = js_sys::Reflect::get(&w, &"quietDrawn".into()).ok().and_then(|f| f.dyn_into::<js_sys::Function>().ok());
-        match fade { Some(f) => { let _ = f.call0(&w); } None => el.remove() }
-        // When the window took over, for measuring (`performance.getEntriesByName("quiet-drawn")`).
-        if let Some(p) = w.performance() { let _ = p.mark("quiet-drawn"); }
-    }
-}
-
 pub fn main() {
+    settings::install();
     gpui_platform::web_init();
     #[cfg(feature = "web-library")]
     if server_library() { return selfhost::start() }
@@ -187,7 +129,7 @@ pub fn main() {
     wasm_bindgen_futures::spawn_local(async {
         let root = store::Store::active_dir();
         let url = library_url();
-        let (library, fonts, _) = futures::join!(fetch(&url), futures::future::join_all(FONTS.iter().map(|f| fetch_font(f))), crate::l10n::load(settings::prefs().lang()));
+        let (library, fonts, _) = futures::join!(fetch(&url), futures::future::join_all(FONTS.iter().map(|f| fetch_font(f))), crate::l10n::load(crate::prefs::prefs().lang()));
         match library.and_then(|b| unpack(&b, &root)) {
             Ok(n) => log::info!("{n} files from {url}"),
             Err(e) => { status(&e); log::error!("{e}"); return }
@@ -363,6 +305,7 @@ fn run(fonts: Vec<Cow<'static, [u8]>>) {
     // pictures from elsewhere (the account's avatar) go through the browser's fetch
     let http = std::sync::Arc::new(platform.fetch_http_client());
     gpui_platform_web::set_file_sink(take_files);
+    crate::platform::set_show_file(show_file);
     gpui_platform_web::set_save_sink(save_to);
     let app = Application::with_platform(std::rc::Rc::new(platform)).with_assets(assets::Assets);
     app.run(move |cx: &mut App| {
@@ -374,7 +317,7 @@ fn run(fonts: Vec<Cow<'static, [u8]>>) {
         if server_library() { selfhost::install(cx); }
         cx.spawn(async |cx| loop {
             cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
-            if DRAWN.load(std::sync::atomic::Ordering::Relaxed) { skeleton_off() }
+            if crate::web_boot::DRAWN.load(std::sync::atomic::Ordering::Relaxed) { crate::web_boot::skeleton_off() }
             if ARRIVED.swap(false, std::sync::atomic::Ordering::Relaxed) { cx.update(|cx| cx.refresh_windows()) }
             save_tick();
             #[cfg(feature = "web-library")]
@@ -388,10 +331,10 @@ fn run(fonts: Vec<Cow<'static, [u8]>>) {
         // Boards' and math's fonts, cover pictures (build.rs `LATE`) and guides' words: fetched
         // concurrently after the first frame so late fonts don't wait behind guides.bin.
         cx.spawn(async |cx| {
-            let (g, late) = futures::join!(guides(), late_assets());
+            let (g, late) = futures::join!(guides(), crate::assets::late_assets());
             if let Err(e) = g { log::warn!("{e}"); }
             match late {
-                Ok(()) => cx.update(|cx| { editor::math::load_fonts(cx); board::fonts::load(cx); cx.refresh_windows(); }),
+                Ok(()) => cx.update(|cx| { rich_text::math::load_fonts(cx); board::fonts::load(cx); cx.refresh_windows(); }),
                 Err(e) => log::warn!("{e}"),
             }
         }).detach();

@@ -1,6 +1,10 @@
 //! Clipboard import: HTML (other apps, web pages) and Markdown to DocxXML
 //! blocks. Reading the pasteboard itself is `clipboard.rs`.
 
+
+/// An empty paragraph in a Markdown file: a line a reader would skip shows
+/// as a blank line everywhere (Obsidian, Typora, GitHub) written this way.
+pub const BLANK: &str = "&nbsp;";
 use crate::model::*;
 use html5ever::tendril::TendrilSink;
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
@@ -1852,7 +1856,7 @@ fn display_math(lines: &[&str]) -> Option<(Block, usize)> {
 fn lazy_line(l: &str) -> bool {
     let b = l.trim();
     !b.is_empty() && list_item(l).is_none() && empty_item(l).is_none() && fence(l).is_none() && !divider(b)
-        && !b.starts_with(['#', '＃', '|', '｜', '$']) && quote_line(b).is_none() && b != crate::markdown::BLANK && todo_prefix(b).is_none()
+        && !b.starts_with(['#', '＃', '|', '｜', '$']) && quote_line(b).is_none() && b != BLANK && todo_prefix(b).is_none()
 }
 
 fn todo_prefix(s: &str) -> Option<(bool, &str)> {
@@ -1893,8 +1897,8 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
         }
         let ind = indent_of(line);
         let body = line.trim();
-        // An empty paragraph, as Markdown files are written (`markdown::BLANK`).
-        if body == crate::markdown::BLANK {
+        // An empty paragraph, as Markdown files are written (`BLANK`).
+        if body == BLANK {
             out.push(Block::text(""));
             last_list = false;
             i += 1;

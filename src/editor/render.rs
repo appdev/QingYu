@@ -3,7 +3,7 @@
 
 use super::core::{self, Pos, TITLE, Unit};
 use super::drag::{Flow, Shift};
-use super::text::{LayoutCache, RichTextElement, TextSpec};
+use crate::rich_text::text::{LayoutCache, RichTextElement, TextSpec};
 use super::view::{BoundsMap, Editor, Menu};
 use crate::model::*;
 use crate::editor_theme::{self as theme, Theme, craft};
@@ -213,7 +213,7 @@ pub(super) fn margins(b: &Block, env: Env) -> (f32, f32) {
         // Decorated blocks and code keep a little more air than text.
         BlockKind::Code { .. } | BlockKind::Callout { .. } => (16., 16.),
         // `.table`: 12 above and below.
-        BlockKind::Table(_) => if crate::settings::feishu() { (29.5, 22.) } else { (16., 16.) },
+        BlockKind::Table(_) => if crate::prefs::feishu() { (29.5, 22.) } else { (16., 16.) },
         // `.paragraph` padding: one block every 35pt.
         _ => (theme::block_gap(), theme::block_gap()),
     };
@@ -271,7 +271,7 @@ pub(crate) fn equation_numbers(doc: &crate::model::Document) -> HashMap<BlockId,
         let mut here = 0;
         for (r, m) in b.text.spans() {
             if let Some(src) = m.inline.as_ref().and_then(crate::model::Inline::equation) {
-                here += crate::editor::math::numbers_in(src) * (r.len() / 3) as u32;
+                here += crate::rich_text::math::numbers_in(src) * (r.len() / 3) as u32;
             }
         }
         if here > 0 || n > 0 {
@@ -317,7 +317,7 @@ impl R<'_> {
             scroll: None,
             fit_content: false,
             inert: false,
-            glide: (caret_here && self.focused && !self.ghost && !self.ed.read_only && crate::settings::smooth_caret()).then(|| self.ed.caret_glide.clone()),
+            glide: (caret_here && self.focused && !self.ghost && !self.ed.read_only && crate::prefs::smooth_caret()).then(|| self.ed.caret_glide.clone()),
         }
     }
 
@@ -353,7 +353,7 @@ impl R<'_> {
     }
 
     fn spec_for(&self, b: &Block, env: Env) -> TextSpec {
-        if crate::settings::feishu() { return self.spec_for_feishu(b, env); }
+        if crate::prefs::feishu() { return self.spec_for_feishu(b, env); }
 
         let st = theme::style();
         let mut spec = TextSpec::body();
@@ -413,7 +413,7 @@ impl R<'_> {
     }
 
     pub(super) fn block(&self, b: &Block, siblings: &[Block], idx: usize, env: Env, cx: &mut Context<Editor>) -> AnyElement {
-        if crate::settings::feishu() { return self.block_feishu(b, siblings, idx, env, cx); }
+        if crate::prefs::feishu() { return self.block_feishu(b, siblings, idx, env, cx); }
 
         if !env.cell && !env.in_callout && !matches!(b.kind, BlockKind::Column { .. }) && !self.ghost {
             self.targets.borrow_mut().push(b.id);
@@ -482,7 +482,7 @@ impl R<'_> {
                             .line_height(px(24.))
                             .cursor_control()
                             .hover(|s| s.bg(Theme::fill_hover()))
-                            .tip_above(crate::settings::text("点击更换图标"), None)
+                            .tip_above(crate::l10n::text("点击更换图标"), None)
                             .child(emoji.clone())
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -629,7 +629,7 @@ impl R<'_> {
                         .group_hover("fold-handler", |s| s.text_color(Theme::text()))
                         .with_transformation(Transformation::rotate(radians(if rtl { std::f32::consts::FRAC_PI_2 } else { -std::f32::consts::FRAC_PI_2 } * turn))),
                 )
-                .tip_above(if b.folded { crate::settings::text("展开") } else { crate::settings::text("收起") }, None)
+                .tip_above(if b.folded { crate::l10n::text("展开") } else { crate::l10n::text("收起") }, None)
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |e, _, window, cx| {
@@ -652,7 +652,7 @@ impl R<'_> {
     }
 
     fn text_block(&self, b: &Block, env: Env, cx: &mut Context<Editor>) -> AnyElement {
-        if crate::settings::feishu() { return self.text_block_feishu(b, env, cx); }
+        if crate::prefs::feishu() { return self.text_block_feishu(b, env, cx); }
 
         let spec = self.spec_for(b, env);
         if !env.cell && self.ed.toc_shown(b, self.focused) { return self.toc(b, spec.size, spec.line_height, cx) }
@@ -700,7 +700,7 @@ impl R<'_> {
     }
 
     fn children_of(&self, b: &Block, env: Env, cx: &mut Context<Editor>) -> Div {
-        if crate::settings::feishu() { return self.children_of_feishu(b, env, cx); }
+        if crate::prefs::feishu() { return self.children_of_feishu(b, env, cx); }
 
         let rtl = block_rtl(b);
         if b.children.is_empty() || b.folded || self.flat == Some(b.id) {
@@ -716,14 +716,14 @@ impl R<'_> {
     }
 
     fn list_item(&self, b: &Block, siblings: &[Block], idx: usize, env: Env, cx: &mut Context<Editor>) -> AnyElement {
-        if crate::settings::feishu() { return self.list_item_feishu(b, siblings, idx, env, cx); }
+        if crate::prefs::feishu() { return self.list_item_feishu(b, siblings, idx, env, cx); }
 
         let spec = self.spec_for(b, env);
         let lh = spec.line_height;
         let id = b.id;
         // An item that reads right to left (see `text::row_starts`) keeps its
         // marker on the right, beside the text.
-        let rtl = b.align == crate::model::Align::Left && super::bidi::rtl_line(b.text.text.split('\n').next().unwrap_or(""));
+        let rtl = b.align == crate::model::Align::Left && crate::bidi::rtl_line(b.text.text.split('\n').next().unwrap_or(""));
         let marker: AnyElement = match b.kind {
             // Drawn rather than typeset so the dot size (5.5) and its centring
             // on the line don't depend on how the font's bullet glyph renders.
@@ -812,7 +812,7 @@ impl R<'_> {
     }
 
     fn code_block(&self, b: &Block, lang: &str, wrap: bool, cx: &mut Context<Editor>) -> AnyElement {
-        if crate::settings::feishu() { return self.code_block_feishu(b, lang, wrap, cx); }
+        if crate::prefs::feishu() { return self.code_block_feishu(b, lang, wrap, cx); }
 
         let id = b.id;
         let g = SharedString::from(format!("code-{}", id.0));
@@ -1047,7 +1047,7 @@ impl R<'_> {
                                 d.child(
                                     header_btn("code-wrap")
                                         .child(icon("wrap-text", 14., Theme::icon()))
-                                        .child(if wrap { crate::settings::text("取消换行") } else { crate::settings::text("自动换行") })
+                                        .child(if wrap { crate::l10n::text("取消换行") } else { crate::l10n::text("自动换行") })
                                         .child(sep(-3.))
                                         .on_mouse_down(
                                             MouseButton::Left,
@@ -1068,7 +1068,7 @@ impl R<'_> {
                                 d.child(
                                     header_btn("code-view")
                                         .child(icon(if show_code { "view-preview" } else { "code" }, 14., Theme::icon()))
-                                        .child(if show_code { crate::settings::tr("显示图表", "Show diagram") } else { crate::settings::tr("隐藏图表", "Hide diagram") })
+                                        .child(if show_code { crate::l10n::tr("显示图表", "Show diagram") } else { crate::l10n::tr("隐藏图表", "Hide diagram") })
                                         .child(sep(-3.))
                                         .on_mouse_down(MouseButton::Left, cx.listener(move |e, _, window, cx| {
                                             cx.stop_propagation();
@@ -1079,7 +1079,7 @@ impl R<'_> {
                             .child(
                                 header_btn("code-copy")
                                     .child(icon("copy", 14., Theme::icon()))
-                                    .child(crate::settings::tr("复制", "Copy"))
+                                    .child(crate::l10n::tr("复制", "Copy"))
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(move |_, _, _, cx| {
@@ -1155,14 +1155,14 @@ impl R<'_> {
         let (shown, note, code_too, pending) = match crate::mermaid::look(id.0, &b.text.text, avail, !self.picture_export, cx) {
             crate::mermaid::Look::Ready(d) => (Some(d), None, false, false),
             crate::mermaid::Look::Pending(d) => {
-                let note = d.is_none().then(|| crate::settings::tr("正在绘制图表…", "Drawing the diagram…").to_string());
+                let note = d.is_none().then(|| crate::l10n::tr("正在绘制图表…", "Drawing the diagram…").to_string());
                 (d, note, false, true)
             }
             // With no earlier diagram to keep, the code shows above the error.
             crate::mermaid::Look::Failed(m, d) => {
                 let m: Vec<&str> = m.lines().take(6).collect();
                 let code_too = d.is_none();
-                (d, Some(format!("{}{}", crate::settings::tr("图表有误：", "Diagram error: "), m.join("\n"))), code_too, false)
+                (d, Some(format!("{}{}", crate::l10n::tr("图表有误：", "Diagram error: "), m.join("\n"))), code_too, false)
             }
         };
         let below = below || code_too;
@@ -1187,7 +1187,7 @@ impl R<'_> {
                 .opacity(0.)
                 .group_hover(g, |s| s.opacity(1.))
                 .hover(|s| s.bg(Theme::fill_hover()))
-                .tip_above(crate::settings::tr("放大查看", "View larger"), None)
+                .tip_above(crate::l10n::tr("放大查看", "View larger"), None)
                 .child(icon("maximize", 16., Theme::icon()))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |e, _, window, cx| {
                     cx.stop_propagation();
@@ -1316,14 +1316,14 @@ impl Editor {
         let mut items = vec![Item::Header];
         let mut h = FxHasher::default();
         // Every row re-measures when the text column changes width.
-        let seed = (self.layout.ml.to_bits(), self.layout.mr.to_bits(), self.column_max().map(f32::to_bits), self.img.generation, crate::themes::generation(), &self.sub_pages, self.links.generation, crate::mermaid::generation(), crate::editor::math::generation());
+        let seed = (self.layout.ml.to_bits(), self.layout.mr.to_bits(), self.column_max().map(f32::to_bits), self.img.generation, crate::themes::generation(), &self.sub_pages, self.links.generation, crate::mermaid::generation(), crate::rich_text::math::generation());
         seed.hash(&mut h);
         let seed = h.finish();
         self.core.doc.title.text.len().hash(&mut h);
         self.core.doc.icon.is_some().hash(&mut h);
         self.core.doc.cover.as_ref().map(|_| cover_h.to_bits()).hash(&mut h);
-        (self.info, crate::settings::doc_info()).hash(&mut h);
-        (crate::settings::title_mode(), self.title_hidden()).hash(&mut h);
+        (self.info, crate::prefs::doc_info()).hash(&mut h);
+        (crate::prefs::title_mode(), self.title_hidden()).hash(&mut h);
         let mut keys = vec![h.finish()];
         // The space below the last block changes with 打字机模式 and the page's height.
         let links = self.links_key() ^ (self.below_h.to_bits() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ self.page_comments_key().rotate_left(17);
@@ -1407,7 +1407,7 @@ impl Editor {
 
     /// 外观 › 标题 隐藏 (#558) leaves the title out while it has text and the caret is elsewhere.
     pub(super) fn title_hidden(&self) -> bool {
-        crate::settings::title_mode() == 2 && !self.core.doc.title.is_empty() && self.core.sel.head.block != TITLE
+        crate::prefs::title_mode() == 2 && !self.core.doc.title.is_empty() && self.core.sel.head.block != TITLE
     }
 
     /// The list item showing `id` (the deepest row on its path).
@@ -1459,7 +1459,7 @@ impl Editor {
                 let bars = self.cloud_bars_el(None, false, cx);
                 // 外观 › 标题 隐藏 (#558): the page keeps its top margin and the icon; the title comes back with the caret.
                 if self.title_hidden() {
-                    div().relative().group("doc-header").children(bars.map(|b| div().pt(px(16.)).child(b))).pt(self.header_overlap + px(if crate::theme::compact(f32::from(window.viewport_size().width)) { PHONE_TITLE_GAP } else if crate::settings::feishu() { 48. } else { 52. }))
+                    div().relative().group("doc-header").children(bars.map(|b| div().pt(px(16.)).child(b))).pt(self.header_overlap + px(if crate::theme::compact(f32::from(window.viewport_size().width)) { PHONE_TITLE_GAP } else if crate::prefs::feishu() { 48. } else { 52. }))
                         .children(self.header_entries(window, cx)).children(self.doc_icon_el(cx).map(|ic| div().pb(px(8.)).child(ic)))
                         .children(self.props_el(cx))
                         .into_any_element()
@@ -1469,15 +1469,15 @@ impl Editor {
                         .group("doc-header")
                         .children(bars.map(|b| div().pt(px(16.)).child(b)))
                         // A phone's title sits just under the top bar.
-                        .pt(self.header_overlap + px(if crate::theme::compact(f32::from(window.viewport_size().width)) { PHONE_TITLE_GAP } else if crate::settings::feishu() { 48. } else { 52. }))
-                        .pb(px(if crate::settings::feishu() { 22. } else { 24. }))
+                        .pt(self.header_overlap + px(if crate::theme::compact(f32::from(window.viewport_size().width)) { PHONE_TITLE_GAP } else if crate::prefs::feishu() { 48. } else { 52. }))
+                        .pb(px(if crate::prefs::feishu() { 22. } else { 24. }))
                         .children(self.header_entries(window, cx))
                         .child(
                             div()
                                 .flex()
                                 .items_start()
                                 .children(self.doc_icon_el(cx))
-                                .child(div().flex_1().min_w_0().child(r.text_el(TITLE, &self.core.doc.title, spec, Align::Left, Some(crate::settings::text("请输入标题").into())))),
+                                .child(div().flex_1().min_w_0().child(r.text_el(TITLE, &self.core.doc.title, spec, Align::Left, Some(crate::l10n::text("请输入标题").into())))),
                         )
                         .children(self.info_row_el(cx))
                         .children(self.html_bar_el(cx))
@@ -1591,7 +1591,7 @@ impl Editor {
     /// 打字机模式 applies: the caret is a caret in an editable page, not a
     /// selection, a word the input method is composing, or a mouse drag.
     pub(super) fn typewriter_on(&self) -> bool {
-        crate::settings::typewriter() && !self.read_only && self.marked.is_none() && !self.dragging
+        crate::prefs::typewriter() && !self.read_only && self.marked.is_none() && !self.dragging
             && self.core.block_sel.is_none() && self.core.sel.is_collapsed()
     }
 
@@ -1678,7 +1678,7 @@ impl Editor {
         while self.zoom_acc.abs() >= 1. {
             let up = self.zoom_acc > 0.;
             self.zoom_acc -= self.zoom_acc.signum();
-            if up { window.dispatch_action(Box::new(crate::zoom::ZoomInText), cx) } else { window.dispatch_action(Box::new(crate::zoom::ZoomOutText), cx) }
+            if up { window.dispatch_action(Box::new(crate::shell::ZoomInText), cx) } else { window.dispatch_action(Box::new(crate::shell::ZoomOutText), cx) }
         }
     }
 
@@ -1697,6 +1697,23 @@ impl Editor {
         Some((f32::from(y - view.top()), f32::from(view.size.height), f32::from(view.top())))
     }
 
+    /// devtools `clicktext`: where `needle` is drawn in the page (window coordinates), as last laid
+    /// out; `@<title>` an @文档 so titled.
+    #[cfg(feature = "devtools")]
+    pub fn text_probe(&self, needle: &str) -> Option<Bounds<Pixels>> {
+        let cache = self.cache.borrow();
+        for u in self.core.units() {
+            let (Some(l), Some(t)) = (cache.get(&u.id), self.core.text_of(u.id)) else { continue };
+            let range = match needle.strip_prefix('@') {
+                Some(title) => t.text.char_indices().filter(|(_, c)| *c == '\u{fffc}').map(|(i, _)| i)
+                    .find(|&i| self.core.doc_link_at(super::core::Pos::new(u.id, i)).is_some_and(|d| d.title == title)).map(|i| i..i + '\u{fffc}'.len_utf8()),
+                None => t.text.find(needle).map(|i| i..i + needle.len()),
+            };
+            if let Some(r) = range && let Some(b) = l.rects_for(r).into_iter().next() { return Some(b) }
+        }
+        None
+    }
+
     /// devtools `sel`: the caret's unit (in document order), offset, x and y on the page, the
     /// text just after it, and the goal column `j`/`k` keep.
     #[cfg(feature = "devtools")]
@@ -1711,7 +1728,7 @@ impl Editor {
     /// 段落聚焦: the rows that stay clear, first to last (the title is row 0):
     /// the caret's, or every one the selection spans. `None` dims nothing.
     fn lit_rows(&self) -> Option<(usize, usize)> {
-        if !crate::settings::paragraph_focus() || self.read_only { return None }
+        if !crate::prefs::paragraph_focus() || self.read_only { return None }
         let (a, b) = match self.core.block_sel {
             Some(s) => (s.anchor, s.head),
             None => (self.core.sel.anchor.block, self.core.sel.head.block),
@@ -1741,7 +1758,7 @@ impl Editor {
         const ALL: (usize, usize) = (0, usize::MAX);
         let (to, from) = (self.lit_rows().unwrap_or(ALL), self.lit.unwrap_or(ALL));
         if to != from {
-            self.lit_fade = crate::settings::motion_high().then(|| (from, web_time::Instant::now()));
+            self.lit_fade = crate::prefs::motion_high().then(|| (from, web_time::Instant::now()));
             self.lit = Some(to);
         }
         if let Some((_, t0)) = self.lit_fade {
@@ -1757,7 +1774,7 @@ impl Editor {
     /// draws (its state is borrowed while it does) and kept in `below_h`.
     fn below_height(&self) -> f32 {
         let half = f32::from(self.list.viewport_bounds().size.height) * TYPEWRITER_LINE;
-        if crate::settings::typewriter() && !self.read_only { 200f32.max((half / 8.).ceil() * 8.) } else { 200. }.max(self.cm.room)
+        if crate::prefs::typewriter() && !self.read_only { 200f32.max((half / 8.).ceil() * 8.) } else { 200. }.max(self.cm.room)
     }
 
     /// The block being scrolled to: drawn even where a long table leaves its row out.
@@ -1771,7 +1788,7 @@ impl Editor {
 
     /// What a block's height depends on besides itself and its width (`sync_items`).
     pub(super) fn height_seed(&self) -> impl Hash {
-        (self.img.generation, crate::themes::generation(), self.links.generation, crate::mermaid::generation(), crate::editor::math::generation())
+        (self.img.generation, crate::themes::generation(), self.links.generation, crate::mermaid::generation(), crate::rich_text::math::generation())
     }
 
     /// Applies the pending scroll request against this frame's layout. A
@@ -1844,7 +1861,7 @@ impl Editor {
             Reveal::Keep(_, share, y) => t.top() + t.size.height * share - (view.top() + px(y)),
             // The find box covers the top right of the page.
             // 打字机模式 brings a find hit to the middle too, where the caret will write.
-            Reveal::Find(_) if crate::settings::typewriter() && !self.read_only => t.center().y - (view.top() + view.size.height * TYPEWRITER_LINE),
+            Reveal::Find(_) if crate::prefs::typewriter() && !self.read_only => t.center().y - (view.top() + view.size.height * TYPEWRITER_LINE),
             Reveal::Find(_) if t.top() >= view.top() + px(250.) && t.bottom() <= view.bottom() - margin => px(0.),
             Reveal::Find(_) => t.top() - (view.top() + view.size.height / 2.),
             Reveal::Block(_) => t.top() - top - px(24.),
@@ -1864,7 +1881,7 @@ impl Editor {
             // 丰富 glides there (the rest of the way shrinks by e^(−t/60ms),
             // re-aimed each frame as the text moves); 克制 jumps, and so does a
             // jump of more than a page (a big paste, undo far away).
-            let step = match tw && crate::settings::motion_high() && !snap && d.abs() <= view.size.height {
+            let step = match tw && crate::prefs::motion_high() && !snap && d.abs() <= view.size.height {
                 true => {
                     let dt = self.glide.map_or(1. / 60., |(t, _, _)| t.elapsed().as_secs_f32().min(0.05));
                     let s = d * (1. - (-dt / 0.06).exp());
@@ -2246,6 +2263,8 @@ impl Editor {
                     .cursor(CursorStyle::IBeam)
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
                     .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_click))
+                    // a link to a page: a tab behind, as a browser's middle click
+                    .on_mouse_up(MouseButton::Middle, cx.listener(|e, ev: &MouseUpEvent, _, cx| e.middle_click(ev.position, cx)))
                     // Off the page (the sidebar, the 评论 pane, out of the window): no move
                     // reaches the editor, so the handle would stay where the pointer last was.
                     .on_hover(cx.listener(|ed, on: &bool, window, cx| if !*on { ed.hover_left(window.mouse_position(), cx) }))
@@ -2276,7 +2295,7 @@ impl Editor {
 }
 
 /// Wrapped rows per hard line of every laid-out code block.
-fn code_rows(cache: &HashMap<BlockId, super::text::TextLayout>) -> HashMap<BlockId, Vec<usize>> {
+fn code_rows(cache: &HashMap<BlockId, crate::rich_text::text::TextLayout>) -> HashMap<BlockId, Vec<usize>> {
     cache.iter().filter(|(_, l)| l.mono).map(|(id, l)| (*id, l.rows_per_line())).collect()
 }
 
@@ -2499,7 +2518,7 @@ pub(super) fn block_feishu(&self, b: &Block, siblings: &[Block], idx: usize, env
                             .line_height(px(24.))
                             .cursor_control()
                             .hover(|s| s.bg(Theme::fill_hover()))
-                            .tip_above(crate::settings::text("点击更换图标"), None)
+                            .tip_above(crate::l10n::text("点击更换图标"), None)
                             .child(SharedString::from(emoji.clone()))
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -2656,7 +2675,7 @@ fn list_item_feishu(&self, b: &Block, siblings: &[Block], idx: usize, env: Env, 
         let id = b.id;
         // An item that reads right to left (see `text::row_starts`) keeps its
         // marker on the right, beside the text.
-        let rtl = b.align == crate::model::Align::Left && super::bidi::rtl_line(b.text.text.split('\n').next().unwrap_or(""));
+        let rtl = b.align == crate::model::Align::Left && crate::bidi::rtl_line(b.text.text.split('\n').next().unwrap_or(""));
         let marker: AnyElement = match b.kind {
             // Drawn rather than typeset so the dot size (5.5) and its centring
             // on the line don't depend on how the font's bullet glyph renders.
@@ -2956,7 +2975,7 @@ fn code_block_feishu(&self, b: &Block, lang: &str, wrap: bool, cx: &mut Context<
                                 d.child(
                                     header_btn("code-wrap")
                                         .child(icon("wrap-text", 16., Theme::icon()))
-                                        .child(if wrap { crate::settings::text("取消换行") } else { crate::settings::text("自动换行") })
+                                        .child(if wrap { crate::l10n::text("取消换行") } else { crate::l10n::text("自动换行") })
                                         .child(sep(-9.))
                                         .on_mouse_down(
                                             MouseButton::Left,
@@ -2977,7 +2996,7 @@ fn code_block_feishu(&self, b: &Block, lang: &str, wrap: bool, cx: &mut Context<
                                 d.child(
                                     header_btn("code-view")
                                         .child(icon(if show_code { "view-preview" } else { "code" }, 16., Theme::icon()))
-                                        .child(if show_code { crate::settings::tr("显示图表", "Show diagram") } else { crate::settings::tr("隐藏图表", "Hide diagram") })
+                                        .child(if show_code { crate::l10n::tr("显示图表", "Show diagram") } else { crate::l10n::tr("隐藏图表", "Hide diagram") })
                                         .child(sep(-9.))
                                         .on_mouse_down(MouseButton::Left, cx.listener(move |e, _, window, cx| {
                                             cx.stop_propagation();
@@ -2988,7 +3007,7 @@ fn code_block_feishu(&self, b: &Block, lang: &str, wrap: bool, cx: &mut Context<
                             .child(
                                 header_btn("code-copy")
                                     .child(icon("copy", 16., Theme::icon()))
-                                    .child(crate::settings::tr("复制", "Copy"))
+                                    .child(crate::l10n::tr("复制", "Copy"))
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(move |_, _, _, cx| {
@@ -3059,7 +3078,7 @@ fn children_of_feishu(&self, b: &Block, env: Env, cx: &mut Context<Editor>) -> D
 fn block_rtl(b: &Block) -> bool {
     match &b.kind {
         BlockKind::Quote | BlockKind::Callout { .. } => b.children.first().is_some_and(block_rtl),
-        _ => b.align == Align::Left && super::bidi::rtl_line(b.text.text.split('\n').next().unwrap_or("")),
+        _ => b.align == Align::Left && crate::bidi::rtl_line(b.text.text.split('\n').next().unwrap_or("")),
     }
 }
 
@@ -3067,7 +3086,7 @@ fn block_placeholder(kind: &BlockKind, empty: bool, cell: bool, read_only: bool,
     match *kind {
         // Table cells never show the hint (only the caret does); read-only views cannot insert.
         BlockKind::Text if !cell && !read_only && show_text_hint => {
-            Some(crate::settings::text(TEXT_PLACEHOLDER).into())
+            Some(crate::l10n::text(TEXT_PLACEHOLDER).into())
         }
         // Empty headings always show "H1"…"H9", focused or not.
         BlockKind::Heading { level, .. } if empty => Some(format!("H{level}").into()),
@@ -3082,7 +3101,7 @@ mod rtl_tests {
 
     #[test]
     fn text_placeholder_hidden_when_read_only() {
-        assert_eq!(block_placeholder(&BlockKind::Text, true, false, false, true).as_deref(), Some(crate::settings::text(TEXT_PLACEHOLDER)));
+        assert_eq!(block_placeholder(&BlockKind::Text, true, false, false, true).as_deref(), Some(crate::l10n::text(TEXT_PLACEHOLDER)));
         assert_eq!(block_placeholder(&BlockKind::Text, true, false, true, true), None);
         assert_eq!(block_placeholder(&BlockKind::Text, true, true, false, true), None);
         assert_eq!(block_placeholder(&BlockKind::Text, true, false, false, false), None);

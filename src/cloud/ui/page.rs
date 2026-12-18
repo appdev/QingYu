@@ -10,7 +10,7 @@
 use super::*;
 use crate::design::{Avatar, Button, ButtonSize, Card, Item, Notice, Progress, Separator, Spinner, alpha, color, geo, icon};
 use gpui::FontWeight;
-use crate::settings::group;
+use crate::design::rows::group;
 use fdl_core::remote::cloud::api::{DeletedLibrary, Export, Library, Session};
 use gpui::prelude::FluentBuilder;
 
@@ -177,7 +177,7 @@ pub fn folder_row(f: &FolderSync, quota: Option<u64>, signed_in: bool, on: &OnAc
     let (place, menu) = local.map_or((None, None), |(p, m)| (Some(p), Some(m)));
     let id = SharedString::from(format!("sync-folder-{}", f.key));
     let (k, now) = (f.key.clone(), !synced);
-    let switch = crate::settings::switch(id.clone(), synced).when(signed_in, |d| d.on_click(send(on, Act::Toggle(k, now)))).when(!signed_in, |d| d.opacity(0.5).cursor_default());
+    let switch = crate::design::rows::switch(id.clone(), synced).when(signed_in, |d| d.on_click(send(on, Act::Toggle(k, now)))).when(!signed_in, |d| d.opacity(0.5).cursor_default());
     let lead = match &f.state {
         SyncState::Syncing { phase, .. } if *phase != Phase::Checking => Some(Spinner::new(14.).id(SharedString::from(format!("{id}-spin"))).into_any_element()),
         SyncState::Offline => Some(icon("cloud-slash", 14., color::muted_foreground()).into_any_element()),
@@ -456,33 +456,101 @@ impl Workspace {
         }
     }
 
-    /// 网络代理 typed: kept, and used from the next request on, once empty or an address.
-    pub(crate) fn proxy_typed(&mut self, text: String, cx: &mut Context<Self>) {
-        #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
-        if text.is_empty() || fdl_core::remote::proxy::valid(&text) {
-            fdl_core::remote::proxy::set_override(Some(text.clone()));
-            self.set_pref(|p| p.sync_proxy = text, cx);
-        }
-        #[cfg(any(target_family = "wasm", target_os = "ios"))]
-        let _ = text;
-        cx.notify();
+    pub(crate) fn measure_local_workspace(&mut self, cx: &mut Context<Self>) {
+        self.local_storage_usage = None;
+        let Some(path) = self.store.shown_tops().into_iter().next().map(|(_, _, path, _)| path) else { return; };
+        cx.spawn(async move |this, cx| {
+            let usage = cx.background_executor().spawn(async move { crate::store::Store::storage_usage(&path) }).await;
+            let _ = this.update(cx, |w, cx| { w.local_storage_usage = Some(usage); cx.notify(); });
+        }).detach();
     }
 
-    /// 设置 › 网络与隐私 › 网络代理: the proxy sync, signing in, update checks, 飞书 and downloads go through; empty follows the system's
-    /// (its PAC script too). Saved as typed once it reads as an address; red until then.
-    pub(crate) fn proxy_group(&self, _cx: &mut Context<Self>) -> Div {
-        #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
-        let ok = {
-            let text = self.sync_proxy_field.read(_cx).text.trim();
-            text.is_empty() || fdl_core::remote::proxy::valid(text)
-        };
-        #[cfg(any(target_family = "wasm", target_os = "ios"))]
-        let ok = true;
-        let phone = self.settings_phone.get();
-        let field = crate::design::Field::new("sync-proxy").sized(crate::design::FieldSize::Sm).invalid(!ok).when(phone, |f| f.w_full()).when(!phone, |f| f.w(px(200.)))
-            .child(div().flex_1().min_w_0().child(self.sync_proxy_field.clone()));
-        group("privacy-proxy", None, vec![div().w_full().child(Item::new(tr("网络代理", "Proxy").to_string())
-            .description(Some(tr("留空则跟随系统代理。连不上时填代理地址，如 127.0.0.1:7890。", "Empty follows the system proxy. Can’t connect? Enter your proxy’s address, like 127.0.0.1:7890.").to_string()))
-            .wide(true).child(field)).into_any_element()])
+    /// Local storage usage and maintenance in Settings › Storage & Sync on a phone.
+    #[cfg(mobile)]
+    pub(crate) fn mobile_storage_group(&self, cx: &mut Context<Self>) -> Div {
+        use crate::design::{chip, color, mobile::{self, ListGroup, ListRow}};
+        let top = self.store.top_folders().into_iter().next();
+        let usage = self.local_storage_usage.as_ref().and_then(|r| r.as_ref().ok());
+        let total = usage.map(|n| n.iter().sum::<u64>());
+        let total_label = total.map(crate::docinfo::format_size).unwrap_or_else(|| {
+            if top.as_ref().is_none_or(|t| t.3.is_some()) || self.local_storage_usage.is_some() { tr("无法读取", "Unavailable").into() }
+            else { tr("正在统计…", "Measuring…").into() }
+        });
+        let colors = [color::warning_foreground(), chip::colors(0).1, color::muted_foreground()];
+        let bar = div().mx(px(mobile::ROW_PX)).mb(px(14.)).h(px(6.)).rounded_full().overflow_hidden().bg(color::muted()).flex()
+            .children(usage.zip(total.filter(|n| *n > 0)).into_iter().flat_map(|(sizes, total)| {
+                sizes.iter().zip(colors).map(move |(&size, tone)| div().h_full().w(relative(size as f32 / total as f32)).bg(tone))
+            }));
+        let mut group = ListGroup::new("mobile-storage")
+            .child(div().w_full().flex().flex_col()
+                .child(ListRow::new("storage-total").passive().title(tr("存储用量", "Storage Usage")).detail(total_label))
+                .child(bar));
+        let labels = [tr("笔记与应用", "Notes & App Data"), tr("附件与文件", "Attachments & Files"), tr("废纸篓", "Trash")];
+        for (i, lbl) in labels.into_iter().enumerate() {
+            let val = usage.map(|sizes| crate::docinfo::format_size(sizes[i])).unwrap_or_else(|| "—".into());
+            group = group.child(ListRow::new(("storage-item", i)).passive()
+                .leading(div().size(px(8.)).rounded_full().bg(colors[i]))
+                .title(lbl).detail(val));
+        }
+        if let Some((_, _, root, None)) = top {
+            group = group.child(ListRow::new("workspace-unused").title(tr("检查未使用资源", "Check for Unused Assets")).chevron()
+                .on_click(cx.listener(move |w, _, _, cx| w.check_unused(root.clone(), cx))));
+        }
+        if !self.trash.is_empty() {
+            group = group.child(ListRow::new("workspace-empty-trash").destructive(true)
+                .title(crate::localized_format!("清空回收站（{}）", "Empty Trash ({})", self.trash.len()))
+                .on_click(cx.listener(|w, _, _, cx| { w.confirm = Some(crate::app::Confirm::EmptyTrash); cx.notify(); })));
+        }
+        div().w_full().flex().flex_col().child(mobile::section_header(tr("存储", "Storage"))).child(group)
+    }
+
+    #[cfg_attr(mobile, allow(dead_code))]
+    pub(crate) fn local_workspace_group(&self, cx: &mut Context<Self>) -> Div {
+        use crate::design::{chip, color, geo, rows::{desc, row}};
+        let top = self.store.top_folders().into_iter().next();
+        let path = top.as_ref().map(|(_, _, root, _)| {
+            if cfg!(target_os = "android") { crate::ui::tilde(root) }
+            else {
+                dirs::home_dir().and_then(|home| root.strip_prefix(home).ok().map(|p| format!("~/{}", p.display())))
+                    .unwrap_or_else(|| root.display().to_string())
+            }
+        });
+        let usage = self.local_storage_usage.as_ref().and_then(|r| r.as_ref().ok());
+        let total = usage.map(|n| n.iter().sum::<u64>());
+        let total_label = total.map(crate::docinfo::format_size).unwrap_or_else(|| {
+            if top.as_ref().is_none_or(|t| t.3.is_some()) || self.local_storage_usage.is_some() { tr("无法读取", "Unavailable").into() }
+            else { tr("正在统计…", "Measuring…").into() }
+        });
+        let colors = [color::warning_foreground(), chip::colors(0).1, color::muted_foreground()];
+        let mut rows = vec![div().flex().flex_col()
+            .child(row(tr("存储用量", "Storage Usage"), desc(tr("当前笔记库", "Current library")), div().text_size(px(crate::theme::ui_font())).text_color(color::muted_foreground()).child(total_label)))
+            .child(div().mx(px(geo().item_px)).mb(px(geo().item_py)).h(px(6.)).rounded_full().overflow_hidden().bg(color::muted()).flex()
+                .children(usage.zip(total.filter(|n| *n > 0)).into_iter().flat_map(|(sizes, total)| sizes.iter().zip(colors).map(move |(&size, tone)| div().h_full().w(relative(size as f32 / total as f32)).bg(tone)))))
+            .into_any_element()];
+        let labels = [tr("笔记与应用", "Notes & App Data"), tr("附件与文件", "Attachments & Files"), tr("废纸篓", "Trash")];
+        rows.extend(labels.into_iter().enumerate().map(|(i, label)| {
+            let value = usage.map(|sizes| crate::docinfo::format_size(sizes[i])).unwrap_or_else(|| "—".into());
+            div().relative().child(row(label, None, div().text_size(px(crate::theme::ui_font())).text_color(color::muted_foreground()).child(value)).pl(px(14.)))
+                .child(div().absolute().left(px(geo().item_px)).top_0().bottom_0().flex().items_center()
+                    .child(div().size(px(7.)).rounded_full().bg(colors[i]))).into_any_element()
+        }));
+        let change = crate::settings::button("workspace-change", tr("更改", "Change")).relative().children(crate::devtools::anchor_probe("workspace-change"))
+            .on_click(cx.listener(|w, _, window, cx| w.open_folder_dialog(window, cx)));
+        rows.push(row(tr("笔记位置", "Library Location"), Some(path.unwrap_or_else(|| tr("尚未打开笔记文件夹", "No note library is open").into()).into()), change).into_any_element());
+        let has_workspace = top.as_ref().is_some_and(|t| t.3.is_none());
+        let trash_count = self.trash.len();
+        let actions = div().flex().flex_wrap().justify_end().gap(px(8.))
+            .when_some(top.filter(|t| t.3.is_none()).map(|t| t.2), |d, root| d.child(crate::settings::button("workspace-unused", tr("检查未使用资源", "Check for Unused Assets"))
+                .relative().children(crate::devtools::anchor_probe("workspace-unused"))
+                .on_click(cx.listener(move |w, _, _, cx| w.check_unused(root.clone(), cx)))))
+            .when(trash_count > 0, |d| d.child(Button::outline("workspace-empty-trash").sized(ButtonSize::Sm)
+                .label(crate::localized_format!("清空回收站（{}）", "Empty Trash ({})", trash_count))
+                .on_click(cx.listener(|w, _, _, cx| { w.confirm = Some(crate::app::Confirm::EmptyTrash); cx.notify(); }))));
+        if has_workspace || trash_count > 0 {
+            rows.push(row(tr("存储维护", "Storage maintenance"), None, actions).into_any_element());
+        }
+        div().w_full().flex().flex_col().gap(px(28.))
+            .child(div().px(px(4.)).text_size(px(22.)).line_height(px(28.)).font_weight(FontWeight::SEMIBOLD).child(tr("存储", "Storage")))
+            .child(group("local-workspace", None, rows))
     }
 }

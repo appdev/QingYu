@@ -15,33 +15,9 @@ use fdl_core::remote::cloud::conflict::Conflict;
 use gpui::prelude::FluentBuilder;
 
 /// Where a bar goes.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Place {
-    /// The whole file (not a document, or no common base): over the title.
-    Whole,
-    /// The title, icon or cover: over the title.
-    Head,
-    /// `len` blocks from `start` among the children of the block at `parent` (empty: the
-    /// document's own), `ours` the DocxXML they had, to find them again after edits.
-    Blocks { parent: Vec<usize>, start: usize, len: usize, ours: String },
-}
+pub use crate::editor::conflict_bar::{Bar, Place};
 
 /// One bar: the record it settles, the other computer, where it goes, and the other side's words.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Bar {
-    pub record: PathBuf,
-    pub device: String,
-    pub place: Place,
-    /// Their version there, as plain text (the fold).
-    pub theirs: String,
-    /// How many places the record names (a pick settles them all).
-    pub places: usize,
-    /// The other way round (§6.5): the page already has the other computer's blocks, and the
-    /// fold shows this computer's, which lost.
-    pub reverse: bool,
-    /// A program on this computer changed it while it was edited here (`Conflict::outside`).
-    pub outside: bool,
-}
 
 fn blocks_text(blocks: &[Block]) -> String {
     blocks.iter().map(fdl_core::block_ref::text_of).filter(|t| !t.trim().is_empty()).collect::<Vec<_>>().join("\n")
@@ -54,8 +30,8 @@ fn fragment(blocks: &[Block]) -> String { fdl_core::docxml::serialize(&Document 
 /// 「另一个程序」 (nobody known) and the CLI in the interface's language.
 pub fn outside_name(who: &str) -> String {
     match who {
-        "另一个程序" | "其他程序" => crate::settings::tr("另一个程序", "another app").to_string(),
-        "命令行" => crate::settings::tr("命令行", "the command line").to_string(),
+        "另一个程序" | "其他程序" => crate::l10n::tr("另一个程序", "another app").to_string(),
+        "命令行" => crate::l10n::tr("命令行", "the command line").to_string(),
         w => w.to_string(),
     }
 }
@@ -65,7 +41,7 @@ pub fn bars(records: &[(PathBuf, Conflict)]) -> Vec<Bar> {
     for (file, c) in records {
         let blocks: Vec<_> = c.regions.iter().filter(|r| !r.head).collect();
         let places = c.regions.len().max(1);
-        let bar = |place, theirs| Bar { record: file.clone(), device: outside_name(&c.theirs_device), place, theirs, places, reverse: c.reverse, outside: c.outside };
+        let bar = |place, theirs| Bar { record: file.clone(), device: outside_name(&c.theirs_device), place, theirs, places, reverse: c.reverse, outside: c.outside, stale: false };
         if c.regions.is_empty() {
             let theirs = merge_file::parse_doc(&c.theirs, Kind::of_name(&c.path)).map(|d| blocks_text(&d.blocks)).unwrap_or_else(|| String::from_utf8_lossy(&c.theirs).into_owned());
             out.push(bar(Place::Whole, theirs));
@@ -211,7 +187,7 @@ impl Workspace {
             file.strip_prefix(&dir).ok().map(|r| r.to_string_lossy().replace('\\', "/"))
         });
         match (&key, &rel) {
-            (Some(key), Some(rel)) => fdl_core::remote::cloud::conflict::load(&fdl_core::store::local_data_dir(), key, rel),
+            (Some(key), Some(rel)) => fdl_core::remote::cloud::conflict::load(&fdl_core::app_dirs::local_data_dir(), key, rel),
             _ => vec![],
         }
     }
@@ -244,7 +220,7 @@ impl Workspace {
     /// the page takes the file in as any outside change. False: not one of those (the sync's own).
     fn resolve_local_conflict(&mut self, record: &std::path::Path, keep: Keep) -> bool {
         use fdl_core::remote::cloud::conflict::{self, Pick};
-        if !record.starts_with(fdl_core::store::local_data_dir().join("roots")) { return false }
+        if !record.starts_with(fdl_core::app_dirs::local_data_dir().join("roots")) { return false }
         // `<data>/roots/<key>/conflicts/<id>/<time>.json`
         let Some(key) = record.ancestors().nth(3).and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()) else { return false };
         let Some(dir) = self.store.top_keys_dirs().into_iter().find(|(k, _)| *k == key).map(|(_, d)| d) else { return false };

@@ -8,12 +8,12 @@
 //! another one. Inside one `qingyu run` a block also has an id (`b17`) that
 //! stays put however the document is edited. Table cells have no refs.
 
-use fdl_core::model::{Block, BlockId, BlockKind, Document, InlineDocLink, InlineKind, Marks, RichText};
+use fdl_core::api::doc::model::{Block, BlockId, BlockKind, Document, InlineDocLink, InlineKind, Marks, RichText};
 use serde_json::{Value, json};
 
 use crate::fail::{R, fail};
 
-pub use fdl_core::block_ref::{Item, fingerprint, items, kind_name, pin, pin_of, text_of};
+pub use fdl_core::api::doc::block_ref::{Item, fingerprint, items, kind_name, pin, pin_of, text_of};
 
 pub fn id_of(id: BlockId) -> String { format!("b{}", id.0) }
 
@@ -168,12 +168,12 @@ pub fn section_at<'a>(doc: &'a Document, path: &[usize]) -> &'a [Block] {
 
 /// Markdown read in as blocks (blank lines separate paragraphs, as in a file).
 pub fn from_markdown(md: &str) -> Vec<Block> {
-    let off = fdl_core::paste::Off { file: true, ..Default::default() };
-    fdl_core::paste::markdown_to_blocks(md, off)
+    let off = fdl_core::api::convert::paste::Off { file: true, ..Default::default() };
+    fdl_core::api::convert::paste::markdown_to_blocks(md, off)
 }
 
 /// One line of Markdown as rich text (inline styles and links).
-pub fn inline_text(s: &str, code: bool) -> RichText { if code { RichText::plain(s) } else { fdl_core::paste::md_inline(s) } }
+pub fn inline_text(s: &str, code: bool) -> RichText { if code { RichText::plain(s) } else { fdl_core::api::convert::paste::md_inline(s) } }
 
 /// Every block, cells of tables included, for `f` to change.
 pub fn each_block(list: &mut [Block], f: &mut dyn FnMut(&mut Block)) {
@@ -185,7 +185,7 @@ pub fn each_block(list: &mut [Block], f: &mut dyn FnMut(&mut Block)) {
 }
 
 fn mention(id: String, title: String) -> Marks {
-    Marks { inline: Some(fdl_core::docxml::to_inline(InlineKind::DocLink(InlineDocLink { id, title }))), ..Default::default() }
+    Marks { inline: Some(fdl_core::api::convert::docxml::to_inline(InlineKind::DocLink(InlineDocLink { id, title }))), ..Default::default() }
 }
 
 /// `[[target]]` (which Markdown reads as a `quiet-wiki:` link) and links to
@@ -202,7 +202,7 @@ pub fn link_mentions(list: &mut [Block], convert: bool, find: &dyn Fn(&str) -> O
             let seg = &b.text.text[r];
             let target = m.link.as_deref().and_then(|l| match l.strip_prefix("quiet-wiki:") {
                 Some(w) => Some((w.split('|').next().unwrap_or(w).trim().to_string(), true)),
-                None if !l.contains("://") && !l.starts_with(['#', '?']) && !l.starts_with("mailto:") => Some((fdl_core::markdown::percent_decode(l.trim_start_matches("./")), false)),
+                None if !l.contains("://") && !l.starts_with(['#', '?']) && !l.starts_with("mailto:") => Some((fdl_core::api::util::paths::percent_decode(l.trim_start_matches("./")), false)),
                 None => None,
             });
             let Some((t, wiki)) = target else { last = None; out.push(seg, m.clone()); continue };

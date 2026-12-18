@@ -17,9 +17,11 @@ pub mod cloud;
 mod curl;
 pub mod engine;
 pub mod qingyu;
+pub mod feishu;
 mod fake;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
-pub mod proxy;
+/// (a module of the core's own, below the store: what `curl` asks needs nothing of the rest of `remote`)
+pub use crate::proxy;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 mod ureq_http;
 mod github;
@@ -32,8 +34,7 @@ pub use ureq_http::UreqHttp;
 pub use fake::FakeRemote;
 pub use github::GitHub;
 
-/// A commit's or blob's id: 40 hex digits.
-pub type Sha = String;
+pub use crate::hash::Sha;
 
 /// Why a remote call failed, sorted by what the person can do about it, so
 /// the interface can say it in plain words instead of showing HTTP.
@@ -193,7 +194,7 @@ pub trait SyncRemote {
 
 /// Git's id for a file's contents (`git hash-object`), so a file on disk can
 /// be compared with the remote's without fetching it.
-pub use crate::sync_base::blob_sha;
+pub use crate::hash::blob_sha;
 
 /// A path from the remote that is safe to write under the folder: relative,
 /// no `.` / `..` / empty parts, nothing Windows can't name.

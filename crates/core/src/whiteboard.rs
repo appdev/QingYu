@@ -5,8 +5,8 @@ pub use fdl_document::whiteboard::*;
 pub fn data_url_in(root: &std::path::Path, f: &crate::board::types::FileData) -> Option<String> {
     use base64::Engine;
     if let Some(u) = &f.data_url { return Some(u.clone()); }
-    let p = crate::store::export_path_in(root, f.path.as_deref()?)?;
-    let bytes = crate::store::read_bounded(&p, crate::store::EXPORT_FILE_LIMIT).ok()?;
+    let p = crate::library_paths::export_path_in(root, f.path.as_deref()?)?;
+    let bytes = crate::vfs::read_bounded(&p, crate::vfs::EXPORT_FILE_LIMIT).ok()?;
     Some(format!("data:{};base64,{}", f.mime_type, base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 

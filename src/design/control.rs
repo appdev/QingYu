@@ -83,8 +83,9 @@ impl RenderOnce for Switch {
             // when it last flipped; none: at rest (a browser's clock starts at 0, so no "SLIDE ago")
             let st = window.use_keyed_state((self.key, "switch"), cx, |_, _| (on, None::<web_time::Instant>));
             let (was, at) = *st.read(cx);
-            let at = if was != on { let now = web_time::Instant::now(); st.update(cx, |s, _| *s = (on, Some(now))); Some(now) } else { at };
-            let k = at.map_or(1., |at| (at.elapsed().as_secs_f32() / SLIDE.as_secs_f32()).min(1.));
+            let now = cx.background_executor().now();
+            let at = if was != on { st.update(cx, |s, _| *s = (on, Some(now))); Some(now) } else { at };
+            let k = at.map_or(1., |at| (now.duration_since(at).as_secs_f32() / SLIDE.as_secs_f32()).min(1.));
             if k < 1. { window.request_animation_frame(); }
             // ease-out, as Radix's default easing reads
             let e = 1. - (1. - k) * (1. - k);
@@ -96,7 +97,7 @@ impl RenderOnce for Switch {
         let caller = std::mem::take(d.style());
         // Touch: the Taptic Engine ticks as it is thrown.
         let off = self.disabled;
-        let d = d.on_mouse_down(MouseButton::Left, move |_, _, _| if !off { crate::phone::haptic(crate::phone::Haptic::Selection) }).flex_none().w(px(g.switch_w)).h(px(h)).px(px(1.)).rounded_full().flex().items_center()
+        let d = d.on_mouse_down(MouseButton::Left, move |_, _, _| if !off { crate::platform::haptic(crate::platform::Haptic::Selection) }).flex_none().w(px(g.switch_w)).h(px(h)).px(px(1.)).rounded_full().flex().items_center()
             .bg(mix(track_of(false), track_of(true), t)).shadow(shadow::xs()).when(self.disabled, |d| d.opacity(0.5))
             .child(div().ml(px(travel * t)).size(px(g.thumb)).rounded_full().bg(mix(thumb_of(false), thumb_of(true), t)));
         // `border border-transparent` in place of the 1pt inset, so `aria-invalid` can colour it

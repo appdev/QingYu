@@ -43,7 +43,7 @@ impl Fail {
     /// A library write's error, `at` (a path, a title) before it: something 锁定 refusing it is
     /// `locked`, with what to unlock.
     pub fn at(e: anyhow::Error, at: &str) -> Fail {
-        if let Some(l) = e.downcast_ref::<fdl_core::store::Locked>() {
+        if let Some(l) = e.downcast_ref::<fdl_core::api::library::store::Locked>() {
             let what = if l.folder.is_empty() { l.title.clone() } else { l.folder.clone() };
             return fail("locked", l.to_string()).hint(format!("`quiet unlock` the {} {what:?} first", if l.folder.is_empty() { "item" } else { "folder" }));
         }

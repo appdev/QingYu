@@ -17,7 +17,7 @@
 use super::*;
 use crate::board::action::{BoardAction, Tool};
 use crate::design::{Button, Card, Dialog, DialogFocus, Item, Kbd, Separator};
-use crate::settings::tr;
+use crate::l10n::tr;
 
 /// A row: the label and its alternatives, each a `+`-joined key list
 /// (`getShortcutKey` already applied); `and` joins them without "or".

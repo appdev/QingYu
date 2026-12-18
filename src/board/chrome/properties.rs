@@ -35,7 +35,7 @@ use crate::board::types::{Arrowhead, Element, ElementType, FillStyle, StrokeStyl
 use crate::board::utils::*;
 use crate::design::{self, Badge, Button, ButtonGroup, ButtonSize, MenuItem, MenuLabel, Toggle, ToggleGroup};
 use crate::input::{TextField, TextFieldEvent};
-use crate::settings::tr;
+use crate::l10n::tr;
 use std::rc::Rc;
 
 /// The panel: padded as a popover (p-4), 200 wide, so its controls get 168.

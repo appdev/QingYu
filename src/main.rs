@@ -5,6 +5,18 @@
 
 pub(crate) const APP_ID: &str = "com.s1dashu.quietmd";
 
+#[cfg(test)]
+#[used]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__mod_init_func"))]
+#[cfg_attr(any(target_os = "linux", target_os = "android"), unsafe(link_section = ".init_array"))]
+#[cfg_attr(windows, unsafe(link_section = ".CRT$XCU"))]
+static TEST_SETTINGS_INSTALL: extern "C" fn() = {
+    extern "C" fn set() {
+        settings::install();
+    }
+    set
+};
+
 mod app;
 mod agent_connect;
 #[cfg(unix)]
@@ -13,6 +25,7 @@ mod big_alloc;
 mod render;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod window_control;
+mod bidi;
 mod board;
 #[cfg(unix)]
 #[global_allocator]
@@ -34,10 +47,15 @@ mod devtools;
 #[cfg(not(feature = "devtools"))]
 mod devtools {
     pub static RENDER_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    pub fn scripted() -> bool { crate::selftest::active() }
+    pub fn scripted() -> bool { selftest_phase().is_some() }
+    pub const SELFTEST_PHASE_ENV: &str = "QUIET_MD_SELF_TEST";
+    pub fn selftest_phase() -> Option<u8> {
+        static PHASE: std::sync::OnceLock<Option<u8>> = std::sync::OnceLock::new();
+        *PHASE.get_or_init(|| std::env::var(SELFTEST_PHASE_ENV).ok().and_then(|p| p.parse().ok()).filter(|p| (1..=2).contains(p)))
+    }
     pub fn mark(_: &str) {}
+    pub fn set_driver(_: fn(&mut gpui::Window, &mut gpui::App)) {}
     pub fn start(_: &mut gpui::Window, _: &mut gpui::App) {}
-    pub fn opened(_: &mut gpui::Window, _: &mut gpui::App) {}
     pub fn parked(options: gpui::WindowOptions, _: &gpui::App) -> gpui::WindowOptions { options }
     pub fn take_pick() -> Option<Vec<std::path::PathBuf>> { None }
     pub fn file_drag() -> bool { false }
@@ -45,7 +63,6 @@ mod devtools {
     pub fn row_probe(_: impl Into<gpui::SharedString>) -> Option<gpui::AnyElement> { None }
     pub fn anchor_probe(_: impl Into<gpui::SharedString>) -> Option<gpui::AnyElement> { None }
     pub fn frame_begin() {}
-    pub fn frame_probe() -> Option<gpui::AnyElement> { None }
     pub fn span(_: &'static str) -> Option<()> { None }
     pub fn parks() -> bool { false }
     pub fn hide_cursor(cx: &mut gpui::App) { cx.hide_cursor_until_mouse_moves(); }
@@ -59,6 +76,7 @@ mod docshare;
 mod copy_path;
 mod docmenu;
 mod editor;
+mod rich_text;
 mod emoji_style;
 mod highlight;
 mod history;
@@ -92,18 +110,21 @@ mod search;
 mod comments_page;
 mod assets_page;
 mod phone;
+mod platform;
+mod curl;
 mod phone_nav;
 mod siyuan;
 #[cfg(not(target_family = "wasm"))]
 mod selftest;
 #[cfg(target_family = "wasm")]
 mod selftest {
-    pub fn active() -> bool { false }
     pub fn start(_: &mut gpui::Window, _: &mut gpui::App) {}
 }
 mod sidebar;
+mod sidebar_batch;
 mod sidebar_slide;
 mod local_files;
+mod show_aside;
 mod loading;
 mod local_folders;
 mod folder_zip;
@@ -114,14 +135,18 @@ mod single_instance;
 #[cfg(windows)]
 mod toast;
 mod sidebar_drag;
+mod sidebar_tree;
 mod sidebar_drop;
 mod folder_card;
 mod folders;
+mod folder_tops;
 mod file_history;
 mod pin_drag;
 mod profile;
 mod profile_ui;
 mod settings;
+mod shell;
+mod prefs;
 mod table;
 mod tabs;
 mod restore;
@@ -135,6 +160,7 @@ mod font_downloads;
 mod url_session;
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(not(target_family = "wasm"))]
 mod gallery;
 mod shortcuts;
 #[allow(dead_code, unused_imports)]
@@ -145,6 +171,9 @@ mod editor_theme;
 mod editor_ui;
 mod theme;
 mod transfer;
+mod export;
+mod import_apps;
+mod move_dialog;
 mod timeline;
 mod trash;
 mod tree;
@@ -152,6 +181,9 @@ mod entries;
 mod tree_writes;
 mod ui;
 mod update;
+mod page_order;
+mod pictures;
+mod urls;
 #[cfg(not(target_family = "wasm"))]
 mod usage;
 #[cfg(target_family = "wasm")]
@@ -164,11 +196,13 @@ mod usage {
 #[cfg(target_family = "wasm")]
 mod web;
 #[cfg(target_family = "wasm")]
+mod web_boot;
+#[cfg(target_family = "wasm")]
 mod web_parts;
 #[cfg(target_family = "wasm")]
 mod web_state;
 
-use fdl_core::{docxml, lang, markdown, model, palette, paste, store, time, whiteboard};
+use fdl_core::{device, doc_kind, docxml, lang, markdown, model, palette, paste, store, time, whiteboard};
 
 use gpui::*;
 
@@ -219,11 +253,11 @@ pub(crate) fn main_window_options(scripted: bool, at: Option<Bounds<Pixels>>, cx
         app_id: Some(crate::APP_ID.into()),
         window_decorations: if cfg!(target_os = "linux") { Some(WindowDecorations::Client) } else { None },
         titlebar: Some(TitlebarOptions {
-            title: Some(crate::settings::app_name().into()),
+            title: Some(crate::l10n::app_name().into()),
             appears_transparent: cfg!(any(target_os = "macos", target_os = "windows")),
             traffic_light_position: Some(crate::focus::lights_at()),
         }),
-        window_min_size: Some(size(px(app::DOC_MIN_W), px(480.))),
+        window_min_size: Some(size(px(crate::design::DOC_MIN_W), px(480.))),
         // AppKit does not drag from the transparent title bar: the app marks its
         // own drag areas (ui::TitleBarExt) and moves the window itself.
         app_owns_titlebar_drag: true,
@@ -234,7 +268,10 @@ pub(crate) fn main_window_options(scripted: bool, at: Option<Bounds<Pixels>>, cx
 
 /// The main window, at `at` or else the remembered spot.
 pub(crate) fn open_main_window(scripted: bool, at: Option<Bounds<Pixels>>, cx: &mut App) {
-    let options = devtools::parked(main_window_options(scripted, at, cx), cx);
+    let mut options = main_window_options(scripted, at, cx);
+    // Opened for a link that asks to stay behind (`quiet open`): no keyboard, not in front on Windows.
+    if local_files::opening_behind() { options.focus = false }
+    let options = devtools::parked(options, cx);
     let open = cx.open_window(options, |window, cx| {
         devtools::start(window, cx);
         selftest::start(window, cx);
@@ -267,21 +304,20 @@ fn start(existed: bool, scripted: bool, opening: impl FnOnce() -> (fdl_core::top
     cx.global::<shared_store::SharedStore>().each(|s| moved.extend(s.migrated.take()));
     for r in moved { changelog::migrated(&r); }
     // The top-level folder in front brings its own look (W21).
-    settings::top_switched(cx);
+    app::settings::top_switched(cx);
     // The web build has no global shortcut to register; a scripted run takes ⌘⇧N but registers none.
-    if !cfg!(target_family = "wasm") { quick_note::install(cx, !scripted); }
+    if !cfg!(target_family = "wasm") { app::quick_note::install(cx, !scripted); }
     app::set_menus(cx);
+    app::update::host();
     update::init(cx);
+    app::update::host();
+    crate::shell::set_asker(|w, ask, cx| { if let Some(h) = w.downcast::<app::Workspace>() { let _ = h.update(cx, |ws, window, cx| ws.ask(&ask, window, cx)); } });
+    app::Workspace::host_views();
     cloud::init(cx);
-    #[cfg(not(target_family = "wasm"))]
-    cx.background_spawn(async {
-        use fdl_core::remote::cloud::local::Home;
-        if let Err(e) = Home::new().remove_native_configuration() { logging::write(&format!("legacy cloud settings: {e}")); }
-    }).detach();
     // Update checks and other requests share the proxy from Network & Privacy.
     #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
     {
-        fdl_core::remote::proxy::set_override(Some(settings::prefs().sync_proxy.clone()));
+        fdl_core::remote::proxy::set_override(Some(prefs::prefs().sync_proxy.clone()));
         cx.background_spawn(async { fdl_core::remote::proxy::route() }).detach();
     }
     #[cfg(any(not(target_family = "wasm"), feature = "web-library"))]
@@ -291,7 +327,7 @@ fn start(existed: bool, scripted: bool, opening: impl FnOnce() -> (fdl_core::top
     // Started to open Markdown files: they may all be outside the library, each in a window of its own (#523).
     if incoming.only_markdown() { open_main_window_for_files(scripted, cx) } else { open_main_window(scripted, None, cx) }
     // A synced library (or one used elsewhere) moves to real folders only once the user agrees.
-    if let store::MigrationState::NeedsConsent(r) = store::Store::migration_state(&store::Store::active_dir()) && settings::migrate_ask_due()
+    if let store::MigrationState::NeedsConsent(r) = store::Store::migration_state(&store::Store::active_dir()) && crate::prefs::migrate_ask_due()
         && let Some(ws) = cx.windows().into_iter().find_map(|w| w.downcast::<app::Workspace>()) {
         let _ = ws.update(cx, |w, _, cx| { w.confirm = Some(app::Confirm::Migrate(r)); cx.notify(); });
     }
@@ -300,7 +336,7 @@ fn start(existed: bool, scripted: bool, opening: impl FnOnce() -> (fdl_core::top
         let _ = ws.update(cx, |w, _, cx| w.show_toast_kind(ui::ToastKind::Error, &warn, cx));
     }
     incoming.deliver(cx);
-    local_folders::follow_folder_list(cx);
+    app::session::top_folders::follow_folder_list(cx);
 }
 
 /// Fonts, keys, preferences and theme: the same for the desktop and the web build.
@@ -310,7 +346,7 @@ pub(crate) fn init_app(cx: &mut App) {
     cx.set_cursor_hide_mode(CursorHideMode::Never);
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     editor::emoji::load_font(cx);
-    editor::math::load_fonts(cx);
+    rich_text::math::load_fonts(cx);
     font_downloads::init(cx);
     board::fonts::load(cx);
     editor::image::init_pictures(cx);
@@ -324,13 +360,15 @@ pub(crate) fn init_app(cx: &mut App) {
     board::bind_keys(cx);
     board::bind_late_keys(cx);
     regions::bind_keys(cx);
-    settings::load();
-    settings::apply_appearance(&settings::prefs().appearance);
+    crate::prefs::load();
+    settings::apply_appearance(&crate::prefs::prefs().appearance);
     settings::sync_dark(cx);
-    themes::load(&settings::prefs().theme_id(), false, || cx.text_system().all_font_names());
+    themes::load(&crate::prefs::prefs().theme_id(), false, || cx.text_system().all_font_names());
     emoji_style::init(cx);
     settings::check_fonts(cx);
-    cx.observe_global::<font_downloads::Changed>(settings::font_changed).detach();
+    cx.observe_global::<font_downloads::Changed>(app::settings::font_changed).detach();
+    cx.observe_global::<crate::prefs::Changed>(app::settings::prefs_changed).detach();
+    shell::set_asker(|h, ask, cx| if let Some(h) = h.downcast::<app::Workspace>() { let _ = h.update(cx, |w, window, cx| w.ask(&ask, window, cx)); });
 }
 
 #[cfg(target_os = "ios")]
@@ -352,6 +390,7 @@ fn main() { web::main() }
 
 #[cfg(not(target_family = "wasm"))]
 fn main() {
+    settings::install();
     // The restart into an update's helper (Windows), started by the copy that quits.
     #[cfg(windows)]
     if let Some(rest) = std::env::args_os().nth(1).filter(|a| a == "--update-swap").map(|_| std::env::args_os().skip(2).collect::<Vec<_>>()) { std::process::exit(update::swap_main(&rest)) }
@@ -363,6 +402,7 @@ fn main() {
     // `--self-test`: runs the built-in release checks in launches of its own.
     if let Some(code) = selftest::command() { std::process::exit(code) }
     logging::init();
+    // A structured record of a panic too (and the handlers for crashes that are not panics).
     hotpatch::start();
     // the design system's 组件库 panel alone: no library, no main window (src/gallery)
     if gallery::wanted() { return gallery::run(); }
@@ -386,7 +426,7 @@ fn main() {
     store::set_ubiquity_probe(import_sources::ubiquitous);
     // Other devices' conflict notes name this one "iPhone" / "iPad", not "iOS 15df".
     #[cfg(target_os = "ios")]
-    if let Some(m) = ios_device_model() { store::set_device_name(&m) }
+    if let Some(m) = ios_device_model() { fdl_core::device::set_device_name(&m) }
     let root = store::Store::legacy_dir();
     let fixed = std::env::var_os("QUIET_MD_HOME").is_some();
     logging::write(&format!("library {}", root.display()));
@@ -403,7 +443,7 @@ fn main() {
     // FDL_SEED: a script on an empty library starts as a first launch does (tools/harness/sidebar_open.py)
     let seed = (fixed || !existed) && (!scripted || selftest::active() || (cfg!(feature = "devtools") && std::env::var_os("FDL_SEED").is_some()));
     let first = !existed && !scripted && !fixed;
-    let guide_language = guides::language(settings::prefs().lang());
+    let guide_language = guides::language(crate::prefs::prefs().lang());
     let opening = std::thread::spawn(move || {
         let mut access_warning: Option<String> = None;
         let root_ok = if !scripted {
@@ -449,8 +489,11 @@ fn main() {
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         window_control::listen(cx);
         #[cfg(target_os = "android")]
-        android::install_back();
+        app::android::install_back();
         let quick_enabled = !scripted;
+        // Started for `qingyu open` without --focus (links asking to stay behind, on the command line on
+        // Windows and Linux): the window opens without the keyboard and the app is not activated.
+        if local_files::came_behind() { local_files::open_behind() }
         start(existed, scripted, move || opening.join().unwrap_or_else(|e| std::panic::resume_unwind(e)), incoming, cx);
         cx.on_window_closed(move |cx, _| {
             if (!quick_enabled || !cfg!(target_os = "macos")) && cx.windows().is_empty() {
@@ -458,8 +501,12 @@ fn main() {
             }
         })
         .detach();
+        // macOS hands a link over as the run loop starts, maybe after this: look once it has.
         if !scripted {
-            cx.activate(true);
+            cx.spawn(async |cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
+                cx.update(|cx| if !local_files::came_behind() { cx.activate(true) });
+            }).detach();
         }
     };
     // Android's Activity owns the run loop: the app is kept and entered on each frame (src/android.rs).
@@ -471,6 +518,7 @@ fn main() {
 }
 
 /// This system's GPUI application.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn platform_application() -> Application {
     #[cfg(target_os = "android")]
     return gpui_android::application();

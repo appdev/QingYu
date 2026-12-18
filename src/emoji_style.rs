@@ -73,7 +73,7 @@ pub fn available() -> bool { STATE.load(Ordering::Acquire) != 0 }
 pub fn apply(cx: &App) {
     let state = STATE.load(Ordering::Acquire);
     if state == 0 { return }
-    let fluent = crate::settings::prefs().emoji_style != "system";
+    let fluent = crate::prefs::prefs().emoji_style != "system";
     if (state == 2) == fluent { return }
     let emoji = fluent.then(|| BitmapEmoji { family: FAMILY.into(), clusters: Arc::new(clusters), image: Arc::new(image), pictured: Arc::new(pictured) });
     match cx.text_system().set_bitmap_emoji(emoji) {

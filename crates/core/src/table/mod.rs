@@ -8,33 +8,28 @@
 pub mod actions;
 pub mod calc;
 pub mod csv;
-pub mod field;
-pub mod fill;
 pub mod folder;
 pub mod formula;
+pub mod merge;
 #[cfg(test)]
 mod fuzz_tests;
-pub mod model;
 pub mod obsidian_base;
 pub mod ops;
-pub mod order;
 pub mod query;
 pub mod sample;
-#[cfg(any(not(target_family = "wasm"), feature = "web-library"))]
+pub mod wire;
+#[cfg(any(not(target_family = "wasm"), feature = "web-library", feature = "web-sqlite"))]
 pub mod sqlite;
+#[cfg(any(not(target_family = "wasm"), feature = "web-library", feature = "web-sqlite"))]
+pub mod serve;
+#[cfg(all(target_family = "wasm", any(feature = "web-library", feature = "web-sqlite")))]
+pub mod sqlite_vfs;
 
-pub use model::*;
+pub use crate::table_model::*;
+pub use crate::table_model::{field, fill, order};
 pub use ops::{BaseOp, Dirty, Doc, Op};
 
 pub use fdl_document::table::{DEFAULT_HEIGHT, TableRef};
-
-/// A table or column name the file can carry as it is: not empty, not one of
-/// our bookkeeping names (`_fields`, `id`), nothing SQLite reserves.
-pub fn sqlite_name_ok(n: &str) -> bool {
-    let l = n.to_ascii_lowercase();
-    !n.trim().is_empty() && n.trim() == n && !n.starts_with('_') && !l.starts_with("sqlite_") && l != "id" && !n.contains('\0')
-}
-
 /// A table file as the page the store hands out: its title and one 数据表 block showing it.
 pub fn file_doc(title: &str, rel: &str) -> crate::model::Document {
     let mut doc = crate::model::Document::default();

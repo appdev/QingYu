@@ -86,7 +86,7 @@ pub fn glass_shadow() -> Vec<BoxShadow> {
 }
 
 /// Text at the reader's Dynamic Type size.
-fn sized(pt: f32) -> f32 { crate::phone::text(pt) }
+fn sized(pt: f32) -> f32 { crate::platform::text(pt) }
 
 /// Max finger drift (pt) that still counts as a tap on a floating glass button when GPUI's
 /// touch recognizer turns the touch into a scroll (either catching fling momentum or exceeding

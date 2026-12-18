@@ -3,10 +3,10 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use fdl_core::vfs::TestDir;
+use fdl_core::api::util::vfs::TestDir;
 
-use fdl_core::model::{Document, RichText};
-use fdl_core::store::Store;
+use fdl_core::api::doc::model::{Document, RichText};
+use fdl_core::api::library::store::Store;
 use serde_json::Value;
 
 
@@ -18,7 +18,7 @@ fn library(docs: &[(&str, &str)]) -> TestDir {
     let dir = temp("lib");
     let mut store = Store::open_at(dir.to_path_buf()).unwrap();
     for (title, md) in docs {
-        let blocks = fdl_core::paste::markdown_to_blocks(md, fdl_core::paste::Off { file: true, ..Default::default() });
+        let blocks = fdl_core::api::convert::paste::markdown_to_blocks(md, fdl_core::api::convert::paste::Off { file: true, ..Default::default() });
         store.create_from(&Document { title: RichText::plain(*title), blocks, ..Default::default() }).unwrap();
     }
     dir
@@ -92,10 +92,10 @@ fn a_pinned_folder_stays_pinned_through_rename_and_move() {
     assert_eq!(pinned(&lib), ["Projects"]);
     ok(&lib, &["mv", "Projects/", "Archive"]);
     assert_eq!(pinned(&lib), ["Archive/Projects"]);
-    // and 置顶 as the app reads it (`fdl_core::pins`) has the folder
+    // and 置顶 as the app reads it (`fdl_core::api::library::pins`) has the folder
     let mut store = Store::open_at(lib.to_path_buf()).unwrap();
     let list = store.list();
-    let pins = fdl_core::pins::sorted(list.iter());
+    let pins = fdl_core::api::library::pins::sorted(list.iter());
     assert_eq!(pins.iter().map(|e| (e.title.as_str(), e.meta.folder.is_some())).collect::<Vec<_>>(), [("Projects", true)]);
 }
 

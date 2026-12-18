@@ -20,7 +20,7 @@ use super::tip::ExTip;
 use crate::board::action::{BoardAction, Tool};
 use crate::board::actions::{ConversionCache, ConversionType, ConvertibleType, conversion_panel, get_conversion_type_from_elements};
 use crate::design::{Toggle, ToggleGroup};
-use crate::settings::tr;
+use crate::l10n::tr;
 
 const GAP_HORIZONTAL: f32 = 8.;
 const GAP_VERTICAL: f32 = 10.;

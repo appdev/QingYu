@@ -4,7 +4,7 @@ use super::{AccountHttp, QingYu, account_api, ui::{QingYuDialog, qy_text}};
 use crate::app::Workspace;
 use crate::design::{Button, Field, FieldGroup, Label, Notice, Spinner, color, geo};
 use crate::input::{TextField, TextFieldEvent};
-use crate::settings::tr;
+use crate::l10n::tr;
 use fdl_core::remote::qingyu::api::{ApiClient, ApiError};
 use gpui::{prelude::FluentBuilder, *};
 use std::time::{Duration, Instant};
@@ -96,7 +96,7 @@ impl Workspace {
     }
 
     pub(super) fn close_qy_account(&mut self, cx: &mut Context<Self>) {
-        self.pref_menu = None;
+        self.settings.update(cx, |s, _| s.pref_menu = None);
         self.qingyu.dialog = None;
         cx.notify();
     }
@@ -180,7 +180,7 @@ impl Workspace {
         }
         form.busy = true;
         form.error = None;
-        self.pref_menu = None;
+        self.settings.update(cx, |s, _| s.pref_menu = None);
         let address = email.clone();
         self.qy_account_request(window, cx, move |api| match code {
             Some(code) => api.reset_password(&address, &code, &password),
@@ -213,7 +213,7 @@ impl Workspace {
         let reset = form.code.is_some();
         let busy = form.busy;
         let cooldown = form.resend_at.is_some_and(|at| Instant::now() < at);
-        let phone = self.settings_phone.get() || cfg!(mobile);
+        let phone = self.settings.read(cx).settings_phone.get() || cfg!(mobile);
         let domain_w = if phone { 132. } else { 158. };
         let mut email_row = div().flex_none().flex().items_end().gap(px(8.))
             .child(field("qy-account-email", tr("邮箱", "Email"), &form.email, window, cx).flex_1().min_w_0());
@@ -223,13 +223,17 @@ impl Workspace {
                     .label(if busy { tr("正在加载后缀…", "Loading domains…") } else { tr("重试加载后缀", "Retry loading domains") })
                     .disabled(busy).on_click(cx.listener(|w, _, window, cx| w.load_qy_signup_domains(window, cx))))
             } else {
-                let picker = self.select("qy-account-domain", form.domains.iter().map(|d| format!("@{d}")).collect(), form.domain, |w, i, cx| {
-                    if let Some(QingYuDialog::Account(form)) = &mut w.qingyu.dialog {
-                        form.domain = i;
-                        form.error = None;
-                        cx.notify();
-                    }
-                }, cx);
+                let ws = cx.entity().downgrade();
+                let labels: Vec<String> = form.domains.iter().map(|d| format!("@{d}")).collect();
+                let picker = self.settings.update(cx, |s, scx| s.select("qy-account-domain", labels, form.domain, move |_, i, cx| {
+                    let _ = ws.update(cx, |w, cx| {
+                        if let Some(QingYuDialog::Account(form)) = &mut w.qingyu.dialog {
+                            form.domain = i;
+                            form.error = None;
+                            cx.notify();
+                        }
+                    });
+                }, scx));
                 email_row.child(if phone {
                     div().h(px(44.)).px(px(8.)).flex().items_center().child(picker)
                 } else {

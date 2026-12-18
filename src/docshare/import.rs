@@ -1,4 +1,4 @@
-use crate::{app::Workspace, design::{Button, Dialog, scrim}, settings::tr, tree::FolderPicker, ui::ToastKind};
+use crate::{app::Workspace, design::{Button, Dialog, scrim}, l10n::tr, tree::FolderPicker, ui::ToastKind};
 use fdl_core::{remote::qingyu::share_import::{PublicShare, Source, Unavailable}, store::{ImportDecision, LocalShare}};
 use gpui::*;
 
@@ -99,7 +99,7 @@ impl Workspace {
                     }
                     let result = w.store.install_share(download, folder.as_deref(), expected.as_ref(), detached)?;
                     w.entries.set(w.store.list());
-                    w.sort();
+                    w.sort(cx);
                     w.store.saved(&result);
                     crate::qingyu::QingYu::saved(cx);
                     if expected.is_some() && let Ok(doc) = w.store.load(&result) { w.adopt_external(&result, doc, cx); }
@@ -125,7 +125,7 @@ impl Workspace {
             Some(Unavailable::Incomplete) => tr("作者还在上传分享附件，请稍后重试。", "The author is still uploading attachments. Try again later.").into(),
             Some(Unavailable::Changed) => tr("分享或本地笔记已变化，请重新打开分享链接。", "The share or local note changed. Open the share link again.").into(),
             Some(Unavailable::RateLimited) => tr("操作频繁，请稍后重试。", "Too many requests. Try again later.").into(),
-            None => crate::settings::diagnostic(&error.to_string()),
+            None => crate::l10n::diagnostic(&error.to_string()),
         };
         self.show_toast_with(crate::design::Toast::new(ToastKind::Error, tr("无法导入分享", "Could not import the share")).description(detail), cx);
     }

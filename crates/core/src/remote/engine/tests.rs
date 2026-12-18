@@ -1,4 +1,5 @@
 use super::*;
+use crate::library_files::skipped_dir;
 use crate::remote::FakeRemote;
 use std::cell::RefCell;
 

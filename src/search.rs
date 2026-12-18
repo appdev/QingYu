@@ -3,21 +3,23 @@
 //! in and, faint at the right, when it changed. The design's `Dialog` shell,
 //! quiet row fills, monochrome page glyphs.
 
-use crate::app::Workspace;
-use crate::settings::display_title;
+use crate::l10n::display_title;
 use crate::store::Entry;
-use crate::design::{Button, ButtonSize, Dialog, Segment, Segmented, Separator, scrim};
+use crate::design::{Button, ButtonSize};
 use crate::theme::{self, Theme};
-use crate::ui::{ROW_RADIUS, TipExt, TipSide, format_visit, icon, ui_runs, ui_text};
+use crate::ui::{TipExt, TipSide, format_visit, icon, ui_runs, ui_text};
 use gpui::{prelude::FluentBuilder, *};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
 /// How many documents 最近浏览 lists.
-const RECENT: usize = 20;
+mod dialog;
+pub(crate) use dialog::{SearchAsk, SearchDialog};
+
+pub(crate) const RECENT: usize = 20;
 /// Tags the search shows at most (the most used; while typing, the best matches).
-const TAGS_SHOWN: usize = 12;
+pub(crate) const TAGS_SHOWN: usize = 12;
 /// Tags a result's extra line shows; the rest are counted after them.
 const ROW_TAGS: usize = 3;
 /// Body text kept for a hit's two-line summary.
@@ -26,25 +28,25 @@ const SUMMARY_CHARS: usize = 160;
 const SUMMARY_SEP: &str = "\u{a0}\u{a0}\u{a0}";
 /// Text column of a row: 540 − list padding 6 / 6 (the right one holds the
 /// scrollbar) − row padding 12 / 8 − icon 24 + 10.
-const INFO_W: f32 = 474.;
+pub(crate) const INFO_W: f32 = 474.;
 /// A hit row without a summary: padding 8 / 8, title 20, extra line 2 + 20.
-const ROW_H: f32 = 58.;
+pub(crate) const ROW_H: f32 = 58.;
 /// How many further hits a result lists under its row (#467).
 const MORE: usize = 3;
 /// A further hit's row: padding 4 / 4, one line of 20.
-const MORE_H: f32 = 28.;
+pub(crate) const MORE_H: f32 = 28.;
 /// Body text kept for a further hit's line.
 const LINE_CHARS: usize = 120;
 /// A phone's results: how many, and each row's height (a title and one line).
-const PHONE_ROWS: usize = 200;
-const PHONE_ROW_H: f32 = 60.;
+pub(crate) const PHONE_ROWS: usize = 200;
+pub(crate) const PHONE_ROW_H: f32 = 60.;
 
 /// Normalize `s` for search: drop invisible characters (`is_invisible`), map
 /// NBSP to ASCII space, and lowercase unless `case` (#770).
 fn fold_text(s: &str, case: bool) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
-        if fdl_core::find::is_invisible(c) || c == '\r' { continue; }
+        if fdl_core::editor::find::is_invisible(c) || c == '\r' { continue; }
         let c = if c == '\u{a0}' { ' ' } else { c };
         if case { out.push(c); } else { for l in c.to_lowercase() { out.push(l); } }
     }
@@ -62,9 +64,9 @@ pub(crate) fn clean_query(s: &str, case: bool) -> String {
 /// length-changing case folds (e.g. `İ`), returning exact byte offsets in `hay`.
 fn find_normalized(hay: &str, needle: &str, case: bool) -> Option<Range<usize>> {
     let fold = |c: char| if c == '\u{a0}' { ' ' } else if case { c } else { c.to_lowercase().next().unwrap_or(c) };
-    let q: Vec<char> = needle.chars().filter(|&c| !fdl_core::find::is_invisible(c) && c != '\r').map(fold).collect();
+    let q: Vec<char> = needle.chars().filter(|&c| !fdl_core::editor::find::is_invisible(c) && c != '\r').map(fold).collect();
     if q.is_empty() { return None; }
-    let chars: Vec<(usize, char)> = hay.char_indices().filter(|&(_, c)| !fdl_core::find::is_invisible(c)).collect();
+    let chars: Vec<(usize, char)> = hay.char_indices().filter(|&(_, c)| !fdl_core::editor::find::is_invisible(c)).collect();
     if chars.len() < q.len() { return None; }
     for i in 0..=chars.len() - q.len() {
         if chars[i..i + q.len()].iter().zip(&q).all(|((_, c), k)| fold(*c) == *k) {
@@ -116,7 +118,7 @@ fn wordy(c: char) -> bool {
 
 /// `m` (a match of `q`) is a whole word of `hay`: a word character at
 /// either end of `q` doesn't continue into one outside.
-fn whole(hay: &str, m: &Range<usize>, q: &str) -> bool {
+pub(crate) fn whole(hay: &str, m: &Range<usize>, q: &str) -> bool {
     let joins = |inner: Option<char>, outer: Option<char>| inner.is_some_and(wordy) && outer.is_some_and(wordy);
     !joins(q.chars().next(), hay[..m.start].chars().next_back()) && !joins(q.chars().next_back(), hay[m.end..].chars().next())
 }
@@ -130,7 +132,7 @@ fn find_opt(hay: &str, lower: &str, q: &str, o: SearchOptions, mut from: usize) 
     }
     loop {
         let r = if o.case {
-            if hay[from..].contains(|c| fdl_core::find::is_invisible(c) || c == '\u{a0}') {
+            if hay[from..].contains(|c| fdl_core::editor::find::is_invisible(c) || c == '\u{a0}') {
                 find_normalized(&hay[from..], q, true)
             } else {
                 hay[from..].find(q).map(|i| i..i + q.len())
@@ -166,7 +168,7 @@ fn tag_term(t: &str) -> Option<&str> {
 /// `tags` has `t` (lowercase), or a tag nested under it (`读书/科幻` for `读书`).
 /// The tag being typed at the end of `raw` (the field's text): its last word after `#` or
 /// `tag:`, maybe empty. None once a space follows it.
-fn tag_prefix(raw: &str) -> Option<&str> {
+pub(crate) fn tag_prefix(raw: &str) -> Option<&str> {
     if raw.ends_with(char::is_whitespace) { return None }
     let last = raw.rsplit(char::is_whitespace).next()?;
     last.strip_prefix("tag:").or_else(|| last.strip_prefix('#'))
@@ -174,7 +176,7 @@ fn tag_prefix(raw: &str) -> Option<&str> {
 
 /// The library's tags, each with how many pages carry it (ones a nested tag `a/b` counts under
 /// `a/b` alone), most used first; a tag differing only in case is one.
-fn tag_counts<'a>(tags: impl Iterator<Item = &'a [String]>) -> Vec<(String, usize)> {
+pub(crate) fn tag_counts<'a>(tags: impl Iterator<Item = &'a [String]>) -> Vec<(String, usize)> {
     let mut by: std::collections::HashMap<String, (String, usize)> = std::collections::HashMap::new();
     for ts in tags { for t in ts { by.entry(t.to_lowercase()).or_insert_with(|| (t.clone(), 0)).1 += 1 } }
     let mut v: Vec<(String, usize)> = by.into_values().collect();
@@ -183,7 +185,7 @@ fn tag_counts<'a>(tags: impl Iterator<Item = &'a [String]>) -> Vec<(String, usiz
 }
 
 /// The tags `p` (typed after `#`) completes to: those starting with it, then those holding it.
-fn tag_matches(counts: &[(String, usize)], p: &str) -> Vec<(String, usize)> {
+pub(crate) fn tag_matches(counts: &[(String, usize)], p: &str) -> Vec<(String, usize)> {
     let p = p.to_lowercase();
     let (mut a, mut b) = (vec![], vec![]);
     for (t, n) in counts {
@@ -196,7 +198,7 @@ fn tag_matches(counts: &[(String, usize)], p: &str) -> Vec<(String, usize)> {
 }
 
 /// `raw` with the tag being typed (`tag_prefix`) replaced by `tag:<t>` and a space.
-fn complete_tag(raw: &str, t: &str) -> String {
+pub(crate) fn complete_tag(raw: &str, t: &str) -> String {
     let cut = raw.rfind(char::is_whitespace).map_or(0, |i| i + raw[i..].chars().next().map_or(1, char::len_utf8));
     format!("{}tag:{t} ", &raw[..cut])
 }
@@ -205,12 +207,12 @@ fn complete_tag(raw: &str, t: &str) -> String {
 /// nested tag under the one being looked through), how many pages carry it or a tag under it, and
 /// whether tags are nested under it (it then leads on to them).
 #[derive(Clone, Debug, PartialEq)]
-struct TagChip { tag: String, label: String, n: usize, nested: bool }
+pub(crate) struct TagChip { pub(crate) tag: String, pub(crate) label: String, pub(crate) n: usize, pub(crate) nested: bool }
 
 /// The tags one level under `parent` (`None`: the top level), as chips: `读书/科幻` and `读书/历史/宋`
 /// are `科幻` and `历史` under `读书`, each page counted once however many tags it has there; most
 /// pages first. A tag differing only in case is one, written as first seen.
-fn tag_level<'a>(tags: impl Iterator<Item = &'a [String]>, parent: Option<&str>) -> Vec<TagChip> {
+pub(crate) fn tag_level<'a>(tags: impl Iterator<Item = &'a [String]>, parent: Option<&str>) -> Vec<TagChip> {
     let parent = parent.map(str::to_lowercase);
     let mut by: std::collections::HashMap<String, TagChip> = std::collections::HashMap::new();
     for ts in tags {
@@ -236,13 +238,13 @@ fn tag_level<'a>(tags: impl Iterator<Item = &'a [String]>, parent: Option<&str>)
 
 /// The tag the search was narrowed to last (`… tag:读书 `, a space after it): the 标签 line shows
 /// what is nested under it.
-fn last_tag(raw: &str) -> Option<&str> {
+pub(crate) fn last_tag(raw: &str) -> Option<&str> {
     if !raw.ends_with(char::is_whitespace) { return None }
     tag_term(raw.split_whitespace().next_back()?)
 }
 
 /// `raw` with its last term (a tag, `last_tag`) made `tag:<t>`; with `t` empty, the term dropped.
-fn swap_last_tag(raw: &str, t: &str) -> String {
+pub(crate) fn swap_last_tag(raw: &str, t: &str) -> String {
     let head = raw.trim_end();
     let head = head.rfind(char::is_whitespace).map_or("", |i| &head[..i]).trim_end();
     match (head.is_empty(), t.is_empty()) {
@@ -309,7 +311,7 @@ fn has_all(hay: &str, lower: &str, q: &str, o: SearchOptions) -> bool {
 }
 
 /// Every match of a term of `q` in `hay`, in order, none overlapping.
-fn find_all(hay: &str, q: &str, o: SearchOptions) -> Vec<Range<usize>> {
+pub(crate) fn find_all(hay: &str, q: &str, o: SearchOptions) -> Vec<Range<usize>> {
     let lower = if o.case { String::new() } else { fold_text(hay, false) };
     let mut out = vec![];
     let mut at = 0;
@@ -336,7 +338,7 @@ fn more_hits(body: &str, lower: &str, q: &str, o: SearchOptions) -> Vec<usize> {
 
 /// A further hit's line: its body line from about 16 characters before the
 /// hit at `at`, with the hits in it.
-fn hit_line(body: &str, at: usize, q: &str, o: SearchOptions) -> (String, Vec<Range<usize>>) {
+pub(crate) fn hit_line(body: &str, at: usize, q: &str, o: SearchOptions) -> (String, Vec<Range<usize>>) {
     let start = body[..at].rfind('\n').map_or(0, |i| i + 1);
     let end = body[at..].find('\n').map_or(body.len(), |i| at + i);
     let before: Vec<usize> = body[start..at].char_indices().map(|(i, _)| start + i).collect();
@@ -357,7 +359,7 @@ pub(crate) fn hit_anchor(body: &str, at: usize, q: &str, o: SearchOptions) -> Op
     let start = body[..m.start].rfind('\n').map_or(0, |i| i + 1);
     let end = body[m.start..].find('\n').map_or(body.len(), |i| m.start + i);
     let line = &body[start..end];
-    let count = |s: &str| fdl_core::find::find_in(&fdl_core::model::RichText::plain(s), &term).len();
+    let count = |s: &str| fdl_core::editor::find::find_in(&fdl_core::model::RichText::plain(s), &term).len();
     let nth = body[..start].split('\n').filter(|l| *l == line).map(count).sum::<usize>() + count(&line[..m.start - start]);
     Some((term, line.to_string(), nth))
 }
@@ -372,14 +374,14 @@ pub(crate) fn snippet(body: &str, q: &str, o: SearchOptions) -> Option<(String, 
 }
 
 /// [`snippet`] with `body.to_lowercase()` already at hand.
-fn snippet_folded(body: &str, lower: &str, q: &str, o: SearchOptions) -> Option<(String, Vec<Range<usize>>)> {
+pub(crate) fn snippet_folded(body: &str, lower: &str, q: &str, o: SearchOptions) -> Option<(String, Vec<Range<usize>>)> {
     let text = snippet_text(body, lower, q, o)?;
     let hits = find_all(&text, q, o);
     Some((text, hits))
 }
 
 /// [`snippet_folded`]'s text without the hits; none under 只搜标题.
-fn snippet_text(body: &str, lower: &str, q: &str, o: SearchOptions) -> Option<String> {
+pub(crate) fn snippet_text(body: &str, lower: &str, q: &str, o: SearchOptions) -> Option<String> {
     if q.is_empty() || o.title_only {
         return None;
     }
@@ -429,7 +431,7 @@ pub(crate) fn summary_text(text: String, mut hits: Vec<Range<usize>>, width: f32
     StyledText::new(text).with_runs(runs)
 }
 
-fn summary_style(window: &Window) -> TextStyle {
+pub(crate) fn summary_style(window: &Window) -> TextStyle {
     let mut style = window.text_style();
     style.font_family = theme::ui_family().into();
     style.font_size = px(12.).into();
@@ -438,7 +440,7 @@ fn summary_style(window: &Window) -> TextStyle {
 }
 
 /// How many lines `s`, with `hits` in the link colour, wraps to in a summary `width` wide.
-fn summary_lines(s: &str, style: &TextStyle, hits: &[Range<usize>], width: f32, window: &Window) -> usize {
+pub(crate) fn summary_lines(s: &str, style: &TextStyle, hits: &[Range<usize>], width: f32, window: &Window) -> usize {
     window
         .text_system()
         .shape_text(s.to_string().into(), px(12.), &ui_runs(s, style, hits, crate::design::color::foreground()), Some(px(width)), None)
@@ -447,7 +449,7 @@ fn summary_lines(s: &str, style: &TextStyle, hits: &[Range<usize>], width: f32, 
 }
 
 /// Whether `a` is `b` or reads the same (a new allocation of the same text).
-fn same(a: &Arc<str>, b: &Arc<str>) -> bool { Arc::ptr_eq(a, b) || a == b }
+pub(crate) fn same(a: &Arc<str>, b: &Arc<str>) -> bool { Arc::ptr_eq(a, b) || a == b }
 
 /// [`same`] for the 属性 a page may not have.
 fn same_props(a: &Option<Arc<str>>, b: &Option<Arc<str>>) -> bool {
@@ -461,10 +463,10 @@ fn same_props(a: &Option<Arc<str>>, b: &Option<Arc<str>>) -> bool {
 /// A library document's title and body, lowercased once (`None` when that
 /// changes nothing): lowercasing all of them on every keystroke, several
 /// times a frame, made typing in 搜索 lag on big libraries (#332).
-struct Folded {
+pub(crate) struct Folded {
     id: String,
     title: String,
-    body: Arc<str>,
+    pub(crate) body: Arc<str>,
     title_l: Option<String>,
     body_l: Option<Box<str>>,
     /// The title in 拼音, where it has Chinese (#563).
@@ -496,9 +498,9 @@ impl Folded {
         }
     }
     fn title_l(&self) -> &str { self.title_l.as_deref().unwrap_or(&self.title) }
-    fn body_l(&self) -> &str { self.body_l.as_deref().unwrap_or(&self.body) }
+    pub(crate) fn body_l(&self) -> &str { self.body_l.as_deref().unwrap_or(&self.body) }
     /// Still describes `e`'s text.
-    fn holds(&self, e: &Entry) -> bool {
+    pub(crate) fn holds(&self, e: &Entry) -> bool {
         self.id == e.id && self.title == e.title && self.tags == e.tags && self.aliases == e.aliases && same(&self.body, &e.body) && same_props(&self.props_src, &e.props)
     }
 }
@@ -508,31 +510,31 @@ impl Folded {
 /// the last query's hits with their row heights.
 #[derive(Default)]
 pub(crate) struct SearchCache {
-    docs: Vec<Folded>,
+    pub(crate) docs: Vec<Folded>,
     /// Bumped whenever `docs` changes; older hits are stale.
     generation: u64,
-    hits: Option<Hits>,
+    pub(crate) hits: Option<Hits>,
     /// The toggles in effect.
     pub(crate) options: SearchOptions,
     /// Advances of printable ASCII in the summary font (界面字体), for [`min_width`].
-    ascii: Option<(&'static str, [f32; 128])>,
+    pub(crate) ascii: Option<(&'static str, [f32; 128])>,
     /// The 属性 names its pages use, lowercased and sorted: handed to `PROP_KEYS` for its queries.
     prop_keys: std::rc::Rc<Vec<String>>,
 }
 
-struct Hits {
+pub(crate) struct Hits {
     generation: u64,
     q: String,
     options: SearchOptions,
     /// Indices into the entries: title hits, then body hits, each in list order.
-    rows: Vec<usize>,
+    pub(crate) rows: Vec<usize>,
     /// What the list shows: each row's entry, then its further hits (#467)
     /// as body offsets ([`more_hits`]).
-    items: Vec<(usize, Option<usize>)>,
+    pub(crate) items: Vec<(usize, Option<usize>)>,
     /// The entries left out as twins of others (`SharedStore::twins`).
     twins: Vec<bool>,
     /// Each item's height in the 界面字体 it was measured in on first render.
-    heights: Option<(&'static str, Vec<f32>)>,
+    pub(crate) heights: Option<(&'static str, Vec<f32>)>,
 }
 
 impl SearchCache {
@@ -558,7 +560,7 @@ impl SearchCache {
     }
 
     /// The hits for `q` (not empty; lowercase unless 区分大小写) among `entries`, but `twins`.
-    fn rows(&mut self, entries: &[Entry], q: &str, twins: Vec<bool>) -> &mut Hits {
+    pub(crate) fn rows(&mut self, entries: &[Entry], q: &str, twins: Vec<bool>) -> &mut Hits {
         self.sync(entries);
         PROP_KEYS.with(|k| *k.borrow_mut() = self.prop_keys.clone());
         let o = self.options;
@@ -603,7 +605,7 @@ impl SearchCache {
 /// A lower bound for the summary width of `s`: ASCII at 90% of its advance
 /// (cached in `ascii`), CJK ideographs, kana and Hangul at 80% of the em,
 /// the rest 0.
-fn min_width(ascii: &mut Option<(&'static str, [f32; 128])>, s: &str, style: &TextStyle, window: &Window) -> f32 {
+pub(crate) fn min_width(ascii: &mut Option<(&'static str, [f32; 128])>, s: &str, style: &TextStyle, window: &Window) -> f32 {
     let family = theme::ui_family();
     if ascii.as_ref().is_none_or(|(f, _)| *f != family) {
         let ts = window.text_system();
@@ -624,15 +626,15 @@ fn min_width(ascii: &mut Option<(&'static str, [f32; 128])>, s: &str, style: &Te
 }
 
 /// `e` is a result for `q` through its body, not its title alone (see `SearchCache::rows`).
-fn body_hit(e: &Entry, q: &str, o: SearchOptions) -> bool {
+pub(crate) fn body_hit(e: &Entry, q: &str, o: SearchOptions) -> bool {
     !q.is_empty() && !o.title_only && !has_all(&e.title, &if o.case { String::new() } else { e.title.to_lowercase() }, q, o)
 }
 
 /// The glyph of a file titled by its name: Markdown, a 画板; else a page.
 pub(crate) fn file_glyph(m: &crate::store::Meta) -> &'static str {
     match m.kind {
-        crate::store::DocKind::Board => "board",
-        crate::store::DocKind::Table => "doc-table",
+        crate::doc_kind::DocKind::Board => "board",
+        crate::doc_kind::DocKind::Table => "doc-table",
         _ if m.markdown => "doc-md",
         _ => "doc",
     }
@@ -667,7 +669,7 @@ pub(crate) fn doc_icon_named(name: &str) -> Div {
 
 /// A text-glyph toggle of the input row, as 文档内查找's `.*`: a small ghost
 /// button, selected while on.
-fn option_toggle(id: &'static str, glyph: &'static str, underline: bool, on: bool, tip: &'static str) -> Button {
+pub(crate) fn option_toggle(id: &'static str, glyph: &'static str, underline: bool, on: bool, tip: &'static str) -> Button {
     Button::ghost(id).sized(ButtonSize::Xs).selected(on).w(px(24.)).font_weight(FontWeight::SEMIBOLD)
         .when(underline, |d| d.underline()).label(glyph).tip_label(tip.into(), TipSide::Below)
 }
@@ -745,615 +747,6 @@ pub(crate) fn result_info(e: &Entry, path: String, q: &str, o: SearchOptions, su
         )
         .children(summary.map(|(text, hits)| div().text_size(px(12.)).line_height(px(20.)).child(summary_text(text, hits, width, window))))
         .child(extra_line(e, path))
-}
-
-impl Workspace {
-    pub(crate) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.still_loading(cx) { return }
-        self.sync_open_entries(cx);
-        self.search_open = true;
-        self.search_sel = Some(0);
-        self.row_menu = None;
-        self.doc_menu = false;
-        self.doc_sub = None;
-        let search = self.search.clone();
-        let phone = theme::compact(f32::from(window.viewport_size().width));
-        search.update(cx, |s, cx| {
-            // The dialog's query reads at body size, above the 13pt rows.
-            s.size = 15.;
-            s.line_height = 22.;
-            // A phone's field, as iOS sets it.
-            if phone { s.size = 16.; }
-            s.set_text("", cx)
-        });
-        window.focus(&search.focus_handle(cx), cx);
-        self.search_scroll.set_offset(point(px(0.), px(0.)));
-        cx.notify();
-    }
-
-    pub(crate) fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.search_open {
-            return;
-        }
-        self.search_open = false;
-        if let Some(ed) = &self.editor {
-            { let f = ed.read(cx).focus.clone(); window.focus(&f, cx); }
-        }
-        cx.notify();
-    }
-
-    /// First result is selected; an empty result list has no selection.
-    pub(crate) fn default_search_sel(&self, cx: &App) -> Option<usize> {
-        (!self.search_results(cx).is_empty()).then_some(0)
-    }
-
-    pub(crate) fn pick_search(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let (q, o) = (self.search_query(cx), self.search_options());
-        let Some(&(i, at)) = self.search_items(&q).get(row) else { return };
-        let e = &self.entries[i];
-        let id = e.id.clone();
-        // Found in the body: open at that hit, selected (#64) — a further hit's
-        // own (#467), else the first. A title hit opens where the document was
-        // left, as before.
-        let at = at.or_else(|| body_hit(e, &q, o).then_some(0));
-        let anchor = at.and_then(|at| hit_anchor(&e.body, at, &q, o));
-        self.close_search(window, cx);
-        self.open(&id, window, cx);
-        if let Some(ed) = &self.editor {
-            if let Some((term, line, nth)) = anchor && self.current.as_deref() == Some(id.as_str()) {
-                ed.update(cx, |e, cx| e.reveal_body_hit(&term, Some((&line, nth)), window, cx));
-            }
-            { let f = ed.read(cx).focus.clone(); window.focus(&f, cx); }
-        }
-    }
-
-    pub(crate) fn move_search_sel(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let n = self.search_items(&self.search_query(cx)).len();
-        if n == 0 { self.search_sel = None; return; }
-        let next = match self.search_sel {
-            Some(i) => (i as isize + delta).rem_euclid(n as isize) as usize,
-            None if delta > 0 => 0,
-            None => n - 1,
-        };
-        self.search_sel = Some(next);
-        let title = usize::from(self.search_query(cx).is_empty());
-        self.search_scroll.scroll_to_item(next + title);
-        cx.notify();
-    }
-
-    /// Title hits first, then body hits; with no query, 最近浏览.
-    pub fn search_results(&self, cx: &App) -> Vec<&Entry> {
-        self.search_rows(&self.search_query(cx)).into_iter().map(|i| &self.entries[i]).collect()
-    }
-
-    /// Push unsaved edits from open editors into `self.entries` so 搜索 finds
-    /// text typed or pasted before autosave lands (#770).
-    fn sync_open_entries(&mut self, cx: &App) {
-        let mut live = vec![];
-        if self.unsaved && self.preview.is_none()
-            && let (Some(id), Some(ed)) = (&self.current, &self.editor) {
-            live.push((id.clone(), ed.clone()));
-        }
-        for s in self.tabs.panes.iter().flat_map(|p| p.tabs.iter()).filter_map(|t| t.state.as_ref()) {
-            if s.unsaved && s.preview.is_none()
-                && let (Some(id), Some(ed)) = (&s.current, &s.editor) {
-                live.push((id.clone(), ed.clone()));
-            }
-        }
-        for (id, ed) in live {
-            let doc = &ed.read(cx).core.doc;
-            let (title, body, tags, aliases, props) = (doc.title.text.clone(), doc.plain_text(), doc.tags(), doc.aliases(), doc.props.clone());
-            let twins = self.store.twin_ids(&id);
-            for e in self.entries.edit().iter_mut().filter(|e| e.id == id || twins.contains(&e.id)) {
-                e.title = title.clone();
-                e.body = body.clone().into();
-                e.tags = tags.clone();
-                e.aliases = aliases.clone();
-                e.props = props.clone().map(Into::into);
-            }
-        }
-    }
-
-    /// The query: trimmed, invisible chars stripped, and lowercased unless 区分大小写.
-    fn search_query(&self, cx: &App) -> String {
-        if self.search_cache.borrow().options.case { clean_query(&self.search.read(cx).text, true) } else { self.query(cx) }
-    }
-
-    fn search_options(&self) -> SearchOptions {
-        self.search_cache.borrow().options
-    }
-
-    /// Flip one toggle; the list starts over at its first hit.
-    fn toggle_search_option(&mut self, flip: fn(&mut SearchOptions), window: &mut Window, cx: &mut Context<Self>) {
-        flip(&mut self.search_cache.borrow_mut().options);
-        self.search_sel = self.default_search_sel(cx);
-        self.search_scroll.set_offset(point(px(0.), px(0.)));
-        window.focus(&self.search.focus_handle(cx), cx);
-        cx.notify();
-    }
-
-    /// The entries the search leaves out: twins of others through a nested top-level folder (one
-    /// row, the active one's: workspaces.md 2.6), and with 搜索范围 at the folder in front (#744)
-    /// whatever another top-level folder holds.
-    fn search_mask(&self) -> Vec<bool> {
-        let top = self.store.active_top().unwrap_or_default();
-        let mut mask = self.store.twins(&self.entries, &top);
-        if self.search_options().here && self.search_scopes().is_some() {
-            for (m, e) in mask.iter_mut().zip(&self.entries) { *m |= e.top != top; }
-        }
-        mask
-    }
-
-    /// The top-level folder in front's name, when there are others to leave out (#744).
-    fn search_scopes(&self) -> Option<String> {
-        let tops = self.store.shown_tops();
-        if tops.len() < 2 { return None }
-        let top = self.store.active_top()?;
-        tops.into_iter().find(|t| t.0 == top).map(|t| t.1)
-    }
-
-    /// [`Self::search_results`] as indices into `entries`.
-    fn search_rows(&self, q: &str) -> Vec<usize> {
-        // A file in two nested top-level folders is one row: the active one's (workspaces.md 2.6).
-        let twins = self.search_mask();
-        if q.is_empty() {
-            // An attachment opened in its own window belongs to its page, not to 最近浏览.
-            let mut recent: Vec<usize> = (0..self.entries.len()).filter(|&i| self.entries[i].note.is_none() && !self.entries[i].meta.attachment() && !twins[i]).collect();
-            recent.sort_by_key(|&i| std::cmp::Reverse(self.entries[i].meta.opened.max(self.entries[i].meta.modified)));
-            recent.truncate(RECENT);
-            return recent;
-        }
-        self.search_cache.borrow_mut().rows(&self.entries, q, twins).rows.clone()
-    }
-
-    /// What the list shows for `q`, a row per item: each result's entry, and
-    /// for a hit its further hits in the body (#467).
-    fn search_items(&self, q: &str) -> Vec<(usize, Option<usize>)> {
-        if q.is_empty() { return self.search_rows(q).into_iter().map(|i| (i, None)).collect() }
-        let twins = self.search_mask();
-        self.search_cache.borrow_mut().rows(&self.entries, q, twins).items.clone()
-    }
-
-    /// Each hit row's height for `q` (not empty): the summary's line count
-    /// decides it, so only rows near the view need building.
-    fn search_heights(&self, q: &str, window: &Window) -> Vec<f32> {
-        let twins = self.search_mask();
-        let mut cache = self.search_cache.borrow_mut();
-        let cache = &mut *cache;
-        if let Some((font, h)) = &cache.rows(&self.entries, q, twins).heights && *font == theme::ui_family() {
-            return h.clone();
-        }
-        let SearchCache { docs, hits, ascii, options, .. } = cache;
-        let o = *options;
-        let hits = hits.as_mut().unwrap();
-        let style = summary_style(window);
-        let mut heights = Vec::with_capacity(hits.items.len());
-        for &(i, at) in &hits.items {
-            let d = &docs[i];
-            if at.is_some() { heights.push(MORE_H); continue }
-            heights.push(match snippet_text(&d.body, d.body_l(), q, o) {
-                None => ROW_H,
-                // Clearly wider than a line: two lines, cut by `summary_text` if longer.
-                Some(text) if min_width(ascii, &text, &style, window) > INFO_W + 12. => ROW_H + 40.,
-                // Else shaped as `summary_text` and the row will.
-                Some(text) if summary_lines(&text, &style, &[], INFO_W, window) > 2 => ROW_H + 40.,
-                Some(text) => {
-                    let hits = find_all(&text, q, o);
-                    ROW_H + 20. * summary_lines(&text, &style, &hits, INFO_W, window) as f32
-                }
-            });
-        }
-        hits.heights = Some((theme::ui_family(), heights.clone()));
-        heights
-    }
-
-    /// Result `ix`, the entry at `i`.
-    fn search_row(&self, i: usize, ix: usize, q: &str, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let e = &self.entries[i];
-        let o = self.search_options();
-        let summary = match self.search_cache.borrow().docs.get(i) {
-            Some(d) if d.holds(e) && !o.title_only => snippet_folded(&d.body, d.body_l(), q, o),
-            _ => snippet(&e.body, q, o),
-        };
-        // Result indices match keyboard selection.
-        let row = ix;
-        div()
-            .id(("search-hit", ix))
-            .flex_none()
-            .pt(px(8.))
-            .pr(px(8.))
-            .pb(px(8.))
-            .pl(px(12.))
-            .flex()
-            .items_center()
-            .rounded(px(ROW_RADIUS))
-            .cursor_default()
-            .when(self.search_sel == Some(row), |d| d.bg(Theme::fill_hover()))
-            .on_hover(cx.listener(move |w, hovered: &bool, _, cx| {
-                if *hovered && w.search_sel != Some(row) {
-                    w.search_sel = Some(row);
-                    cx.notify();
-                }
-            }))
-            .on_click(cx.listener(move |w, _, window, cx| w.pick_search(row, window, cx)))
-            .child(entry_icon(e))
-            .child(result_info(e, crate::entries::path_line(&self.entries.folder_path(&e.id)), q, o, summary, INFO_W, window))
-    }
-
-    /// Item `ix`, a further hit of the entry at `i`, at `at` in its body (#467):
-    /// its line, under the result's text column, opening the page at it.
-    fn search_more_row(&self, i: usize, at: usize, ix: usize, q: &str, cx: &mut Context<Self>) -> impl IntoElement {
-        let (text, hits) = hit_line(&self.entries[i].body, at, q, self.search_options());
-        div()
-            .id(("search-more", ix))
-            .flex_none()
-            .h(px(MORE_H))
-            .pr(px(8.))
-            // Under the summary: row padding 12 + icon 24 + 10.
-            .pl(px(46.))
-            .flex()
-            .items_center()
-            .rounded(px(ROW_RADIUS))
-            .cursor_default()
-            .when(self.search_sel == Some(ix), |d| d.bg(Theme::fill_hover()))
-            .on_hover(cx.listener(move |w, hovered: &bool, _, cx| {
-                if *hovered && w.search_sel != Some(ix) {
-                    w.search_sel = Some(ix);
-                    cx.notify();
-                }
-            }))
-            .on_click(cx.listener(move |w, _, window, cx| w.pick_search(ix, window, cx)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_size(px(12.))
-                    .line_height(px(20.))
-                    .text_color(Theme::text_caption())
-                    .child(ui_text(text).hits(hits, crate::design::color::foreground())),
-            )
-    }
-
-    /// The tags the search offers now, and the tag they are nested under (#592): with nothing
-    /// typed the top level (`读书`, not `读书/科幻`); with the search narrowed to a tag that has
-    /// tags nested under it, those; while a `#…` or `tag:…` is typed, those it completes to.
-    fn search_tags(&self, cx: &App) -> Option<(Option<String>, Vec<TagChip>)> {
-        let raw = self.search.read(cx).text.clone();
-        let twins = self.search_mask();
-        let pages = || self.entries.iter().zip(&twins).filter(|(e, t)| !**t && e.note.is_none()).map(|(e, _)| e.tags.as_slice());
-        let (under, list): (Option<String>, Vec<TagChip>) = if raw.trim().is_empty() {
-            (None, tag_level(pages(), None))
-        } else if let Some(t) = last_tag(&raw) {
-            let list = tag_level(pages(), Some(t));
-            if list.is_empty() { return None }
-            // as the tag is written in the pages, not as typed
-            let shown = list[0].tag.get(..t.len()).unwrap_or(t).to_string();
-            (Some(shown), list)
-        } else {
-            let list = tag_matches(&tag_counts(pages()), tag_prefix(&raw)?).into_iter().map(|(t, n)| TagChip { label: t.clone(), tag: t, n, nested: false }).collect();
-            (None, list)
-        };
-        let list: Vec<TagChip> = list.into_iter().take(TAGS_SHOWN).collect();
-        (!list.is_empty()).then_some((under, list))
-    }
-
-    /// A chip of the 标签 line: a tag nested under the one searched for takes its place, any
-    /// other is taken as `search_take_tag` takes it.
-    fn search_pick_chip(&mut self, t: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let raw = self.search.read(cx).text.clone();
-        if last_tag(&raw).is_some() && tag_prefix(&raw).is_none() { self.search_set(&swap_last_tag(&raw, t), window, cx) } else { self.search_take_tag(t, window, cx) }
-    }
-
-    /// The path over the chips (`标签 › 读书 › 科幻`): a part goes back up to that tag, 标签 to none.
-    fn search_tag_up(&mut self, t: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let raw = self.search.read(cx).text.clone();
-        self.search_set(&swap_last_tag(&raw, t), window, cx);
-    }
-
-    fn search_set(&mut self, next: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.search.update(cx, |s, cx| s.set_text(next, cx));
-        window.focus(&self.search.focus_handle(cx), cx);
-        self.search_sel = self.default_search_sel(cx);
-        self.search_scroll.set_offset(point(px(0.), px(0.)));
-        cx.notify();
-    }
-
-    /// Take tag `t`: the search becomes for it (the word being typed, or added at the end).
-    pub(crate) fn search_take_tag(&mut self, t: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let raw = self.search.read(cx).text.clone();
-        let next = if tag_prefix(&raw).is_some() { complete_tag(&raw, t) } else if raw.trim().is_empty() { format!("tag:{t} ") } else { format!("{} tag:{t} ", raw.trim_end()) };
-        self.search.update(cx, |s, cx| s.set_text(&next, cx));
-        window.focus(&self.search.focus_handle(cx), cx);
-        self.search_sel = self.default_search_sel(cx);
-        self.search_scroll.set_offset(point(px(0.), px(0.)));
-        cx.notify();
-    }
-
-    /// Tab in the field: a tag being typed completes to the first it can be.
-    pub(crate) fn search_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if tag_prefix(&self.search.read(cx).text).is_none() { return }
-        if let Some((_, list)) = self.search_tags(cx) && let Some(c) = list.first() { let t = c.tag.clone(); self.search_take_tag(&t, window, cx) }
-    }
-
-    /// The 标签 line over the results: a chip per tag, how many pages beside it; a click
-    /// searches for it. One line, cut at the dialog's edge: the rows carry each page's own tags.
-    /// Nested tags (#592, `读书/科幻`) show a level at a time: a chip with tags under it leads on
-    /// (›), and the path over the chips (`标签 › 读书`) goes back up.
-    fn search_tag_section(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let (under, list) = self.search_tags(cx)?;
-        let mut chips = div().flex_1().min_w_0().flex().items_center().gap(px(6.)).overflow_hidden();
-        for (i, c) in list.into_iter().enumerate() {
-            let tag = c.tag.clone();
-            let shown = if under.is_some() { c.label.clone() } else { format!("#{}", c.tag) };
-            chips = chips.child(div().id(("search-tag", i)).flex_none().flex().items_center().gap(px(4.)).cursor_pointer()
-                .on_mouse_down(MouseButton::Left, cx.listener(move |w, _, window, cx| { cx.stop_propagation(); w.search_pick_chip(&tag, window, cx) }))
-                .child(crate::design::Badge::chip(shown, crate::editor::props::slot(&c.tag)).max_w(px(180.)))
-                .child(div().text_size(px(11.)).text_color(Theme::text_caption()).child(c.n.to_string()))
-                .when(c.nested, |d| d.child(icon("chevron-right", 10., Theme::text_caption()).ml(px(-2.)))));
-        }
-        let caption = |id: ElementId, text: String, live: bool, to: String| div().id(id).flex_none().text_size(px(12.)).line_height(px(18.))
-            .text_color(if live { Theme::text_caption() } else { crate::design::color::foreground() })
-            .when(live, |d| d.cursor_pointer().hover(|d| d.text_color(crate::design::color::foreground()))
-                .on_mouse_down(MouseButton::Left, cx.listener(move |w, _, window, cx| { cx.stop_propagation(); w.search_tag_up(&to, window, cx) })))
-            .child(text);
-        let mut path = div().flex_none().flex().items_center().gap(px(4.));
-        match &under {
-            None => path = path.child(div().flex_none().text_size(px(12.)).line_height(px(18.)).text_color(Theme::text_caption()).child(crate::settings::tr("标签", "Tags"))),
-            Some(u) => {
-                path = path.child(caption("search-tag-root".into(), crate::settings::tr("标签", "Tags").into(), true, String::new()));
-                let parts: Vec<&str> = u.split('/').collect();
-                for (k, part) in parts.iter().enumerate() {
-                    let to = parts[..=k].join("/");
-                    path = path.child(icon("chevron-right", 10., Theme::text_caption()))
-                        .child(caption(("search-tag-up", k).into(), part.to_string(), k + 1 < parts.len(), to));
-                }
-            }
-        }
-        Some(div().flex_none().h(px(36.)).px(px(12.)).flex().items_center().gap(px(10.)).child(path).child(chips))
-    }
-
-    pub(crate) fn render_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.search_open {
-            return None;
-        }
-        if theme::compact(f32::from(window.viewport_size().width)) { return Some(self.render_search_page(window, cx)); }
-        let q = self.search_query(cx);
-        let o = self.search_options();
-        let has_text = !self.search.read(cx).text.is_empty();
-        let results = self.search_items(&q);
-        // over the list, not scrolling with it (the rows' heights and positions stay the list's own)
-        let tags = self.search_tag_section(cx).map(|d| d.border_b_1().border_color(Theme::line_divider()));
-        let vh = f32::from(window.viewport_size().height);
-        let dialog_h = 630f32.min(vh - 120.).max(200.);
-        // Room for 搜索范围's track (#744) when there is a choice of folders.
-        let footer_h = if self.search_scopes().is_some() { 44. } else { 36. };
-
-        let input = div()
-            .flex_none()
-            .h(px(46.))
-            .pl(px(12.))
-            .pr(px(8.))
-            .flex()
-            .items_center()
-            .child(
-                // The glyph's ink fills 14.6 of the 16px box; Lucide's fills 20/24.
-                div()
-                    .relative()
-                    .flex_none()
-                    .size(px(16.))
-                    .ml(px(4.))
-                    .mr(px(10.))
-                    .child(icon("search", 17.5, Theme::icon_muted()).absolute().top(px(-0.75)).left(px(-0.75))),
-            )
-            .child(div().flex_1().min_w_0().pl(px(2.)).flex().child(self.search.clone()))
-            .when(has_text, |d| {
-                d.child(Button::ghost("search-clear").icon("search-clear").sized(ButtonSize::Xs).ml(px(8.)).on_click(cx.listener(
-                    |w, _, window, cx| {
-                        w.search.update(cx, |s, cx| s.set_text("", cx));
-                        window.focus(&w.search.focus_handle(cx), cx);
-                        w.search_sel = Some(0);
-                        w.search_scroll.set_offset(point(px(0.), px(0.)));
-                        cx.notify();
-                    },
-                )))
-            })
-            // Aa / ab / T: 区分大小写, 全词匹配, 只搜标题 — styled as 文档内查找's `.*`.
-            .child(div().flex_none().ml(px(8.)).flex().items_center().gap(px(2.))
-                .child(option_toggle("search-case", "Aa", false, o.case, crate::settings::tr("区分大小写", "Match case"))
-                    .on_click(cx.listener(|w, _, window, cx| w.toggle_search_option(|o| o.case = !o.case, window, cx))))
-                .child(option_toggle("search-word", "ab", true, o.word, crate::settings::tr("全词匹配", "Match whole word"))
-                    .on_click(cx.listener(|w, _, window, cx| w.toggle_search_option(|o| o.word = !o.word, window, cx))))
-                .child(option_toggle("search-title", "T", false, o.title_only, crate::settings::tr("只搜标题", "Titles only"))
-                    .on_click(cx.listener(|w, _, window, cx| w.toggle_search_option(|o| o.title_only = !o.title_only, window, cx)))));
-
-        let mut list = div()
-            .id("search-results")
-            .flex_1()
-            .min_h_0()
-            .pt(px(4.))
-            .px(px(6.))
-            .flex()
-            .flex_col()
-            .overflow_y_scroll()
-            .track_scroll(&self.search_scroll);
-        // the rows keep 6 from the side: while the list scrolls, the scrollbar's lane beside them
-        list = self.folder_page.search_scrollbar.make_room(list, 6.);
-        if q.is_empty() && !results.is_empty() {
-            list = list.child(
-                div()
-                    .flex_none()
-                    .h(px(36.))
-                    .pt(px(2.))
-                    .px(px(12.))
-                    .flex()
-                    .items_center()
-                    .text_size(px(12.))
-                    .line_height(px(18.))
-                    .text_color(Theme::text_caption())
-                    .child(crate::settings::tr("最近浏览", "Recently viewed")),
-            );
-        }
-        if results.is_empty() && !q.is_empty() {
-            list = list.child(
-                div()
-                    .flex_none()
-                    .m(px(8.))
-                    .px(px(10.))
-                    .text_size(px(12.))
-                    .line_height(px(18.))
-                    .text_color(Theme::text_caption())
-                    .child(crate::settings::text("没有找到匹配的结果，尝试其他关键词进行搜索")),
-            );
-        }
-        if q.is_empty() {
-            for (ix, &(i, _)) in results.iter().enumerate() {
-                list = list.child(self.search_row(i, ix, &q, window, cx).into_any_element());
-            }
-        } else {
-            // Hits can number thousands: rows away from the view and the
-            // selection (which a keyboard move scrolls to this frame) are
-            // spacers of the row's height, so the scrollbar and scroll
-            // positions stay the same.
-            let heights = self.search_heights(&q, window);
-            let view = dialog_h - 46. - 1. - footer_h;
-            let top = -f32::from(self.search_scroll.offset().y);
-            let (mut y, mut sel) = (4., None);
-            if let Some(s) = self.search_sel.filter(|&s| s < heights.len()) {
-                let (y0, y1) = (4. + heights[..s].iter().sum::<f32>(), 4. + heights[..=s].iter().sum::<f32>());
-                // Off screen, it is scrolled to the top or bottom edge.
-                if y0 < top || y1 > top + view { sel = Some((y0 - view, y1 + view)) }
-            }
-            for (ix, (&(i, at), &h)) in results.iter().zip(&heights).enumerate() {
-                let near = |(a, b): (f32, f32)| y + h > a && y < b;
-                list = if near((top - 100., top + view + 100.)) || sel.is_some_and(near) {
-                    match at {
-                        Some(at) => list.child(self.search_more_row(i, at, ix, &q, cx).into_any_element()),
-                        None => list.child(self.search_row(i, ix, &q, window, cx).into_any_element()),
-                    }
-                } else {
-                    list.child(div().flex_none().h(px(h)).into_any_element())
-                };
-                y += h;
-            }
-        }
-
-        let footer = div()
-            .flex_none()
-            .h(px(footer_h))
-            .pl(px(14.))
-            .pr(px(8.))
-            .flex()
-            .items_center()
-            // GPUI clips children to the dialog's rect, not its rounded corners.
-            .rounded_b(px(crate::design::geo().dialog_r))
-            .border_t_1()
-            .border_color(Theme::line_divider())
-            .bg(Theme::bg_overlay())
-            .text_size(px(12.))
-            .line_height(px(18.))
-            .text_color(Theme::text_caption())
-            .whitespace_nowrap()
-            .overflow_hidden()
-            .child(div().flex_1().min_w_0().overflow_hidden().child(ui_text(crate::settings::tr("支持 ↑↓ 键选择、Enter 键打开", "Use ↑↓ to select, Enter to open"))))
-            // 搜索范围 (#744): every top-level folder, or the one in front; with one there is no choice.
-            .children(self.search_scopes().map(|name| {
-                let here = o.here;
-                Segmented::new("search-scope").flex_none()
-                    .child(Segment::new(("search-scope", 0usize), crate::settings::tr("全部文件夹", "All folders")).selected(!here)
-                        .on_click(cx.listener(|w, _, window, cx| if w.search_options().here { w.toggle_search_option(|o| o.here = false, window, cx) })))
-                    .child(Segment::new(("search-scope", 1usize), name).selected(here)
-                        .on_click(cx.listener(|w, _, window, cx| if !w.search_options().here { w.toggle_search_option(|o| o.here = true, window, cx) })))
-            }));
-
-        // The dialog's shell only: the input row, list and footer run edge to edge.
-        let modal = Dialog::new("search-dialog")
-            .w(px(540.))
-            .h(px(dialog_h))
-            .p_0()
-            .gap_0()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(input)
-            .child(Separator::new())
-            .children(tags)
-            // The thumb sits in the list's right padding (`make_room`), over no row.
-            .child(div().flex_1().min_h_0().relative().flex().flex_col().child(list).child(self.folder_page.search_scrollbar.render(&self.search_scroll)))
-            .child(footer);
-
-        Some(
-            deferred(
-                scrim()
-                    .id("search-mask")
-                    .on_mouse_down(MouseButton::Left, cx.listener(|w, _, window, cx| w.close_search(window, cx)))
-                    .child(modal),
-            )
-            .with_priority(3)
-            .into_any_element(),
-        )
-    }
-}
-
-impl Workspace {
-    /// A phone's search (`theme::compact`), as iOS searches: a page over the
-    /// whole window, the field at the top with 取消 beside it, and the results
-    /// below, each its title and one line (the hit in the text, or when it
-    /// was modified). No keyboard hints, no selection: a row is tapped.
-    fn render_search_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let size = window.viewport_size();
-        let insets = window.insets();
-        let (vw, vh) = (f32::from(size.width), f32::from(size.height));
-        let (top, bottom, keyboard) = (f32::from(insets.safe_area.top), f32::from(insets.safe_area.bottom), f32::from(insets.ime.bottom));
-        let (q, o) = (self.search_query(cx), self.search_options());
-        let has_text = !self.search.read(cx).text.is_empty();
-        // Thousands of hits read no better on a phone; the first ones are what is looked at.
-        let results: Vec<usize> = self.search_rows(&q).into_iter().take(PHONE_ROWS).collect();
-        let field = div()
-            .flex_1().min_w_0().h(px(36.)).px(px(10.)).flex().items_center().gap(px(6.))
-            .rounded(px(10.)).bg(crate::design::color::muted())
-            .child(icon("search", 16., Theme::text_caption()).flex_none())
-            .child(div().flex_1().min_w_0().flex().child(self.search.clone()))
-            .when(has_text, |d| d.child(Button::ghost("search-clear").icon("search-clear").sized(ButtonSize::Xs).on_click(cx.listener(|w, _, window, cx| {
-                w.search.update(cx, |s, cx| s.set_text("", cx));
-                window.focus(&w.search.focus_handle(cx), cx);
-                w.search_scroll.set_offset(point(px(0.), px(0.)));
-                cx.notify();
-            }))));
-        let cancel = div().id("search-cancel").flex_none().h(px(36.)).pl(px(12.)).flex().items_center().cursor_pointer()
-            .text_size(px(16.)).text_color(crate::design::color::foreground()).child(crate::settings::text("取消"))
-            .on_click(cx.listener(|w, _, window, cx| w.close_search(window, cx)));
-        let mut list = div().id("search-results").flex_1().min_h_0().flex().flex_col().overflow_y_scroll().track_scroll(&self.search_scroll).pb(px(if keyboard > 0. { 8. } else { bottom }));
-        if q.is_empty() && !results.is_empty() {
-            list = list.child(div().flex_none().px(px(16.)).pt(px(12.)).pb(px(4.)).text_size(px(13.)).text_color(Theme::text_caption()).child(crate::settings::tr("最近浏览", "Recently viewed")));
-        }
-        if results.is_empty() && !q.is_empty() {
-            list = list.child(div().flex_none().px(px(16.)).pt(px(16.)).text_size(px(14.)).line_height(px(20.)).text_color(Theme::text_caption()).child(crate::settings::text("没有找到匹配的结果，尝试其他关键词进行搜索")));
-        }
-        for (ix, &i) in results.iter().enumerate() {
-            let e = &self.entries[i];
-            let title = display_title(&e.title);
-            let title_hit = find_ci(&title, &q);
-            let line = (!q.is_empty()).then(|| snippet(&e.body, &q, o)).flatten().map(|(t, _)| t)
-                // As `extra_line`: the folders it is in (a top-level folder: nothing).
-                .unwrap_or_else(|| crate::entries::path_line(&self.entries.folder_path(&e.id)));
-            list = list.child(div().id(("search-hit", ix)).flex_none().h(px(PHONE_ROW_H)).pl(px(16.)).flex().items_center().gap(px(12.)).cursor_pointer()
-                .on_click(cx.listener(move |w, _, window, cx| w.pick_search(ix, window, cx)))
-                .child(entry_icon(e))
-                .child(div().flex_1().min_w_0().h_full().pr(px(16.)).flex().flex_col().justify_center().border_b_1().border_color(Theme::line_divider())
-                    .child(div().text_size(px(16.)).line_height(px(22.)).text_color(Theme::text()).overflow_hidden().whitespace_nowrap().text_ellipsis()
-                        .child(ui_text(title).hits(title_hit.into_iter().collect(), crate::design::color::foreground())))
-                    .when(!line.is_empty(), |d| d.child(div().text_size(px(13.)).line_height(px(18.)).text_color(Theme::text_caption()).overflow_hidden().whitespace_nowrap().text_ellipsis()
-                        .child(ui_text(line))))));
-        }
-        // To the window's bottom edge, behind the keyboard too (its round corners show the page).
-        let page = div().id("search-page").w(px(vw)).h(px(vh)).pt(px(top)).pb(px(keyboard)).flex().flex_col().bg(Theme::bg_body())
-            .font_family(theme::ui_family())
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().flex_none().px(px(16.)).py(px(8.)).flex().items_center().child(field).child(cancel))
-            .child(list);
-        deferred(anchored().position(point(px(0.), px(0.))).child(page)).with_priority(3).into_any_element()
-    }
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@
 use super::core::{self, Core, Pos, Selection, TITLE};
 use super::keymap as k;
 use super::menus::{self, SlashKind};
-use super::text::{LayoutCache, hit_test};
+use crate::rich_text::text::{LayoutCache, hit_test};
 use crate::docxml;
 use crate::theme;
 use crate::input::{TextField, TextFieldEvent, clamp_range, from16, live_marked, to16};
@@ -35,13 +35,16 @@ pub enum EditorEvent {
     Search(String),
     /// 展开目录 / 收起目录, remembered per document.
     Catalogue(bool),
-    /// A 子页面列表 item or an @文档 link was clicked.
-    OpenDoc(String),
-    OpenRelative(String),
+    /// A 子页面列表 item or an @文档 link was clicked, where the click asks (`OpenIn`).
+    OpenDoc(String, crate::shell::OpenIn),
+    /// A relative link or a `[[wiki link]]`, from this page's file.
+    OpenRelative(String, crate::shell::OpenIn),
+    /// A page's own link (复制链接) or a path, ⌘-clicked or from the link's menu.
+    FollowLink(String, crate::shell::OpenIn),
     /// An attachment Quiet edits itself (`local_files::opens_here`): in a window of its own.
     OpenFile(std::path::PathBuf),
     /// A 反向引用 line: that document, scrolled to its nth block.
-    OpenDocAt(String, usize),
+    OpenDocAt(String, usize, crate::shell::OpenIn),
     /// The reference list's close button.
     HideRefs,
     /// Switch to 阅读模式 (true) / 编辑模式 (false), e.g. "E" while reading.
@@ -63,7 +66,7 @@ pub enum EditorEvent {
     /// A note edited in a 数据库's record panel was saved: its row follows.
     NoteSaved(Box<crate::table::NoteSaved>),
     /// A pick on a cloud sync conflict bar: the record it settles and what to keep.
-    CloudPick(std::path::PathBuf, crate::cloud::Keep),
+    CloudPick(std::path::PathBuf, crate::editor::conflict_bar::Keep),
 }
 
 /// A child page shown by 子页面列表 blocks.
@@ -127,6 +130,8 @@ pub enum Menu {
     Add { block: BlockId, selected: usize },
     /// Right-click; `pos` is the page-local point the menu hangs from.
     Ctx { pos: Point<Pixels>, kind: CtxKind, sub: Option<CtxSub> },
+    /// Right-click on a link to a page (in the text, an @文档, a 反向引用 or 子文档 row): 在新标签页中打开….
+    OpenLink { pos: Point<Pixels>, to: super::link::LinkTo },
     /// Handle click.
     Block { block: BlockId, sub: Option<BlockSub> },
     /// Toolbar dropdowns.
@@ -265,7 +270,7 @@ pub struct Editor {
     pub pointer_hidden: bool,
     pub autoscroll: bool,
     /// 平滑光标: the caret on its way (caret_glide.rs).
-    pub(super) caret_glide: super::caret_glide::CaretGlide,
+    pub(super) caret_glide: crate::rich_text::caret_glide::CaretGlide,
     /// 打字机模式's glide toward the middle (丰富 motion): when the last step
     /// ran, where the page stood before it and for how many frames it hasn't
     /// moved (`apply_reveal`).
@@ -339,6 +344,9 @@ pub struct Editor {
     /// Where the outline floating over the text was drawn last frame (window coords): no block
     /// handle shows under it, and the pointer over it hovers no block.
     pub(super) cat_rect: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where the unpinned 展开目录 button was drawn last frame (window coords): hovering it hides
+    /// any overlapping block handle so the button is always clickable (#781).
+    pub(super) cat_pin_rect: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Headings folded in the catalogue only.
     pub(super) cat_collapsed: std::collections::HashSet<BlockId>,
     pub(super) cat_active: Option<BlockId>,
@@ -418,9 +426,9 @@ pub struct Editor {
     pub history_drawer: bool,
     /// Blocks this snapshot added or rewrote, tinted while 显示改动 is on.
     pub diff_marks: Option<std::collections::HashMap<BlockId, fdl_core::changes::Change>>,
-    /// Cloud sync's conflict bars over this document (`cloud::ui::conflict`), which show the other
+    /// Cloud sync's conflict bars over this document (`conflict_bar`), which show the other
     /// side, and where each sits as last placed (`cloud_place`).
-    pub cloud_bars: Vec<crate::cloud::ui::conflict::Bar>,
+    pub cloud_bars: Vec<crate::editor::conflict_bar::Bar>,
     pub cloud_open: std::collections::HashSet<usize>,
     pub(super) cloud_place: CloudPlace,
     /// The 文档信息 row under the title.
@@ -449,7 +457,7 @@ pub struct CloudPlace { pub key: Option<(u64, u64)>, pub at: rustc_hash::FxHashM
 
 impl Editor {
     /// New conflict bars for this document (none: they all go).
-    pub fn set_cloud_bars(&mut self, bars: Vec<crate::cloud::ui::conflict::Bar>, cx: &mut Context<Self>) {
+    pub fn set_cloud_bars(&mut self, bars: Vec<crate::editor::conflict_bar::Bar>, cx: &mut Context<Self>) {
         if bars == self.cloud_bars { return }
         self.cloud_bars = bars;
         self.cloud_open.clear();
@@ -489,9 +497,9 @@ impl Editor {
         for i in list {
             let bar = &self.cloud_bars[i];
             let record = bar.record.clone();
-            let pick = cx.listener(move |_: &mut Editor, keep: &crate::cloud::Keep, _, cx| cx.emit(EditorEvent::CloudPick(record.clone(), *keep)));
+            let pick = cx.listener(move |_: &mut Editor, keep: &crate::editor::conflict_bar::Keep, _, cx| cx.emit(EditorEvent::CloudPick(record.clone(), *keep)));
             let fold = cx.listener(move |e: &mut Editor, _: &(), _, cx| { if !e.cloud_open.remove(&i) { e.cloud_open.insert(i); } cx.notify(); });
-            col = col.child(crate::cloud::ui::conflict::bar_el(format!("cloud-bar-{}-{i}", cx.entity_id()), bar, self.cloud_open.contains(&i), can_edit,
+            col = col.child(crate::editor::conflict_bar::bar_el(format!("cloud-bar-{}-{i}", cx.entity_id()), bar, self.cloud_open.contains(&i), can_edit,
                 move |keep, window, cx| pick(&keep, window, cx), move |window, cx| fold(&(), window, cx)));
         }
         Some(col.into_any_element())
@@ -705,6 +713,7 @@ impl Editor {
             cat_rows: vec![],
             cat_list_top: Rc::default(),
             cat_rect: Rc::default(),
+            cat_pin_rect: Rc::default(),
             cat_collapsed: Default::default(),
             cat_active: None,
             cat_shown_active: None,
@@ -951,7 +960,7 @@ impl Editor {
     pub fn typewriter_changed(&mut self, cx: &mut Context<Self>) {
         self.glide = None;
         self.items_key = None;
-        if crate::settings::typewriter() && self.reveal.is_none() { self.autoscroll = true; }
+        if crate::prefs::typewriter() && self.reveal.is_none() { self.autoscroll = true; }
         cx.notify();
     }
 
@@ -1431,7 +1440,7 @@ impl Editor {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some(crate::settings::text("插入图片").into()),
+            prompt: Some(crate::l10n::text("插入图片").into()),
             // what a picture block takes (Android's picker then lists pictures only, not every file)
             extensions: Some(super::image::PICKABLE.iter().map(|e| SharedString::from(*e)).collect()),
         });
@@ -1483,7 +1492,7 @@ impl Editor {
     pub(super) fn selection_to_equation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.core.clear_block_sel();
         let Some(p) = self.core.selection_to_equation() else {
-            return self.toast_kind(crate::editor_ui::ToastKind::Info, crate::settings::text("只有同一段里的文字能转为公式"), cx);
+            return self.toast_kind(crate::editor_ui::ToastKind::Info, crate::l10n::text("只有同一段里的文字能转为公式"), cx);
         };
         self.changed(window, cx);
         self.open_equation_editor(p, window, cx);
@@ -1498,7 +1507,7 @@ impl Editor {
         });
         self.core.clear_block_sel();
         self.core.break_coalescing();
-        self.core.sel = Selection { anchor: p, head: Pos::new(p.block, p.offset + core::EQUATION.len()) };
+        self.core.sel = Selection { anchor: p, head: Pos::new(p.block, p.offset + crate::model::EQUATION.len()) };
         self.dragging = false;
         self.menu = Some(Menu::Equation { block: p.block, offset: p.offset });
         self.focus_equation_field(8, window, cx);
@@ -1521,7 +1530,7 @@ impl Editor {
     fn close_equation_editor(&mut self, after: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Menu::Equation { block, offset }) = self.menu.take() else { return };
         self.core.break_coalescing();
-        let o = if after { offset + core::EQUATION.len() } else { offset };
+        let o = if after { offset + crate::model::EQUATION.len() } else { offset };
         self.core.sel = Selection::caret(Pos::new(block, o));
         window.focus(&self.focus, cx);
         self.restart_blink(window, cx);
@@ -1572,7 +1581,7 @@ impl Editor {
     pub fn apply_color(&mut self, text: Option<Option<ColorName>>, bg: Option<Option<ColorName>>, window: &mut Window, cx: &mut Context<Self>) {
         if self.markdown { return; }
         let name = |c: &Option<Option<ColorName>>| c.as_ref().map(|c| c.as_ref().map(|c| c.0.clone()));
-        crate::settings::remember_last_colors(name(&text), name(&bg));
+        crate::prefs::remember_last_colors(name(&text), name(&bg));
         let (t, b) = (&text, &bg);
         let f = move |m: &mut Marks| {
             if let Some(t) = t {
@@ -1753,7 +1762,7 @@ impl Editor {
         let rtl = self.core.text_of(s.head.block).is_some_and(|t| {
             let o = s.head.offset.min(t.text.len());
             let start = t.text[..o].rfind('\n').map_or(0, |i| i + 1);
-            super::bidi::rtl_line(t.text[start..].split('\n').next().unwrap_or(""))
+            crate::bidi::rtl_line(t.text[start..].split('\n').next().unwrap_or(""))
         });
         let right = right != rtl;
         if !extend && !s.is_collapsed() {
@@ -2241,7 +2250,7 @@ impl Editor {
         if self.core.in_block_mode() {
             self.core.delete_selected_blocks();
         } else {
-            self.core.backspace_to_title = crate::settings::prefs().backspace_to_title;
+            self.core.backspace_to_title = crate::prefs::prefs().backspace_to_title;
             self.core.delete_word_back();
         }
         self.changed(window, cx);
@@ -2286,7 +2295,7 @@ impl Editor {
         if self.core.in_block_mode() {
             self.core.delete_selected_blocks();
         } else {
-            self.core.backspace_to_title = crate::settings::prefs().backspace_to_title;
+            self.core.backspace_to_title = crate::prefs::prefs().backspace_to_title;
             self.core.delete_to_start();
         }
         self.changed(window, cx);
@@ -2358,9 +2367,9 @@ impl Editor {
             let msg = crate::localized_count!(n, "已为 {} 段正文添加首行缩进", "Indented {} paragraph", "Indented {} paragraphs", n);
             self.toast_kind(crate::editor_ui::ToastKind::Success, &msg, cx);
         } else if self.core.para_indent_count() > 0 {
-            self.toast_kind(crate::editor_ui::ToastKind::Info, crate::settings::tr("所有正文段落已有首行缩进", "All paragraphs are already indented"), cx);
+            self.toast_kind(crate::editor_ui::ToastKind::Info, crate::l10n::tr("所有正文段落已有首行缩进", "All paragraphs are already indented"), cx);
         } else {
-            self.toast_kind(crate::editor_ui::ToastKind::Info, crate::settings::tr("文档中没有可缩进的正文段落", "No paragraphs to indent in this document"), cx);
+            self.toast_kind(crate::editor_ui::ToastKind::Info, crate::l10n::tr("文档中没有可缩进的正文段落", "No paragraphs to indent in this document"), cx);
         }
     }
 
@@ -2518,7 +2527,7 @@ impl Editor {
         let blocks = if cells { self.core.selected_cells_content() } else if whole { self.core.doc.blocks.clone() } else { self.core.selected_blocks_content() };
         // A Markdown file's title is its file name, not a line in it.
         let title = (whole && !self.markdown).then(|| self.core.doc.title.plain_text());
-        let text = crate::markdown::clipboard(title.as_deref(), &blocks, &crate::store::Store::active_dir());
+        let text = crate::markdown::clipboard(title.as_deref(), &blocks, &crate::store::Store::active_dir(), Some(fdl_core::table::block_markdown));
         cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
 
@@ -2533,7 +2542,7 @@ impl Editor {
     fn on_space_cjk(&mut self, _: &k::SpaceCjk, window: &mut Window, cx: &mut Context<Self>) {
         if !self.guard(window, cx) || self.read_only { return; }
         let n = self.core.space_document();
-        if n == 0 { return self.toast_kind(crate::editor_ui::ToastKind::Info, crate::settings::tr("空格都已加好", "Spacing is already right"), cx); }
+        if n == 0 { return self.toast_kind(crate::editor_ui::ToastKind::Info, crate::l10n::tr("空格都已加好", "Spacing is already right"), cx); }
         self.toast_kind(crate::editor_ui::ToastKind::Success, &crate::localized_count!(n, "已加 {} 个空格", "Added {} space", "Added {} spaces", n), cx);
         self.changed_preserving_viewport(window, cx);
     }
@@ -2543,7 +2552,7 @@ impl Editor {
     fn format_json(&mut self, format: JsonFormat, window: &mut Window, cx: &mut Context<Self>) {
         if !self.guard(window, cx) || self.read_only || self.marked.is_some() { return; }
         use crate::editor_ui::ToastKind;
-        use crate::settings::tr;
+        use crate::l10n::tr;
         let whole = self.core.sel.is_collapsed();
         match self.core.format_json_selection(format) {
             // A whole block isn't left selected (that would raise the text toolbar): the caret at its start.
@@ -2593,7 +2602,7 @@ impl Editor {
     /// images win over their text fallback; plain text is read as Markdown.
     /// 设置 › 编辑 › 粘贴其他应用的内容 › 只保留文字: other apps' text pastes as ⌘⇧V's.
     fn on_paste(&mut self, _: &k::Paste, window: &mut Window, cx: &mut Context<Self>) {
-        self.paste_with(false, crate::settings::prefs().paste_plain, window, cx);
+        self.paste_with(false, crate::prefs::prefs().paste_plain, window, cx);
     }
 
     /// ⌘⇧V 粘贴为纯文本: the characters as they are, no Markdown parsing.
@@ -2847,7 +2856,7 @@ impl Editor {
 
     /// 我的配色's nth (⌃⌥1…8): both its colours, a half it leaves out cleared.
     pub fn apply_color_preset(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(c) = crate::settings::prefs().color_presets.get(i).cloned() else { return };
+        let Some(c) = crate::prefs::prefs().color_presets.get(i).cloned() else { return };
         self.apply_color(Some(c.text.map(ColorName)), Some(c.bg.map(ColorName)), window, cx);
     }
 
@@ -3139,6 +3148,7 @@ impl Editor {
         self.hide_link_card(cx);
         self.link_ui.target = None;
         self.link_ui.click = None;
+        self.link_ui.click_in = crate::shell::OpenIn::click(&ev.modifiers, cx);
         self.btn_press_reset();
         self.gap_press = None;
         self.marquee = None;
@@ -3230,6 +3240,11 @@ impl Editor {
         self.marked = None;
         self.hide_link_card(cx);
         self.cm.ctx_thread = None;
+        // a link to a page: where to open it (Obsidian's link menu)
+        if let Some(to) = self.link_to_at(ev.position) {
+            self.menu = Some(Menu::OpenLink { pos: self.rel(ev.position), to });
+            return cx.notify();
+        }
         if self.read_only {
             // Nothing to change, but what is selected can still be copied.
             let Some((pos, _)) = self.pos_at(ev.position) else { return cx.notify() };
@@ -3288,7 +3303,7 @@ impl Editor {
                 // there, it is dragged as its handle would be: up or down the page, or to the side
                 // of another picture for a row (as Photos lifts a picture under a long press).
                 if crate::design::touch() && !self.read_only && matches!(self.core.kind_of(pos.block), Some(BlockKind::Image { .. })) {
-                    crate::phone::haptic(crate::phone::Haptic::Medium);
+                    crate::platform::haptic(crate::platform::Haptic::Medium);
                     window.focus(&self.focus, cx);
                     self.core.clear_block_sel();
                     self.set_caret(Pos::new(pos.block, 0), false);
@@ -3303,7 +3318,7 @@ impl Editor {
                 // A word with a wavy line: selected, its corrections over the menu, as a right click
                 // does (拼写和语法's 长按 on a phone).
                 if !self.read_only && self.spell_right_click(pos, self.rel(ev.position), window, cx) {
-                    crate::phone::haptic(crate::phone::Haptic::Medium);
+                    crate::platform::haptic(crate::platform::Haptic::Medium);
                     window.focus(&self.focus, cx);
                     self.touch.menu = false;
                     window.prevent_default();
@@ -3340,7 +3355,7 @@ impl Editor {
                 self.toolbar_hidden = false;
                 self.long_press = true;
                 self.long_word = Some((Pos::new(pos.block, r.start), Pos::new(pos.block, r.end)));
-                crate::phone::haptic(crate::phone::Haptic::Medium);
+                crate::platform::haptic(crate::platform::Haptic::Medium);
                 window.prevent_default();
                 cx.stop_propagation();
                 self.restart_blink(window, cx);
@@ -3551,8 +3566,9 @@ impl Editor {
         if ev.pressed_button.is_some() || matches!(self.menu, Some(Menu::Block { .. }) | Some(Menu::Add { .. })) {
             return;
         }
-        // Over the floating outline: no block under it is hovered (its handle would sit on the panel).
-        if self.cat_rect.get().is_some_and(|r| r.contains(&p)) {
+        // Over the floating outline or the 展开目录 button (#781): no block under it is hovered so
+        // the deferred block handle never sits on top of the outline panel or toggle button.
+        if self.cat_rect.get().is_some_and(|r| r.contains(&p)) || self.cat_pin_rect.get().is_some_and(|r| r.dilate(px(2.)).contains(&p)) {
             if self.hover.take().is_some() { cx.notify(); }
             return;
         }
@@ -3572,6 +3588,10 @@ impl Editor {
         let Some(id) = self.hover else { return };
         if self.dragging || self.block_drag.is_some() || matches!(self.menu, Some(Menu::Block { .. }) | Some(Menu::Add { .. })) {
             return;
+        }
+        if self.cat_pin_rect.get().is_some_and(|r| r.dilate(px(2.)).contains(&p)) {
+            self.hover = None;
+            return cx.notify();
         }
         let near = self.block_bounds.borrow().get(&id).is_some_and(|b| {
             Bounds::from_corners(point(b.left() - px(62.), b.top() - px(12.)), point(b.right(), b.bottom() + px(12.))).contains(&p)
@@ -3768,7 +3788,7 @@ impl Editor {
         }
         self.core.insert_text(&s);
         self.vim.note_inserted_text(&s);
-        if crate::settings::prefs().cjk_spacing { self.core.space_typed(s.len()); }
+        if crate::prefs::prefs().cjk_spacing { self.core.space_typed(s.len()); }
         self.core.smart_typed(&s);
         self.core.calc_typed(&s);
         self.core.pair_typed(&s);
@@ -3791,7 +3811,7 @@ impl Editor {
 
     /// 设置 › 编辑's typing options, for the `Core` to type with.
     pub(super) fn sync_typing(&mut self) {
-        let p = crate::settings::prefs();
+        let p = crate::prefs::prefs();
         self.core.backspace_to_title = p.backspace_to_title;
         self.core.typing = fdl_core::editor::core::Typing {
             md_shortcuts: p.md_shortcuts,
@@ -4051,7 +4071,7 @@ fn clamp_marquee_box(from: Point<Pixels>, at: Point<Pixels>, view: Bounds<Pixels
 
 /// The (text colour, highlight) last applied in any note.
 pub(crate) fn last_color() -> (Option<ColorName>, Option<ColorName>) {
-    let (t, b) = crate::settings::last_colors();
+    let (t, b) = crate::prefs::last_colors();
     (t.map(ColorName), b.map(ColorName))
 }
 

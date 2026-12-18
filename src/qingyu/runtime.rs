@@ -5,7 +5,7 @@
 
 use super::{AccountHttp, BoundFolder, DeviceCode, DeviceLinkFailure, QingYu, SyncBackend, SyncPhase, View, account_api};
 use crate::design::{toast, Toast, ToastTone};
-use crate::settings::{diagnostic, tr};
+use crate::l10n::{diagnostic, tr};
 use fdl_core::remote::qingyu::api::{
     now_secs, ApiClient, ApiError, DeviceLink, Profile, Tokens, API_ORIGIN,
 };
@@ -117,7 +117,7 @@ impl SavedSecrets {
 
 fn home_dir() -> PathBuf {
     if cfg!(mobile) || std::env::var_os("QUIET_MD_HOME").is_some() {
-        return fdl_core::store::local_data_dir().join("qingyu");
+        return fdl_core::app_dirs::local_data_dir().join("qingyu");
     }
     let base = dirs::data_local_dir()
         .or_else(dirs::config_dir)
@@ -662,7 +662,7 @@ pub fn sync_log(view: &View) -> String {
 fn quit(cx: &App) {
     if !cx.has_global::<Runtime>() { return; }
     let (tx, rx) = channel();
-    if cx.global::<Runtime>().tx.send(Cmd::Quit(tx)).is_ok() && !crate::update::restarting() {
+    if cx.global::<Runtime>().tx.send(Cmd::Quit(tx)).is_ok() && !crate::platform::restarting() {
         let _ = rx.recv_timeout(QUIT_WAIT);
     }
 }
@@ -1466,7 +1466,7 @@ impl Worker {
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop_thread = stop.clone();
         let tx = cmd_tx.clone();
-        let device_id = fdl_core::store::device().id;
+        let device_id = fdl_core::device::device().id;
         let _ = std::thread::Builder::new()
             .name("qingyu-live".into())
             .spawn(move || run_live_loop(api, device_id, tx, stop_thread));
@@ -1547,7 +1547,7 @@ impl Worker {
     }
 
     fn handle_quit(&mut self, done: Sender<()>) {
-        if crate::update::restarting() { let _ = done.send(()); return; }
+        if crate::platform::restarting() { let _ = done.send(()); return; }
         for ((account, source), job) in std::mem::take(&mut self.share_updates) {
             if job.due <= Instant::now() + SAVE_SYNC_DEBOUNCE && self.view.profile.as_ref().is_some_and(|p| p.id == account) {
                 let _ = self.run_share(&account, &source, share::Action::Sync(job.note), &job.control);
@@ -1717,7 +1717,7 @@ impl Worker {
                 ));
                 if self.active() == Some(Backend::Official) && let Some(ref api) = self.api {
                     if report.published {
-                        match api.sync_poke(&fdl_core::store::device().id) {
+                        match api.sync_poke(&fdl_core::device::device().id) {
                             Ok(n) => crate::logging::write(&format!("qingyu sync: poke notified={n}")),
                             Err(e) => crate::logging::write(&format!("qingyu sync: poke err={e}")),
                         }
@@ -1950,7 +1950,7 @@ fn worker_loop(rx: Receiver<Cmd>, cmd_tx: Sender<Cmd>, tx: Sender<Update>, initi
             Ok(Cmd::Login { email, password, window }) => w.handle_login(window, false, |api| api.login(&email, &password)),
             Ok(Cmd::LinkDevice) => w.handle_device_link(),
             #[cfg(mobile)]
-            Ok(Cmd::RedeemLink { code, window }) => w.handle_login(window, true, |api| api.redeem_device_link(&code, &fdl_core::store::device().name)),
+            Ok(Cmd::RedeemLink { code, window }) => w.handle_login(window, true, |api| api.redeem_device_link(&code, &fdl_core::device::device().name)),
             Ok(Cmd::ConnectS3(config)) => w.handle_connect_s3(config),
             Ok(Cmd::Activate(backend)) => w.handle_activate(backend),
             Ok(Cmd::DisconnectS3 { window }) => w.handle_disconnect_s3(window),

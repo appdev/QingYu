@@ -7,29 +7,8 @@ use std::path::Path;
 // The interface's other languages (src/l10n/): compiled in everywhere but the web, where each is a
 // file of its own beside the page, fetched for the language in use (src/l10n.rs `load`).
 #[allow(dead_code)]
-#[path = "src/l10n/zh_tw.rs"]
-mod zh_tw;
-#[allow(dead_code)]
-#[path = "src/l10n/ja.rs"]
-mod ja;
-#[allow(dead_code)]
-#[path = "src/l10n/ko.rs"]
-mod ko;
-#[allow(dead_code)]
-#[path = "src/l10n/fr.rs"]
-mod fr;
-#[allow(dead_code)]
-#[path = "src/l10n/es.rs"]
-mod es;
-#[allow(dead_code)]
-#[path = "src/l10n/ar.rs"]
-mod ar;
-#[allow(dead_code)]
-#[path = "src/l10n/tr.rs"]
-mod tr;
-#[allow(dead_code)]
-#[path = "src/l10n/vi.rs"]
-mod vi;
+#[path = "src/l10n/strings/mod.rs"]
+mod strings;
 
 fn main() {
     // `cfg(mobile)`: a phone or tablet build (iOS, Android), for what both have in common.
@@ -69,7 +48,7 @@ fn main() {
     if web { guides_bundle(words, &pictures); }
     embed("assets", "assets.rs", &skip, late, pictures);
     println!("cargo:rerun-if-changed=src/l10n");
-    if web { languages(&[("zh-TW", zh_tw::STRINGS), ("ja", ja::STRINGS), ("ko", ko::STRINGS), ("fr", fr::STRINGS), ("es", es::STRINGS), ("ar", ar::STRINGS), ("tr", tr::STRINGS), ("vi", vi::STRINGS)]); }
+    if web { let lists: Vec<(&str, Vec<(&str, &str)>)> = strings::LANGS.iter().enumerate().map(|(i, code)| (*code, strings::of(i).collect())).collect(); languages(&lists.iter().map(|(c, l)| (*c, l.as_slice())).collect::<Vec<_>>()); }
     // rc.exe comes with the MSVC toolchain; the windows-gnu target is only type-checked (CI's quick job), never shipped.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") { windows_resources(); }
 }

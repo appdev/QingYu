@@ -15,8 +15,9 @@ use crate::design::{color, Avatar, Button, ButtonSize, MenuItem, Popover};
 use crate::editor_ui::ToastKind;
 use crate::input::{TextField, TextFieldEvent};
 use crate::model::*;
-use crate::settings::tr;
-use fdl_core::comments::{self, Reply, Span, Thread};
+use crate::l10n::tr;
+use fdl_core::model::{Reply, Thread};
+use fdl_core::comments::{self, Span};
 use crate::editor_ui::TipExt;
 use gpui::{prelude::FluentBuilder, *};
 use std::ops::Range;
@@ -171,7 +172,7 @@ pub struct Draft {
 impl CommentUi {
     pub fn new(window: &mut Window, cx: &mut Context<Editor>) -> (Self, Vec<Subscription>) {
         let field = |hint: &'static str, cx: &mut Context<Editor>| cx.new(|cx| {
-            let mut f = TextField::new(crate::settings::text(hint), cx);
+            let mut f = TextField::new(crate::l10n::text(hint), cx);
             f.wrap = true;
             f.shift_newline = true;
             f.size = 14.;
@@ -220,14 +221,14 @@ impl CommentUi {
 
 /// A document's title now (renamed since it was linked), from the library's list.
 fn doc_title(id: &str) -> Option<String> {
-    super::text::DOC_TITLES.with(|t| t.borrow().get(id).map(|(t, _)| crate::settings::display_title(t)))
+    crate::rich_text::text::DOC_TITLES.with(|t| t.borrow().get(id).map(|(t, _)| crate::l10n::display_title(t)))
 }
 
 /// When a reply was written, as 搜索's results say it: 刚刚, N 分钟前, 今天 14:05, 12月6日 14:05, 2025年12月6日.
 pub fn when(ms: u64) -> String { crate::ui::format_visit(ms / 1000) }
 
 /// 设置 › 编辑 › 评论栏 需要时打开: the pane folded until the top bar's 评论 opens it.
-pub fn on_demand() -> bool { crate::settings::prefs().comment_pane == "demand" }
+pub fn on_demand() -> bool { crate::prefs::prefs().comment_pane == "demand" }
 
 /// Who writes from this computer: 设置 › 通用 › 你的资料.
 pub fn author() -> String { crate::profile::name() }
@@ -711,7 +712,7 @@ impl Editor {
         div().absolute().top_0().left_0().right_0().h(px(HEAD)).pl(px(PAD)).pr(px(PAD - 4.)).flex().items_center()
             .bg(pane_ground())
             .child(div().flex_1().text_size(px(14.)).font_weight(FontWeight::MEDIUM).text_color(color::foreground())
-                .child(if matches!(crate::settings::lang(), crate::settings::Lang::Zh | crate::settings::Lang::ZhTw) { format!("评论（{n}）") } else { format!("{} ({n})", tr("评论", "Comments")) }))
+                .child(if matches!(crate::l10n::lang(), crate::l10n::Lang::Zh | crate::l10n::Lang::ZhTw) { format!("评论（{n}）") } else { format!("{} ({n})", tr("评论", "Comments")) }))
             .child(icon_btn("cm-fold", "chevrons-right", 0.).el().children(crate::devtools::anchor_probe("cm-fold")).tip(tr("收起评论", "Hide comments"), None)
                 .on_click(cx.listener(|e, _, _, cx| { e.cm.hidden = true; e.cm.active = None; e.cm.hover = None; e.cm.menu = None; e.cm.reacting = None; cx.notify() })))
     }
@@ -799,7 +800,7 @@ impl Editor {
     fn sheet_head(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let n = self.open_comments();
         div().flex().items_center().justify_between().px(px(4.))
-            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(if matches!(crate::settings::lang(), crate::settings::Lang::Zh | crate::settings::Lang::ZhTw) { format!("评论（{n}）") } else { format!("{} ({n})", tr("评论", "Comments")) }))
+            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(if matches!(crate::l10n::lang(), crate::l10n::Lang::Zh | crate::l10n::Lang::ZhTw) { format!("评论（{n}）") } else { format!("{} ({n})", tr("评论", "Comments")) }))
             .child(Button::ghost("cm-sheet-close").sized(ButtonSize::Xs).icon("x")
                 .on_click(cx.listener(|e, _, _, cx| { e.cm.sheet = false; e.cm.active = None; cx.notify() })))
     }
@@ -880,7 +881,7 @@ impl Editor {
         if t.moved { return }
         // a click, not a drag: nothing selected; on a link, it opens
         self.cm.text_sel = None;
-        if let Some((_, d)) = links.iter().find(|(r, _)| r.contains(&ix)) { cx.emit(super::view::EditorEvent::OpenDoc(d.clone())) }
+        if let Some((_, d)) = links.iter().find(|(r, _)| r.contains(&ix)) { cx.emit(super::view::EditorEvent::OpenDoc(d.clone(), crate::shell::OpenIn::Here)) }
         cx.notify();
     }
 
@@ -1354,7 +1355,7 @@ impl Editor {
     /// The picked document as `@title ` over what was typed; linked when the box is sent.
     fn pick_at(&mut self, d: super::links::DocRef, window: &mut Window, cx: &mut Context<Self>) {
         let Some(a) = self.cm.at.take() else { return };
-        let title = crate::settings::display_title(&d.title);
+        let title = crate::l10n::display_title(&d.title);
         let f = self.field_of(a.field);
         f.update(cx, |f, cx| {
             let caret = f.caret().max(a.start).min(f.text.len());
@@ -1458,12 +1459,12 @@ impl Editor {
         let mut p = Popover::new("cm-at").menu().w(px(280.)).fit(crate::design::room(pos, corner).min(AT_MAX_H))
             .on_mouse_down_out(cx.listener(|e, _, _, cx| { if e.cm.at.take().is_some() { cx.notify() } }));
         if docs.is_empty() {
-            p = p.child(div().p(px(12.)).text_size(px(13.)).text_color(color::muted_foreground()).child(crate::settings::text("没有匹配结果，换个关键词试试吧")));
+            p = p.child(div().p(px(12.)).text_size(px(13.)).text_color(color::muted_foreground()).child(crate::l10n::text("没有匹配结果，换个关键词试试吧")));
         }
         for (k, d) in docs.into_iter().take(8).enumerate() {
             let pick = d.clone();
             p = p.child(MenuItem::new(("cm-at", k)).selected(k == a.selected).leading(super::links::doc_avatar(&d, 16.))
-                .label(crate::settings::display_title(&d.title))
+                .label(crate::l10n::display_title(&d.title))
                 // as the page's @ panel: the folders it is in, not when it last changed (group report, 2026-12-12)
                 .when(!d.path.is_empty(), |m| m.description(d.path.clone()))
                 .on_mouse_move(cx.listener(move |e, _: &MouseMoveEvent, _, cx| { if let Some(a) = &mut e.cm.at && a.selected != k { a.selected = k; cx.notify() } }))
@@ -1539,7 +1540,7 @@ fn input_box(id: &'static str, f: &Entity<TextField>, focused: bool, cx: &App) -
     let b = div().id(id).min_h(px(REPLY_H)).px(px(10.)).py(px(4.)).flex().items_center().rounded(px(crate::design::R - 6.)).bg(color::field()).border_1()
                 // 飞书: typing, the edge takes the emphasis colour; ours is every field's focus ring (design::field)
         .map(|d| if focused { d.border_color(color::ring()).shadow(vec![crate::design::shadow::ring(color::focus_ring(), 3.)]) } else { d.border_color(color::input()) });
-    crate::gallery::text_in(f, b, cx)
+    crate::input::text_in(f, b, cx)
 }
 
 /// 取消 and 发送 (or 确认), at the right under a box.

@@ -2,8 +2,8 @@
 //! it, so 撤销 / 重做 are two stacks of op groups (`Doc`), and what was
 //! touched is noted in `Dirty` for the file writer (`sqlite::save`).
 
-use super::field;
-use super::model::*;
+use crate::table_model::field;
+use crate::table_model::*;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -40,7 +40,7 @@ pub enum BaseOp {
 }
 
 /// What changed since the file was last written.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Dirty {
     /// Tables whose columns, order or name changed (or that are new): rewritten whole.
     pub schema: HashSet<TableId>,
@@ -149,7 +149,7 @@ impl Table {
                 }
                 if ids.is_empty() { return vec![]; }
                 // new rows get keys; rows put back by undo kept theirs, which still fit
-                for id in super::order::repair(&mut self.records) { dirty.row(tid, id); }
+                for id in crate::table_model::order::repair(&mut self.records) { dirty.row(tid, id); }
                 vec![Op::RemoveRecords(ids)]
             }
             Op::RemoveRecords(ids) => {

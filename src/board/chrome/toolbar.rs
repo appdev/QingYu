@@ -21,7 +21,7 @@ use super::tip::ExTip;
 use crate::board::action::{BoardAction, Tool};
 use crate::design::toolbar::{TOOLBAR_H, TOOLBAR_PAD};
 use crate::design::{ButtonGroupSeparator, Toggle, ToggleGroup};
-use crate::settings::tr;
+use crate::l10n::tr;
 
 /// The main row, in upstream order.
 const MAIN: [Tool; 11] = [Tool::Hand, Tool::Selection, Tool::Rectangle, Tool::Diamond, Tool::Ellipse, Tool::Arrow, Tool::Line, Tool::FreeDraw, Tool::Text, Tool::StickyNote, Tool::Eraser];

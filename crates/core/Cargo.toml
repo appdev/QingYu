@@ -2,7 +2,7 @@
 # disk, import and export. No GPUI, so it builds and tests on its own.
 [package]
 name = "fdl_core"
-version = "0.2.5"
+version = "0.2.6"
 edition = "2024"
 description = "The document engine behind Quiet.md: model, DocxXML, editing core, library"
 license = "MIT"
@@ -15,6 +15,7 @@ authors = ["s1dashu"]
 default = ["mermaid"]
 mermaid = ["dep:pele-rs"]
 web-library = ["dep:rusqlite", "dep:sqlite-wasm-rs"]
+web-sqlite = ["dep:rusqlite", "dep:sqlite-wasm-rs"]
 
 [dependencies]
 fdl_document = { path = "../document" }
@@ -88,6 +89,7 @@ rusqlite = { version = "0.43", optional = true, features = ["serialize"] }
 sqlite-wasm-rs = { version = "0.6.3", optional = true, features = ["wasm-bindgen"] }
 uuid = { version = "1.28.0", features = ["v4", "js"] }
 js-sys = "0.3"
+getrandom = { version = "0.3", features = ["wasm_js"] }
 
 [lints]
 workspace = true

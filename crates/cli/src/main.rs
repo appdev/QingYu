@@ -48,7 +48,7 @@ pub struct Args {
     read: std::cell::RefCell<std::collections::HashSet<String>>,
 }
 
-const FLAGS: &[&str] = &["force", "json", "dry-run", "section", "no-heading", "recursive", "done", "undone", "markdown", "start", "end", "help", "version", "replace", "full", "any", "create-fields", "two-way", "single", "stats", "open", "trash", "seq-auto", "no-seq-auto", "relative", "all", "regex", "page", "solved", "paths", "exit", "png"];
+const FLAGS: &[&str] = &["force", "focus", "json", "dry-run", "section", "no-heading", "recursive", "done", "undone", "markdown", "start", "end", "help", "version", "replace", "full", "any", "create-fields", "two-way", "single", "stats", "open", "trash", "seq-auto", "no-seq-auto", "relative", "all", "regex", "page", "solved", "paths", "exit", "png"];
 
 pub fn parse(raw: Vec<String>) -> R<Args> {
     let a = parse_as(raw.clone(), false)?;
@@ -658,7 +658,7 @@ fn run(a: &mut Args, mut input: Input, out: &mut String) -> R<()> {
     if cmd == "new" && a.has("open") && !dry && let Some(path) = v.get("path").and_then(Value::as_str) {
         let mut s = Session::open(a.get("library"))?;
         let mut how = parse(vec![path.to_string()])?;
-        how.flags.extend(a.flags.iter().filter(|f| *f == "json").cloned());
+        how.flags.extend(a.flags.iter().filter(|f| *f == "json" || *f == "focus").cloned());
         app_control::open(&mut s, &how, out)?;
     }
     Ok(())

@@ -13,7 +13,7 @@
 //! doesn't, UTF-8 names (flag 0x0800, so Finder and Explorer read Chinese ones), ZIP64 when an
 //! entry or the whole passes 4 GB. No dependency of its own: `flate2` deflates and sums.
 
-use crate::store::DocKind;
+use crate::doc_kind::DocKind;
 use crate::vfs::{KindExt as _, PathExt as _};
 use anyhow::{Context as _, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -77,7 +77,7 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
 /// from `dir` up to `top` that is one (`.quiet/format.json`), and `top` (as `Store::library_tops`).
 fn tops(top: &Path, dir: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = dir.ancestors().take_while(|d| d.starts_with(top) && *d != top)
-        .filter(|d| d.join(crate::store::INTERNAL).join("format.json").fs_is_file()).map(Path::to_path_buf).collect();
+        .filter(|d| d.join(crate::library_paths::INTERNAL).join("format.json").fs_is_file()).map(Path::to_path_buf).collect();
     out.push(top.to_path_buf());
     out
 }
@@ -87,14 +87,14 @@ fn tops(top: &Path, dir: &Path) -> Vec<PathBuf> {
 fn find(src: &str, from: &[PathBuf], top: &Path) -> Option<PathBuf> {
     let src = src.trim();
     if src.is_empty() || src.starts_with("data:") || src.starts_with('#') { return None }
-    if let Some(p) = crate::markdown::file_url(src) { return p.fs_is_file().then_some(p) }
+    if let Some(p) = crate::paths::file_url(src) { return p.fs_is_file().then_some(p) }
     if src.contains("://") || src.starts_with("mailto:") { return None }
     if crate::paths::is_absolute_anywhere(src) {
         let p = PathBuf::from(src);
         if p.fs_is_absolute() && p.fs_is_file() { return Some(p) }
-        return from.iter().chain(std::iter::once(&top.to_path_buf())).find_map(|t| crate::store::export_path_in(t, src));
+        return from.iter().chain(std::iter::once(&top.to_path_buf())).find_map(|t| crate::library_paths::export_path_in(t, src));
     }
-    let decoded = crate::markdown::percent_decode(src);
+    let decoded = crate::paths::percent_decode(src);
     from.iter().flat_map(|d| [crate::paths::resolve(src, d), crate::paths::resolve(&decoded, d)]).find(|p| p.fs_is_file())
 }
 
@@ -166,7 +166,7 @@ impl Planner {
         let name = self.place(&abs)?;
         let rel = crate::paths::portable(&self.folder.join(&name), &dir)?;
         // as written already (perhaps percent-encoded): left alone
-        (crate::paths::resolve(&crate::markdown::percent_decode(src), &dir) != crate::paths::resolve(&rel, &dir)).then_some(rel)
+        (crate::paths::resolve(&crate::paths::percent_decode(src), &dir) != crate::paths::resolve(&rel, &dir)).then_some(rel)
     }
 }
 
@@ -184,7 +184,7 @@ pub fn plan(top: &Path, folder: &Path) -> Result<Plan> {
     for rel in &files {
         let abs = folder.join(rel);
         let name = rel.rsplit('/').next().unwrap_or(rel);
-        let data = match crate::shown::kind_of_name(name) {
+        let data = match crate::doc_kind::kind_of_name(name) {
             Some((DocKind::Doc, true)) => markdown(&mut p, &abs, rel),
             Some((DocKind::Doc, false)) if name.to_ascii_lowercase().ends_with(".xml") => docxml(&mut p, &abs, rel),
             Some((DocKind::Board, _)) => board(&mut p, &abs, rel),
@@ -268,7 +268,7 @@ fn markdown_text(p: &mut Planner, text: &str, rel: &str) -> String {
             let dest = raw.strip_prefix('<').and_then(|d| d.strip_suffix('>')).unwrap_or(raw);
             // a link to a note stays a link; only a picture or another file is carried along
             let image = !c[1].is_empty();
-            if !image && (crate::shown::kind_of_name(&crate::markdown::percent_decode(dest)).is_some() || dest.ends_with('/')) { continue }
+            if !image && (crate::doc_kind::kind_of_name(&crate::paths::percent_decode(dest)).is_some() || dest.ends_with('/')) { continue }
             if let Some(new) = p.markdown_src(dest, rel) { edits.push((m.range(), encode(&new))) }
         }
         for c in IMG.captures_iter(line) {

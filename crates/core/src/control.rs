@@ -6,7 +6,7 @@
 //!
 //! Where: a folder of this user's (macOS: the per-user temporary folder; Linux:
 //! `$XDG_RUNTIME_DIR`, else a 0700 folder of its own in the temporary one; Windows: Quiet's
-//! local data), named after Quiet's local data (`store::local_data_dir`), so a run with
+//! local data), named after Quiet's local data (`app_dirs::local_data_dir`), so a run with
 //! `QUIET_MD_HOME` (tests, previews on a library of their own) finds only apps on that library.
 
 use std::io::{BufRead, BufReader, Write};
@@ -31,7 +31,7 @@ pub struct Instance {
 fn scope() -> String {
     use sha2::{Digest, Sha256};
     // Quiet's local data is the user's own (their home's, or the run's QUIET_MD_HOME's)
-    let d = Sha256::digest(crate::store::local_data_dir().display().to_string());
+    let d = Sha256::digest(crate::app_dirs::local_data_dir().display().to_string());
     d[..4].iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -45,7 +45,7 @@ pub fn dir() -> std::io::Result<PathBuf> {
         None => std::env::temp_dir().join(format!("qmd-{}", scope())),
     };
     #[cfg(windows)]
-    let d = crate::store::local_data_dir().join("control");
+    let d = crate::app_dirs::local_data_dir().join("control");
     #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     let d = std::env::temp_dir().join(format!("qmd-{}", scope()));
     std::fs::create_dir_all(&d)?;

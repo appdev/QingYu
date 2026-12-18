@@ -6,7 +6,7 @@ use super::style::*;
 use super::*;
 use crate::ui::{ui_text};
 
-fn label(s: &str) -> String { crate::settings::label(s) }
+fn label(s: &str) -> String { crate::l10n::label(s) }
 
 const W: f32 = 340.;
 const PAD: f32 = 16.;
@@ -177,12 +177,12 @@ fn confirm(v: &mut TableView, window: &mut Window, cx: &mut Context<TableView>) 
         (f.orig.clone(), f.at, f.beside, f.ty, name, opts)
     };
     // left blank, a new field is called by its type in the interface language
-    let name = if name.trim().is_empty() && orig.is_none() { crate::settings::text(ty.label()).to_string() } else { name };
+    let name = if name.trim().is_empty() && orig.is_none() { crate::l10n::text(ty.label()).to_string() } else { name };
     // a 笔记 column: the table lives in a folder of its own from here on, its notes beside it
     match orig {
         Some(old) => {
             // a 文件夹表's column renamed or retyped rewrites its pages: asked first (`pages_ask`)
-            v.edit_pages(crate::settings::tr("修改列", "Change column"), false, cx, move |d| {
+            v.edit_pages(crate::l10n::tr("修改列", "Change column"), false, cx, move |d| {
                 let mut opts = opts.clone();
                 for o in &mut opts.options { if o.id == 0 { o.id = d.base.new_id(); } }
                 d.change_field(tid, Field { id: old.id, name: name.clone(), ty, opts, desc: old.desc.clone() });

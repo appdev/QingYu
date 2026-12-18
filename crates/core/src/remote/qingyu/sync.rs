@@ -242,7 +242,7 @@ impl Checkpoint {
             fs::create_dir_all(parent).map_err(|e| format!("创建同步目录失败：{e}"))?;
         }
         let json = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        crate::store::write_atomic(&p, &json).map_err(|e| format!("保存同步状态失败：{e}"))
+        crate::disk::write_atomic(&p, &json).map_err(|e| format!("保存同步状态失败：{e}"))
     }
 }
 
@@ -621,7 +621,7 @@ fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<bool, String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建目录失败：{e}"))?;
     }
-    crate::store::write_atomic(path, bytes).map_err(|e| format!("写入文件 {} 失败：{e}", path.display()))?;
+    crate::disk::write_atomic(path, bytes).map_err(|e| format!("写入文件 {} 失败：{e}", path.display()))?;
     Ok(true)
 }
 
@@ -1472,7 +1472,7 @@ pub fn sync_folder_with_progress<S: ObjectStore + ?Sized>(
     key: &SyncKey,
     on_progress: impl FnMut(SyncProgress),
 ) -> Result<SyncReport, String> {
-    let own = crate::store::device().id;
+    let own = crate::device::device().id;
     sync_folder_for_device_with_progress(folder, store, key, Some(own.as_str()), false, on_progress)
 }
 
@@ -1484,7 +1484,7 @@ pub fn sync_folder_with_progress_and_retry<S: ObjectStore + ?Sized>(
     retry_missing: bool,
     on_progress: impl FnMut(SyncProgress),
 ) -> Result<SyncReport, String> {
-    let own = crate::store::device().id;
+    let own = crate::device::device().id;
     sync_folder_for_device_with_progress(folder, store, key, Some(own.as_str()), retry_missing, on_progress)
 }
 

@@ -203,7 +203,7 @@ pub(crate) fn legend(t: &'static str) -> Div {
 
 /// The key names upstream's `getShortcutKey` writes ("Cmd+Shift+Z").
 pub(crate) fn shortcut(s: &str) -> String {
-    use crate::settings::tr;
+    use crate::l10n::tr;
     let mac = cfg!(target_os = "macos");
     s.split('+').map(|k| match k {
         "CtrlOrCmd" => if mac { "Cmd" } else { "Ctrl" },

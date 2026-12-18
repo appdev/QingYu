@@ -540,12 +540,12 @@ fn fill_knob(table: BlockId, filled: Option<Filled>, cx: &mut Context<Editor>) -
             cx.notify();
         }));
     let opts = filled.map(|f| {
-        let item = |id: &'static str, glyph: &'static str, name: &str, mode: Fill| crate::design::MenuItem::new(id).icon(glyph.to_string()).label(crate::settings::label(name)).checked(f.mode == mode)
+        let item = |id: &'static str, glyph: &'static str, name: &str, mode: Fill| crate::design::MenuItem::new(id).icon(glyph.to_string()).label(crate::l10n::label(name)).checked(f.mode == mode)
             .on_click(cx.listener(move |e, _, window, cx| e.table_refill(mode, window, cx)));
         div().absolute().right(px(-30.)).bottom(px(-28.)).size(px(22.))
             .child(div().id(("table-fill-opts", table.0)).size_full().rounded(px(crate::design::geo().tool_r)).flex().items_center().justify_center()
                 .bg(Theme::bg_body()).shadow(crate::design::shadow::popover()).cursor_pointer().hover(|s| s.bg(Theme::fill_hover()))
-                .child(crate::ui::icon("copy", 13., Theme::icon())).tip(&crate::settings::label("填充选项"), None)
+                .child(crate::ui::icon("copy", 13., Theme::icon())).tip(&crate::l10n::label("填充选项"), None)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|e, _, _, cx| { if let Some(f) = &mut e.tables.filled { f.menu = !f.menu; } cx.notify(); })))
             .when(f.menu, |d| d.child(deferred(anchored().anchor(Anchor::TopLeft).snap_to_window_with_margin(crate::design::menu::margin()).offset(point(px(0.), px(26.)))
@@ -755,7 +755,7 @@ impl R<'_> {
                 use std::hash::{Hash, Hasher};
                 let mut h = rustc_hash::FxHasher::default();
                 widths.iter().for_each(|w| w.to_bits().hash(&mut h));
-                (t.header_rows, t.header_col, &t.nowrap, crate::settings::feishu(), ed.height_seed()).hash(&mut h);
+                (t.header_rows, t.header_col, &t.nowrap, crate::prefs::feishu(), ed.height_seed()).hash(&mut h);
                 h.finish()
             };
             let mut all = ed.tables.rows.borrow_mut();
@@ -814,7 +814,7 @@ impl R<'_> {
             });
             let el = div()
                     .id(("table-cell", (id.0 << 36) ^ (r as u64) << 12 ^ c as u64))
-                    .map(|d| match cut_tip { Some((ids, text)) => crate::ui::tip_cut_text(d, text.into(), move || ids.iter().any(|b| super::text::was_cut(*b))), None => d })
+                    .map(|d| match cut_tip { Some((ids, text)) => crate::ui::tip_cut_text(d, text.into(), move || ids.iter().any(|b| crate::rich_text::text::was_cut(*b))), None => d })
                     .relative()
                     // (`row_span` / `col_span` would reset the start line.)
                     .row_start(line(r) as i16 + 2)
@@ -831,8 +831,8 @@ impl R<'_> {
                     })
                     // The table: 14 / 20 text, 9 / 10 padding, hairline grid,
                     // the outer corners rounded.
-                    .px(px(if crate::settings::feishu() { 8. } else { 10. }))
-                    .pt(px(if crate::settings::feishu() { 8. } else { 9. })).pb(px(9.))
+                    .px(px(if crate::prefs::feishu() { 8. } else { 10. }))
+                    .pt(px(if crate::prefs::feishu() { 8. } else { 9. })).pb(px(9.))
                     .when(r == 0, |d| d.border_t_1())
                     .when(c == 0, |d| d.border_l_1())
                     .border_r_1()
@@ -846,7 +846,7 @@ impl R<'_> {
                     .when(selected && moving.is_some() && carried.is_none(), |d| d.opacity(0.8))
                     .when_some(carried, |d, (cols, off)| d.map(|d| if cols { d.left(off) } else { d.top(off) }).bg(bg.unwrap_or_else(Theme::bg_body)))
                     // 自动换行 off: one row a line, cut with an ellipsis; the cell being typed in wraps, so all of it can be edited
-                    .child(self.blocks(&cell.blocks, Env { width: w - if crate::settings::feishu() { 17. } else { 21. }, nowrap, ..env }, cx))
+                    .child(self.blocks(&cell.blocks, Env { width: w - if crate::prefs::feishu() { 17. } else { 21. }, nowrap, ..env }, cx))
                     .when(selected && !danger, |d| d.child(div().absolute().inset_0().bg(Theme::selection())))
                     .when_some(filling.filter(|g| g.contains(r, c)), |d, g| d.child(div().absolute().inset_0().border_dashed().border_color(Theme::primary())
                         .when(r == g.top, |d| d.border_t_2()).when(r + rs - 1 == g.bottom, |d| d.border_b_2())
@@ -960,7 +960,7 @@ impl R<'_> {
                         let zone = div().id(("tcol-ins", key(1, k))).absolute().left(px(l)).top(px(t)).w(px(w)).h(px(h)).cursor_control()
                             .when(hovered, |d| d.child(plus(w / 2., 9., key(1, k))));
                         seg = seg.child(
-                            zone.tip_above(crate::settings::text("插入列"), None)
+                            zone.tip_above(crate::l10n::text("插入列"), None)
                                 .on_hover(cx.listener(set_insert(true, k)))
                                 .on_mouse_down(MouseButton::Left, cx.listener(do_insert(true, k))),
                         );
@@ -1010,7 +1010,7 @@ impl R<'_> {
                         place(zone.left(px(-15.5)).w(px(19.)), -8., 15., below)
                     };
                     seg = seg.child(
-                        zone.tip_above(crate::settings::text("插入行"), None)
+                        zone.tip_above(crate::l10n::text("插入行"), None)
                             .on_hover(cx.listener(set_insert(false, k)))
                             .on_mouse_down(MouseButton::Left, cx.listener(do_insert(false, k))),
                     );

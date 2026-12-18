@@ -11,7 +11,7 @@
 
 use super::*;
 use crate::design::{Spinner, color, icon};
-use crate::phone::{Haptic, haptic, text};
+use crate::platform::{Haptic, haptic, text};
 use gpui::prelude::FluentBuilder;
 
 /// A way to sign in, shown as one button on the sign-in page.
@@ -89,7 +89,7 @@ impl Workspace {
         // A phone keeps the buttons under the thumb; a tablet's tall screen keeps them with the words, the whole centred.
         let phone = self.phone(window);
         // Chinese and Japanese run the links into the sentence; other languages space them.
-        let spaced = !matches!(crate::settings::lang(), crate::settings::Lang::Zh | crate::settings::Lang::ZhTw | crate::settings::Lang::Ja);
+        let spaced = !matches!(crate::l10n::lang(), crate::l10n::Lang::Zh | crate::l10n::Lang::ZhTw | crate::l10n::Lang::Ja);
         let button = |p: Provider, cx: &mut Context<Self>| {
             let (bg, fg) = p.colors().unwrap_or((color::background(), color::foreground()));
             div().id(p.id()).w(px(col)).h(px(52.)).flex_none().rounded(px(14.)).flex().items_center().justify_center().gap(px(10.))
@@ -105,13 +105,13 @@ impl Workspace {
         let email = self.email_login_inline(col, window, cx);
         let keyboard = f32::from(insets.ime.bottom);
         let buttons = match email { Some(e) => e, None => buttons };
-        let base = fdl_core::remote::cloud::local::web_base(&fdl_core::remote::cloud::local::api_base());
+        let base = "https://qynotes.com";
         let link = |id: &'static str, label: &'static str, url: String, cx: &mut Context<Self>| div().id(id).text_color(color::foreground()).cursor_pointer()
-            .on_click(cx.listener(move |_, _, _, cx| { crate::editor::open_link(cx, &url); })).child(label);
+            .on_click(cx.listener(move |_, _, _, cx| { crate::urls::open(cx, &url); })).child(label);
         page.pt(px(top)).pb(px(bottom.max(16.).max(keyboard) + 8.)).px(px(24.)).flex().flex_col().items_center()
             .child(div().flex_1().min_h(px(24.)))
             .child(img(crate::settings::about_icon()).size(px(88.)).flex_none())
-            .child(div().pt(px(20.)).text_size(px(34.)).line_height(px(41.)).font_weight(FontWeight::BOLD).text_color(color::foreground()).child(crate::settings::app_name()))
+            .child(div().pt(px(20.)).text_size(px(34.)).line_height(px(41.)).font_weight(FontWeight::BOLD).text_color(color::foreground()).child(crate::l10n::app_name()))
             .child(div().pt(px(8.)).max_w(px(col)).text_center().text_size(px(text(17.))).line_height(px(text(24.))).text_color(color::muted_foreground())
                 .child(tr("登录后，你在电脑上同步的文件夹都在这里，改动随写随存，回到电脑上接着写。", "Sign in and the folders you sync on your computer are here. What you write saves as you go and is waiting back on your computer.")))
             .child(if phone { div().flex_1().min_h(px(32.)) } else { div().h(px(40.)).flex_none() })

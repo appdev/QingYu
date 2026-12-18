@@ -20,7 +20,7 @@ mod fields;
 mod grid;
 mod keys;
 mod menus;
-mod notes;
+pub(crate) mod notes;
 mod pages_ask;
 mod panels;
 mod record;
@@ -29,7 +29,7 @@ pub mod still;
 pub use fdl_core::table::*;
 
 /// A new file's one blank table, it and its columns named in the interface language.
-pub fn blank_base() -> Base { Base::blank_named(field::now(), crate::settings::text("未命名数据库"), crate::settings::text("文本")) }
+pub fn blank_base() -> Base { Base::blank_named(field::now(), crate::l10n::text("未命名数据库"), crate::l10n::text("文本")) }
 pub use fdl_core::table::View;
 /// 记录详情's open notes, one document with the windows showing them as pages (#488).
 pub(crate) use notes::{editors as note_editors, save as save_notes};
@@ -187,9 +187,9 @@ impl BaseState {
         match r {
             Ok((mut base, map)) => {
                 // the pages' titles: a column of no page's properties, named in the interface's language
-                if let Some(f) = base.table_mut(map.table).and_then(|t| t.fields.iter_mut().find(|f| f.id == map.title)) { f.name = crate::settings::label("标题"); }
+                if let Some(f) = base.table_mut(map.table).and_then(|t| t.fields.iter_mut().find(|f| f.id == map.title)) { f.name = crate::l10n::label("标题"); }
                 self.doc.replace(base); self.doc.dirty = Dirty::default(); src.map = map; src.asked.clear(); self.error = None; self.stamp = Self::folder_stamp(&self.path); }
-            Err(e) => self.error = Some(format!("{}：{e}", crate::settings::label("无法读取文件夹")).into()),
+            Err(e) => self.error = Some(format!("{}：{e}", crate::l10n::label("无法读取文件夹")).into()),
         }
     }
 
@@ -259,7 +259,7 @@ impl BaseState {
         match sqlite::load_marked(&self.path) {
             // what the file lacks (sort keys of a format 1 file, rows added elsewhere) is written now
             Ok((base, dirty)) => { self.doc.replace(base); self.doc.dirty = dirty; self.error = None; self.stamp = sqlite::stamp(&self.path); self.write(); }
-            Err(e) => self.error = Some(format!("{}：{e}", crate::settings::label("无法读取数据库")).into()),
+            Err(e) => self.error = Some(format!("{}：{e}", crate::l10n::label("无法读取数据库")).into()),
         }
     }
     #[cfg(all(target_family = "wasm", not(feature = "web-library")))]
@@ -521,7 +521,7 @@ pub(crate) enum Rename { Table(TableId), Field(FieldId) }
 
 /// `TableView::slide`: the springs, and the last frame's time for their step.
 #[derive(Default)]
-pub(crate) struct SlideFx { pub rows: HashMap<RecId, crate::sidebar_drag::Spring<1>>, pub cols: HashMap<FieldId, crate::sidebar_drag::Spring<1>>, pub gap: Option<crate::sidebar_drag::Spring<1>>, pub last: Option<web_time::Instant> }
+pub(crate) struct SlideFx { pub rows: HashMap<RecId, crate::design::motion::Spring<1>>, pub cols: HashMap<FieldId, crate::design::motion::Spring<1>>, pub gap: Option<crate::design::motion::Spring<1>>, pub last: Option<web_time::Instant> }
 
 pub struct TableView {
     pub state: Entity<BaseState>,
@@ -603,7 +603,7 @@ impl Focusable for TableView {
 
 impl TableView {
     pub fn new(state: Entity<BaseState>, shown: &TableRef, full: bool, standalone: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let field = |hint: &str, cx: &mut Context<Self>| cx.new(|cx| { let mut t = TextField::new(crate::settings::label(hint), cx); t.size = text_sm(); t });
+        let field = |hint: &str, cx: &mut Context<Self>| cx.new(|cx| { let mut t = TextField::new(crate::l10n::label(hint), cx); t.size = text_sm(); t });
         let input = field("", cx);
         input.update(cx, |t, _| t.tab_events = true);
         let aux = field("", cx);
@@ -886,7 +886,7 @@ impl TableView {
                 Rename::Field(f) => {
                     let tid = self.table;
                     let field = self.state.read(cx).doc.base.table(tid).and_then(|t| t.field(f)).cloned();
-                    if let Some(mut field) = field.filter(|x| x.name != name) { field.name = name; self.edit_pages(crate::settings::tr("修改列名", "Rename column"), false, cx, move |d| { d.change_field(tid, field.clone()); }); }
+                    if let Some(mut field) = field.filter(|x| x.name != name) { field.name = name; self.edit_pages(crate::l10n::tr("修改列名", "Rename column"), false, cx, move |d| { d.change_field(tid, field.clone()); }); }
                 }
             }
             cx.emit(TableEvent::Shown);

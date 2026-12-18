@@ -6,8 +6,8 @@ use super::account::field;
 use super::ui::{QingYuDialog, qy_unlock_error};
 use crate::app::Workspace;
 use crate::design::{Button, FieldGroup, Notice, Spinner, color, icon};
-use crate::phone::{Haptic, haptic};
-use crate::settings::{self, tr};
+use crate::platform::{Haptic, haptic};
+use crate::l10n::{self, Lang, tr};
 use gpui::{prelude::FluentBuilder, *};
 
 pub(super) fn terms() -> Div {
@@ -16,7 +16,7 @@ pub(super) fn terms() -> Div {
             .on_click(move |_, _, cx| cx.open_url(url))
     };
     div().flex().flex_wrap().justify_center().pt(px(20.))
-        .when(!matches!(settings::lang(), settings::Lang::Zh | settings::Lang::ZhTw | settings::Lang::Ja), |d| d.gap_x(px(4.)))
+        .when(!matches!(l10n::lang(), Lang::Zh | Lang::ZhTw | Lang::Ja), |d| d.gap_x(px(4.)))
         .text_size(px(12.)).line_height(px(17.)).text_color(color::muted_foreground())
         .child(tr("继续即表示你同意", "By continuing you agree to the"))
         .child(link("qy-terms", tr("服务条款", "Terms of Service"), "https://qynotes.com/terms/"))
@@ -41,7 +41,7 @@ impl Workspace {
 
     /// 退回上一步（关掉打开的下拉、弹窗或正在走的那一步）；什么都没开时返回 false，交给页面自己的返回。
     pub(crate) fn qy_flow_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.pref_menu.take().is_some() { cx.notify(); return true; }
+        if self.settings.update(cx, |s, cx| if s.pref_menu.take().is_some() { cx.notify(); true } else { false }) { cx.notify(); return true; }
         #[cfg(mobile)]
         if matches!(self.qingyu.dialog, Some(QingYuDialog::AccountActions)) { self.close_qy_account_actions(cx); return true; }
         if self.qingyu.dialog.is_none() { return false; }

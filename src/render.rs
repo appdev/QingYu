@@ -59,17 +59,17 @@ pub fn run(request: PathBuf) {
     app.run(move |cx: &mut App| {
         hide_app();
         cx.set_cursor_hide_mode(CursorHideMode::Never);
-        // its pictures, and the library's own look (settings::load reads it from there)
+        // its pictures, and the library's own look (crate::prefs::load reads it from there)
         let root = PathBuf::from(req.s("root"));
         if !root.as_os_str().is_empty() { crate::store::Store::set_active_dir(&root); }
-        crate::editor::math::load_fonts(cx);
+        crate::rich_text::math::load_fonts(cx);
         crate::font_downloads::init(cx);
         crate::board::fonts::load(cx);
-        crate::editor::image::init_pictures(cx);
-        crate::settings::load();
+        crate::pictures::init_pictures(cx);
+        crate::prefs::load();
         crate::settings::apply_appearance(req.s("theme"));
         crate::theme::set_dark(req.dark());
-        crate::themes::load(&crate::settings::prefs().theme_id(), false, || cx.text_system().all_font_names());
+        crate::themes::load(&crate::prefs::prefs().theme_id(), false, || cx.text_system().all_font_names());
         crate::themes::touch();
         crate::emoji_style::init(cx);
         let req2 = req.clone();

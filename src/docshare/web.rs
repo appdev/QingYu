@@ -1,5 +1,5 @@
 use super::{copy, share_divider, share_hint, share_secondary};
-use crate::{app::Workspace, design::{Button, ButtonSize, Dialog, Field, Spinner, Switch, color, scrim, shadow}, input::{TextField, TextFieldEvent}, qingyu::{QingYu, queue_share_update, share_request}, settings::{Page, tr}, shared_store::SharedStore};
+use crate::{app::Workspace, design::{Button, ButtonSize, Dialog, Field, Spinner, Switch, color, scrim, shadow}, input::{TextField, TextFieldEvent}, qingyu::{QingYu, queue_share_update, share_request}, l10n::tr, settings::Page, shared_store::SharedStore};
 use fdl_core::{model::Document, remote::qingyu::share::{self, Action, RemoteIssue, SavedNote, ShareFailure, State}, store::WebShare};
 use futures::{FutureExt, StreamExt};
 use gpui::{prelude::FluentBuilder, *};
@@ -164,7 +164,7 @@ fn status_error(error: &anyhow::Error) -> String {
         ShareFailure::Unavailable => tr("分享服务暂时不可用。", "The sharing service is temporarily unavailable.").into(),
         _ => {
             let raw = error.downcast_ref::<fdl_core::remote::qingyu::api::ApiError>().map_or_else(|| error.to_string(), |e| e.message.clone());
-            crate::settings::diagnostic(&raw)
+            crate::l10n::diagnostic(&raw)
         }
     }
 }
@@ -223,7 +223,7 @@ impl Workspace {
         let cached = p.web.cached.clone();
         p.web = WebPanel { account: Some(account), cached, loaded: p.web.loaded.take(), busy: true, publishing, request: Some(request.token.clone()), ..Default::default() };
         if let Action::Publish { note, .. } = &action {
-            let downloads = images_to_prepare(note, crate::settings::prefs().remote_images);
+            let downloads = images_to_prepare(note, crate::prefs::prefs().remote_images);
             self.prepare_web_share(request, action, downloads, window, cx);
         } else {
             self.dispatch_web_share(request, action, window, cx);
@@ -441,7 +441,7 @@ impl Workspace {
         let alert = self.web_share_dialogs.front()?;
         let (title, detail, choices) = match &alert.notice {
             ShareNotice::Images(issues) => {
-                let retry = crate::settings::prefs().remote_images && issues.iter().any(|(_, issue)| *issue == RemoteIssue::DownloadFailed);
+                let retry = crate::prefs::prefs().remote_images && issues.iter().any(|(_, issue)| *issue == RemoteIssue::DownloadFailed);
                 let remedy = if retry {
                     tr("可以重试，或继续发布，这些图片在网页上会显示为链接。也可以把图片保存到本地后重新插入笔记。",
                         "Retry or continue with links in place of those images. You can also save the images locally and reinsert them in the note.")
@@ -489,7 +489,7 @@ impl Workspace {
         let WebShareDialog { request, mut action, notice } = self.web_share_dialogs.pop_front().unwrap();
         match (choice, notice) {
             (choice, ShareNotice::Images(issues)) => {
-                match decide_images(action, issues, choice, crate::settings::prefs().remote_images) {
+                match decide_images(action, issues, choice, crate::prefs::prefs().remote_images) {
                     ImageDecision::Publish(action) => self.dispatch_web_share(request, action, window, cx),
                     ImageDecision::Retry(action, downloads) => self.prepare_web_share(request, action, downloads, window, cx),
                     ImageDecision::Cancel => {

@@ -39,7 +39,7 @@ impl R<'_> {
         let Some(view) = self.ed.datatables.views.get(&id).map(|v| v.0.clone()).filter(|_| !self.ghost || self.picture_export) else {
             return frame().h(px(t.height.min(160.))).border_1().border_color(Theme::line_border()).flex().items_center().justify_center()
                 .text_size(px(13.)).text_color(Theme::text_placeholder())
-                .child(crate::settings::label("数据库")).into_any_element();
+                .child(crate::l10n::label("数据库")).into_any_element();
         };
         let covered = self.ed.datatables.open == Some(id);
         // the view is as tall as its rows (`TableView::render`); while it is full-pane, a gap of its height stays
@@ -121,7 +121,7 @@ impl Editor {
                     if !e.table_file && e.core.set_table_ref(id, new) { e.changed_preserving_viewport(window, cx); }
                 }
                 // 笔记 cells: the workspace opens, lists and keeps the notes
-                TableEvent::OpenNote(doc) => cx.emit(EditorEvent::OpenDoc(doc.clone())),
+                TableEvent::OpenNote(doc) => cx.emit(EditorEvent::OpenDoc(doc.clone(), crate::shell::OpenIn::Here)),
                 // a block shows a file's table, never a folder's
                 TableEvent::OpenPage(_) => {}
                 TableEvent::LibraryChanged => cx.emit(EditorEvent::LibraryChanged),
@@ -147,7 +147,7 @@ impl Editor {
                 match r {
                     Ok((dir, views, skipped)) if still => e.open_base(id, &path, &dir, views, &skipped, window, cx),
                     Ok(_) => {}
-                    Err(err) => e.toast_kind(crate::ui::ToastKind::Error, &crate::localized_format!("无法读取 .base：{}", "Could not read the .base: {}", crate::settings::diagnostic(&err.to_string())), cx),
+                    Err(err) => e.toast_kind(crate::ui::ToastKind::Error, &crate::localized_format!("无法读取 .base：{}", "Could not read the .base: {}", crate::l10n::diagnostic(&err.to_string())), cx),
                 }
             });
         }).detach();
@@ -170,7 +170,7 @@ impl Editor {
             TableEvent::Close => e.close_table(window, cx),
             TableEvent::Expand => e.open_table(id, window, cx),
             TableEvent::OpenPage(p) => cx.emit(EditorEvent::OpenPath(p.clone())),
-            TableEvent::OpenNote(doc) => cx.emit(EditorEvent::OpenDoc(doc.clone())),
+            TableEvent::OpenNote(doc) => cx.emit(EditorEvent::OpenDoc(doc.clone(), crate::shell::OpenIn::Here)),
             TableEvent::LibraryChanged => cx.emit(EditorEvent::LibraryChanged),
             TableEvent::NoteSaved(n) => cx.emit(EditorEvent::NoteSaved(n.clone())),
             TableEvent::Toast(msg) => e.toast_kind(crate::ui::ToastKind::Info, msg, cx),

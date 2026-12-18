@@ -21,13 +21,10 @@ mod fake;
 pub mod live;
 pub mod local;
 pub mod object;
-#[cfg(not(target_family = "wasm"))]
-pub mod signin;
 pub mod status;
 
 pub use client::{Ahead, QuietCloud, Session, now};
 pub use fake::FakeCloud;
 pub use object::Kind;
 
-#[cfg(test)]
-mod tests;
+

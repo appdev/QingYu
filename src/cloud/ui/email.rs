@@ -53,7 +53,7 @@ impl Workspace {
             TextFieldEvent::Submit => w.email_verify(window, cx),
             TextFieldEvent::Cancel => w.close_email_login(cx),
             // all six there (a paste, the last digit typed, an input method's commit): straight on
-            TextFieldEvent::Changed => if fdl_core::remote::cloud::local::clean_code(&f.read(cx).text).len() == 6 { w.email_verify(window, cx) } else if w.email_login.as_ref().is_some_and(|l| l.error.is_some()) { if let Some(l) = &mut w.email_login { l.error = None } cx.notify() },
+            TextFieldEvent::Changed => if f.read(cx).text.clone().len() == 6 { w.email_verify(window, cx) } else if w.email_login.as_ref().is_some_and(|l| l.error.is_some()) { if let Some(l) = &mut w.email_login { l.error = None } cx.notify() },
             _ => {}
         }).detach();
         let h = email.focus_handle(cx);
@@ -113,11 +113,11 @@ impl Workspace {
         let Some(l) = &mut self.email_login else { return };
         let Some(email) = l.sent_to.clone() else { return };
         if l.busy { return }
-        let code = fdl_core::remote::cloud::local::clean_code(&l.code.read(cx).text);
+        let code = &l.code.read(cx).text;
         if code.len() != 6 { l.error = Some(tr("请输入邮件里的 6 位验证码。", "Enter the 6-digit code from the email.").to_string()); cx.notify(); return }
         l.busy = true;
         l.error = None;
-        let task = Cloud::email_verify(email, code, l.link, cx);
+        let task = Cloud::email_verify(email, code.clone(), l.link, cx);
         cx.spawn_in(window, async move |this, cx| {
             let r = task.await;
             let _ = this.update_in(cx, |w, window, cx| {
@@ -221,7 +221,7 @@ impl Workspace {
         let lede = Self::email_lede(l);
         let (body, actions) = self.email_body(true, window, cx);
         Some(div().w(px(col)).flex().flex_col().items_center().gap(px(16.))
-            .child(div().w_full().text_center().text_size(px(crate::phone::text(15.))).line_height(px(crate::phone::text(21.))).text_color(color::muted_foreground()).child(crate::ui::ui_para(SharedString::from(lede))))
+            .child(div().w_full().text_center().text_size(px(crate::platform::text(15.))).line_height(px(crate::platform::text(21.))).text_color(color::muted_foreground()).child(crate::ui::ui_para(SharedString::from(lede))))
             .child(body).child(actions))
     }
 }

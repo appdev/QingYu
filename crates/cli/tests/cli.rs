@@ -2,10 +2,10 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use fdl_core::vfs::TestDir;
+use fdl_core::api::util::vfs::TestDir;
 
-use fdl_core::model::{Document, RichText};
-use fdl_core::store::Store;
+use fdl_core::api::doc::model::{Document, RichText};
+use fdl_core::api::library::store::Store;
 
 
 /// A fresh library holding `docs` (title, Markdown body).
@@ -14,7 +14,7 @@ fn library(docs: &[(&str, &str)]) -> TestDir {
     let dir = TestDir::inside("quiet-cli-test", "lib");
     let mut store = Store::open_at(dir.to_path_buf()).unwrap();
     for (title, md) in docs {
-        let blocks = fdl_core::paste::markdown_to_blocks(md, fdl_core::paste::Off { file: true, ..Default::default() });
+        let blocks = fdl_core::api::convert::paste::markdown_to_blocks(md, fdl_core::api::convert::paste::Off { file: true, ..Default::default() });
         store.create_from(&Document { title: RichText::plain(*title), blocks, ..Default::default() }).unwrap();
     }
     dir
@@ -215,7 +215,7 @@ fn the_sandbox_has_no_files_or_network() {
 fn reads_a_data_table() {
     let lib = library(&[]);
     let mut store = Store::open_at(lib.to_path_buf()).unwrap();
-    store.create_table_in("Books", &fdl_core::table::Base::blank_named(0, "Shelf", "Column"), None).unwrap();
+    store.create_table_in("Books", &fdl_core::api::table::Base::blank_named(0, "Shelf", "Column"), None).unwrap();
     drop(store);
     let t = json(&lib, &["table", "Books"]);
     assert_eq!(t["table"], "Shelf");
@@ -227,7 +227,7 @@ fn reads_a_data_table() {
 
 #[test]
 fn not_a_library() {
-    let dir = fdl_core::vfs::TestDir::new("quiet-cli-test-empty");
+    let dir = fdl_core::api::util::vfs::TestDir::new("quiet-cli-test-empty");
     std::fs::create_dir_all(&dir).unwrap();
     let o = quiet(&dir, &["ls"]);
     assert!(String::from_utf8_lossy(&o.stderr).starts_with("error[no_library]"));
@@ -237,7 +237,7 @@ fn not_a_library() {
 #[test]
 fn a_library_begun_but_never_written_opens_empty() {
     // An earlier Quiet left only an empty `.quiet` at its first-launch pages.
-    let dir = fdl_core::vfs::TestDir::new("quiet-cli-test-begun");
+    let dir = fdl_core::api::util::vfs::TestDir::new("quiet-cli-test-begun");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join(".quiet")).unwrap();
     let o = quiet(&dir, &["ls", "-r", "--json"]);
@@ -474,7 +474,7 @@ fn pictures_from_outside_are_copied_in_at_commit() {
     let md = format!("![a chart]({})", png.display());
     // A dry run copies nothing; a script may not reach outside the library.
     ok(&lib, &["insert", "Plan", "--md", &md, "--dry-run"]);
-    let assets = Store::assets_in(&lib);
+    let assets = fdl_core::api::library::library_paths::assets_in(&lib);
     let count = || std::fs::read_dir(&assets).map(|d| d.count()).unwrap_or(0);
     assert_eq!(count(), 0);
     let o = script(&lib, &format!("lib.doc('Plan').append({md:?})"), &[]);
@@ -653,7 +653,7 @@ fn top_folders(list: &[(&str, &[(&str, &str)])]) -> (Vec<PathBuf>, PathBuf, Test
         let dir = base.join(name);
         let mut store = Store::open_at(dir.clone()).unwrap();
         for (title, md) in *docs {
-            let blocks = fdl_core::paste::markdown_to_blocks(md, fdl_core::paste::Off { file: true, ..Default::default() });
+            let blocks = fdl_core::api::convert::paste::markdown_to_blocks(md, fdl_core::api::convert::paste::Off { file: true, ..Default::default() });
             store.create_from(&Document { title: RichText::plain(*title), blocks, ..Default::default() }).unwrap();
         }
         dirs.push(dir);
@@ -901,17 +901,17 @@ fn open_hands_over_a_link() {
     let caught = file.with_file_name("links.txt");
     let run = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_qingyu")).env("QUIET_NO_TELEMETRY", "1").env_remove("QUIET_MD_HOME").env("QUIET_MD_FOLDERS", &file).env("QUIET_MD_OPEN_LOG", &caught).args(args).output().unwrap();
     let ok = |args: &[&str]| { let o = run(args); assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr)); serde_json::from_slice::<serde_json::Value>(&o.stdout).unwrap() };
-    let parse = |v: &serde_json::Value| fdl_core::app_url::Target::parse(v["url"].as_str().unwrap()).unwrap();
+    let parse = |v: &serde_json::Value| fdl_core::api::util::app_url::Target::parse(v["url"].as_str().unwrap()).unwrap();
     let to_doc = ok(&["--json", "open", "Work/Plan#Tasks", "--dry-run"]);
     assert_eq!(to_doc["launched"], false);
-    let fdl_core::app_url::Target::Doc { top, block, .. } = parse(&to_doc) else { panic!("{to_doc}") };
+    let fdl_core::api::util::app_url::Target::Doc { top, block, .. } = parse(&to_doc) else { panic!("{to_doc}") };
     assert_eq!((top.as_deref(), block.as_deref().map(|b| b.split('~').next().unwrap())), (Some("k0"), Some("#3")));
     assert!(!caught.exists(), "a dry run hands nothing over");
     let launched = ok(&["--json", "open", "Plan#3"]);
     assert_eq!(launched["launched"], true);
     assert_eq!(std::fs::read_to_string(&caught).unwrap().trim(), launched["url"].as_str().unwrap());
-    assert_eq!(parse(&ok(&["--json", "open", "Work", "--dry-run"])), fdl_core::app_url::Target::Folder { top: "k0".into(), folder: None });
-    assert_eq!(parse(&ok(&["--json", "open", "--trash", "--dry-run"])), fdl_core::app_url::Target::Trash);
+    assert_eq!(parse(&ok(&["--json", "open", "Work", "--dry-run"])), fdl_core::api::util::app_url::Target::Folder { top: "k0".into(), folder: None });
+    assert_eq!(parse(&ok(&["--json", "open", "--trash", "--dry-run"])), fdl_core::api::util::app_url::Target::Trash);
     // Clear refusals.
     for (args, code) in [(&["open", "Nope"][..], "not_found"), (&["open", "Plan#no such heading"][..], "bad_ref"), (&["open"][..], "usage")] {
         let o = run(args);
@@ -922,7 +922,16 @@ fn open_hands_over_a_link() {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let links = std::fs::read_to_string(&caught).unwrap();
     assert_eq!(links.lines().count(), 2);
-    assert!(matches!(fdl_core::app_url::Target::parse(links.lines().last().unwrap()), Ok(fdl_core::app_url::Target::Doc { .. })));
+    assert!(matches!(fdl_core::api::util::app_url::Target::parse(links.lines().last().unwrap()), Ok(fdl_core::api::util::app_url::Target::Doc { .. })));
+    // Quiet stays behind unless --focus (2026-12-18: an agent opening a page must not take the keyboard).
+    assert!(links.lines().all(fdl_core::api::util::app_url::background), "{links}");
+    let front = ok(&["--json", "open", "Plan#3", "--focus"]);
+    assert_eq!(front["focus"], true);
+    assert!(!fdl_core::api::util::app_url::background(front["url"].as_str().unwrap()));
+    assert_eq!(parse(&front), parse(&launched));
+    let o = run(&["new", "Fresh 2", "--in", "Work", "--open", "--focus"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!fdl_core::api::util::app_url::background(std::fs::read_to_string(&caught).unwrap().lines().last().unwrap()));
 }
 
 /// `load` is the operation lib.doc uses; `open`, its old name, still works for now and says so.
@@ -1314,4 +1323,27 @@ fn locked_items_refuse_writes_until_unlocked() {
     ok(&lib, &["unlock", "Archive/"]);
     ok(&lib, &["mv", "Notes", "Archive"]);
     assert_ne!(entry(&lib, "Plan")["locked"], true);
+}
+
+/// 文件的软链接: `ls` lists them, `read` reads the file they point to, an edit writes into that
+/// file and leaves the link a link (outside the library, under a folder named with 「›」).
+#[cfg(unix)]
+#[test]
+fn file_links_list_read_and_edit_through() {
+    let lib = library(&[]);
+    let out = TestDir::new("quiet-cli-links-out");
+    std::fs::create_dir_all(out.join("项目 › 子")).unwrap();
+    std::fs::write(out.join("项目 › 子/CLAUDE.md"), "# 项目说明\n\n先跑测试。\n").unwrap();
+    std::fs::create_dir_all(lib.join("Claude 指示")).unwrap();
+    let link = lib.join("Claude 指示/项目 › CLAUDE.md");
+    std::os::unix::fs::symlink(out.join("项目 › 子/CLAUDE.md"), &link).unwrap();
+    let ls = ok(&lib, &["ls", "Claude 指示"]);
+    assert!(ls.contains("项目 › CLAUDE"), "{ls}");
+    let doc = "Claude 指示/项目 › CLAUDE";
+    assert!(ok(&lib, &["read", doc]).contains("先跑测试"));
+    ok(&lib, &["insert", doc, "--end", "--md", "- 推之前跑 check.sh"]);
+    ok(&lib, &["replace-text", doc, "先跑测试", "先跑全部测试"]);
+    let text = std::fs::read_to_string(out.join("项目 › 子/CLAUDE.md")).unwrap();
+    assert!(text.contains("先跑全部测试") && text.contains("推之前跑 check.sh"), "{text}");
+    assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
 }

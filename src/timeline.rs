@@ -10,7 +10,7 @@ use crate::app::Workspace;
 #[cfg(not(target_family = "wasm"))]
 use crate::design::{Avatar, Button, ButtonSize, Dialog, R, color, geo, scrim};
 #[cfg(not(target_family = "wasm"))]
-use crate::settings::tr;
+use crate::l10n::tr;
 #[cfg(not(target_family = "wasm"))]
 use fdl_core::git_history::{self, Change, Choices, History, Kind};
 #[cfg(not(target_family = "wasm"))]
@@ -218,7 +218,7 @@ impl Workspace {
             let _ = w.update(cx, |w, cx| {
                 match r {
                     Ok(()) => { w.history_look(); w.show_toast_kind(crate::ui::ToastKind::Success, tr("已开始记录改动", "Recording changes"), cx); }
-                    Err(e) => w.show_toast_with(crate::design::Toast::new(crate::ui::ToastKind::Error, tr("没能开始记录改动", "Couldn't start recording changes")).description(crate::settings::diagnostic(&format!("{e:#}"))), cx),
+                    Err(e) => w.show_toast_with(crate::design::Toast::new(crate::ui::ToastKind::Error, tr("没能开始记录改动", "Couldn't start recording changes")).description(crate::l10n::diagnostic(&format!("{e:#}"))), cx),
                 }
                 cx.notify();
             });
@@ -267,7 +267,7 @@ impl Workspace {
     /// The title of the document at `rel` in `dir`, else the file's name without its extension.
     fn doc_title(&self, dir: &std::path::Path, rel: &str) -> String {
         let file = dir.join(rel);
-        self.entries.iter().find(|e| self.store.file_path(&e.id).is_some_and(|p| p == file)).map(|e| crate::settings::display_title(&e.title))
+        self.entries.iter().find(|e| self.store.file_path(&e.id).is_some_and(|p| p == file)).map(|e| crate::l10n::display_title(&e.title))
             .unwrap_or_else(|| std::path::Path::new(rel).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| rel.to_string()))
     }
 
@@ -277,7 +277,7 @@ impl Workspace {
         if wanted.is_empty() { return }
         let mut found: Vec<(usize, String)> = vec![];
         for e in self.entries.iter() {
-            if let Some(i) = self.store.file_path(&e.id).and_then(|p| wanted.get(&p)) { found.push((*i, crate::settings::display_title(&e.title).to_string())) }
+            if let Some(i) = self.store.file_path(&e.id).and_then(|p| wanted.get(&p)) { found.push((*i, crate::l10n::display_title(&e.title).to_string())) }
         }
         // several rows may name one file: each looks it up by path
         let titles: HashMap<PathBuf, String> = found.into_iter().map(|(i, t)| (self.timeline.rows[i].folder.join(self.timeline.rows[i].one.as_deref().unwrap_or_default()), t)).collect();
@@ -331,7 +331,7 @@ impl Workspace {
                         w.show_toast_kind(crate::ui::ToastKind::Success, &t, cx);
                         w.load_changes(cx);
                     }
-                    Err(e) => w.show_toast_with(crate::design::Toast::new(crate::ui::ToastKind::Error, tr("没能撤回", "Couldn't undo")).description(crate::settings::diagnostic(&format!("{e:#}"))), cx),
+                    Err(e) => w.show_toast_with(crate::design::Toast::new(crate::ui::ToastKind::Error, tr("没能撤回", "Couldn't undo")).description(crate::l10n::diagnostic(&format!("{e:#}"))), cx),
                 }
                 cx.notify();
             });

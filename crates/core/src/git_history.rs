@@ -92,7 +92,7 @@ impl Choices {
     pub fn save(&self) -> Result<()> {
         let p = Self::path();
         if let Some(d) = p.parent() { crate::vfs::create_dir_all(d)?; }
-        crate::store::write_atomic(&p, &serde_json::to_vec_pretty(self)?)
+        crate::disk::write_atomic(&p, &serde_json::to_vec_pretty(self)?)
     }
     pub fn set_folder(library_id: &str, on: bool) -> Result<()> { let mut c = Self::load(); c.folders.insert(library_id.to_string(), on); c.asks.remove(library_id); c.save() }
     /// An agent (`who`) wrote to a folder nobody answered for.
@@ -127,7 +127,7 @@ pub fn decide(folder: &Path, library_id: &str, synced: bool) -> Result<Decision>
 
 /// The agents' last saves by file (`<data>/writers/<library id>.json`: path → name and time), kept for
 /// folders with no history too, so a merge with a change made outside names who made it.
-fn writers_path(library_id: &str) -> PathBuf { crate::store::local_data_dir().join("writers").join(format!("{library_id}.json")) }
+fn writers_path(library_id: &str) -> PathBuf { crate::app_dirs::local_data_dir().join("writers").join(format!("{library_id}.json")) }
 
 /// Remembers `author` as the last to save `rel` in the library `library_id` (the newest 200 files kept).
 pub fn note_writer(library_id: &str, rel: &str, author: &str) {
@@ -138,7 +138,7 @@ pub fn note_writer(library_id: &str, rel: &str, author: &str) {
     all.insert(rel.to_string(), (author.to_string(), now));
     while all.len() > 200 { let Some(oldest) = all.iter().min_by_key(|(_, (_, t))| *t).map(|(k, _)| k.clone()) else { break }; all.remove(&oldest); }
     if let Some(dir) = path.parent() { let _ = crate::vfs::create_dir_all(dir); }
-    if let Ok(b) = serde_json::to_vec(&all) { let _ = crate::store::write_atomic(&path, &b); }
+    if let Ok(b) = serde_json::to_vec(&all) { let _ = crate::disk::write_atomic(&path, &b); }
 }
 
 /// Who last saved `rel` as an agent (`note_writer`), if anyone did.
@@ -264,7 +264,7 @@ impl History {
         if let Some(p) = git_dir.parent() { crate::vfs::create_dir_all(p)?; }
         gix::init_bare(&git_dir).with_context(|| format!("初始化 Git 仓库 {} 失败", git_dir.display()))?;
         // Ours, so `find` tells it from the user's own (who may later take it over with `git`).
-        crate::store::write_atomic(&git_dir.join("quiet-made"), folder.to_string_lossy().as_bytes())?;
+        crate::disk::write_atomic(&git_dir.join("quiet-made"), folder.to_string_lossy().as_bytes())?;
         Self::open(folder, library_id)?.ok_or_else(|| anyhow!("初始化后找不到 Git 仓库"))
     }
 
@@ -285,7 +285,7 @@ impl History {
         let mut files = BTreeMap::new();
         let mut ignores = self.root_ignores();
         self.walk(&self.folder, "", &mut ignores, &mut files, &old, &mut stats)?;
-        if stats != old { let _ = crate::store::write_atomic(&stat_path, &serde_json::to_vec(&stats).unwrap_or_default()); }
+        if stats != old { let _ = crate::disk::write_atomic(&stat_path, &serde_json::to_vec(&stats).unwrap_or_default()); }
         Ok(files)
     }
 
@@ -306,7 +306,7 @@ impl History {
         for (name, path, is_dir, len, mtime) in names {
             let r = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
             if is_dir {
-                if name == ".git" || name == crate::store::INTERNAL || crate::shown::skips_dir(&name, &parent, &beside) { continue }
+                if name == ".git" || name == crate::library_paths::INTERNAL || crate::shown::skips_dir(&name, &parent, &beside) { continue }
                 if crate::shown::ignored(ignores, &self.in_repo(&r), true) { continue }
                 self.walk(&path, &r, ignores, out, old, stats)?;
             } else {
@@ -363,7 +363,7 @@ impl History {
         for (i, part) in parts[..parts.len() - 1].iter().enumerate() {
             if let Ok(t) = crate::vfs::read_to_string(dir.join(".gitignore")) { stack.push(crate::shown::Ignore::parse(&self.in_repo(&sofar), &t)); }
             let parent = if i == 0 { self.folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() } else { parts[i - 1].to_string() };
-            if *part == ".git" || *part == crate::store::INTERNAL || crate::shown::skips_dir(part, &parent, &[]) { return false }
+            if *part == ".git" || *part == crate::library_paths::INTERNAL || crate::shown::skips_dir(part, &parent, &[]) { return false }
             sofar = if sofar.is_empty() { part.to_string() } else { format!("{sofar}/{part}") };
             if crate::shown::ignored(&stack, &self.in_repo(&sofar), true) { return false }
             dir = dir.join(part);
@@ -540,7 +540,7 @@ impl History {
             let before = f.before.as_deref().map(|b| self.blob(b)).transpose()?;
             if now == after {
                 match &before {
-                    Some(bytes) => { if let Some(p) = disk.parent() { crate::vfs::create_dir_all(p)?; } crate::store::write_atomic(&disk, bytes)?; }
+                    Some(bytes) => { if let Some(p) = disk.parent() { crate::vfs::create_dir_all(p)?; } crate::disk::write_atomic(&disk, bytes)?; }
                     None => { let _ = crate::vfs::remove_file(&disk); }
                 }
                 done.restored.push(f.path);
@@ -550,7 +550,7 @@ impl History {
             let _ = now;
             if take.contains(&f.path) {
                 match &before {
-                    Some(bytes) => { if let Some(p) = disk.parent() { crate::vfs::create_dir_all(p)?; } crate::store::write_atomic(&disk, bytes)?; }
+                    Some(bytes) => { if let Some(p) = disk.parent() { crate::vfs::create_dir_all(p)?; } crate::disk::write_atomic(&disk, bytes)?; }
                     None => { let _ = crate::vfs::remove_file(&disk); }
                 }
                 done.restored.push(f.path);
@@ -572,7 +572,7 @@ struct Stats(BTreeMap<String, (u64, u64, String)>);
 pub fn library_id(folder: &Path) -> Option<String> {
     #[derive(serde::Deserialize)]
     struct Marker { #[serde(default)] id: String }
-    let m: Marker = serde_json::from_slice(&crate::vfs::read(folder.join(crate::store::INTERNAL).join("format.json")).ok()?).ok()?;
+    let m: Marker = serde_json::from_slice(&crate::vfs::read(folder.join(crate::library_paths::INTERNAL).join("format.json")).ok()?).ok()?;
     (!m.id.is_empty()).then_some(m.id)
 }
 
@@ -583,7 +583,7 @@ impl History {
         let c = self.conflict(id, path)?;
         let disk = self.folder.join(path);
         match &c.before {
-            Some(bytes) => { if let Some(p) = disk.parent() { crate::vfs::create_dir_all(p)?; } crate::store::write_atomic(&disk, bytes)?; }
+            Some(bytes) => { if let Some(p) = disk.parent() { crate::vfs::create_dir_all(p)?; } crate::disk::write_atomic(&disk, bytes)?; }
             None => { let _ = crate::vfs::remove_file(&disk); }
         }
         let c = self.resolve(id)?;

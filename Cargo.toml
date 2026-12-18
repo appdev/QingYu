@@ -1,6 +1,6 @@
 [package]
 name = "quiet_md"
-version = "0.2.5"
+version = "0.2.6"
 edition = "2024"
 description = "A fast, local-first rich text notes app for macOS and Windows, drawn with GPUI and compatible with Feishu DocxXML"
 license = "MIT"
@@ -72,6 +72,10 @@ icu_locale_core = "2.4.0"
 # 画板's CPU renderer above a scene size (src/board/render_vello.rs), on every
 # platform; its frames are shown with GPUI's `Window::paint_pixels`.
 vello_cpu = { version = "=0.3.0", default-features = false, features = ["std", "u8_pipeline", "multithreading"] }
+
+[dev-dependencies]
+# GPUI's headless test window, for the components' behaviour contracts (`design::contract`).
+gpui = { version = "=0.3.0", features = ["test-support"] }
 
 # The web build (wasm32, a live demo for the site) runs single-threaded on stable.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]

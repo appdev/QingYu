@@ -22,7 +22,7 @@ use super::*;
 use crate::board::types::{Element, FileData};
 use crate::design::{Button, Dialog, KbdGroup, Textarea};
 use crate::input::{TextField, TextFieldEvent};
-use crate::settings::tr;
+use crate::l10n::tr;
 use crate::whiteboard::Board;
 use std::collections::BTreeMap;
 use std::sync::Arc;

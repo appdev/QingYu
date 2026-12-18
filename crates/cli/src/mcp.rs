@@ -75,9 +75,9 @@ fn handle(msg: &Value, library: &[String]) -> Option<Value> {
         "initialize" => {
             // The client is who writes: its commits in a folder's Git history carry its name.
             let client = params.pointer("/clientInfo/name").and_then(Value::as_str).unwrap_or("");
-            let mut actor = fdl_core::provenance::Actor::cli(fdl_core::provenance::ActorKind::Mcp);
+            let mut actor = fdl_core::api::util::provenance::Actor::cli(fdl_core::api::util::provenance::ActorKind::Mcp);
             if actor.name.is_empty() { actor.name = pretty_client(client); }
-            fdl_core::provenance::set_actor(actor);
+            fdl_core::api::util::provenance::set_actor(actor);
             let version = params.get("protocolVersion").and_then(Value::as_str).unwrap_or("2025-06-18");
             answer(&id, json!({ "protocolVersion": version, "capabilities": { "tools": {} }, "serverInfo": { "name": "quiet", "version": env!("CARGO_PKG_VERSION") }, "instructions": INSTRUCTIONS }))
         }

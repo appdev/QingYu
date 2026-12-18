@@ -126,14 +126,57 @@ pub fn parse(xml: &str) -> Result<Document> {
     Ok(doc)
 }
 
+/// The Feishu ids [`parse_with_ids`] read off a document: the title's (the document's own id)
+/// and each block's, by its [`BlockPath`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BlockIds {
+    pub doc: Option<String>,
+    pub blocks: Vec<(BlockPath, String)>,
+}
+
+/// Where a block sits: indices from `Document::blocks` down through `children`; a table cell's
+/// blocks are one step further, the cell's slot in the table's grid (`row * ncols + col`), then
+/// the block's index in the cell.
+pub type BlockPath = Vec<usize>;
+
+/// A Feishu document read with its block ids (`docs_ai` fetch with `export_block_id`): every
+/// block's `id="…"` taken off into [`BlockIds`] (blocks kept verbatim lose theirs and their
+/// inner blocks' too), the document as [`parse`] reads the same XML without them.
+pub fn parse_with_ids(xml: &str) -> Result<(Document, BlockIds)> {
+    let doc_id = parse_dom(xml)?.into_iter().find_map(|n| match n { Node::El(e) if e.name == "title" => e.attr("id").map(str::to_string), _ => None });
+    let outer = IDS.replace(Some(Default::default()));
+    let doc = parse(xml);
+    let map = IDS.replace(outer).unwrap_or_default();
+    let doc = doc?;
+    let mut ids = BlockIds { doc: doc_id, blocks: vec![] };
+    fn walk(bs: &[Block], at: &mut BlockPath, map: &std::collections::HashMap<u64, String>, out: &mut Vec<(BlockPath, String)>) {
+        for (i, b) in bs.iter().enumerate() {
+            at.push(i);
+            if let Some(id) = map.get(&b.id.0) { out.push((at.clone(), id.clone())) }
+            walk(&b.children, at, map, out);
+            if let BlockKind::Table(t) = &b.kind {
+                for (slot, cell) in t.rows.iter().flatten().enumerate() {
+                    at.push(slot);
+                    walk(&cell.blocks, at, map, out);
+                    at.pop();
+                }
+            }
+            at.pop();
+        }
+    }
+    walk(&doc.blocks, &mut vec![], &map, &mut ids.blocks);
+    Ok((doc, ids))
+}
+
 /// `<comments>`: one `<comment>` a thread, its `<reply>`s inside (comments.md 3).
-fn comments_of(e: &Element) -> Vec<crate::comments::Thread> {
-    use crate::comments::{Reply, Solved, Thread, parse_iso, valid_id};
+fn comments_of(e: &Element) -> Vec<crate::model::Thread> {
+    use crate::model::{Reply, Solved, Thread};
+    use crate::comments::{parse_iso, valid_id};
     let mut out: Vec<Thread> = vec![];
     for c in e.children.iter().filter_map(|n| if let Node::El(c) = n && c.name == "comment" { Some(c) } else { None }) {
         let Some(id) = c.attr("id").filter(|id| valid_id(id) && !out.iter().any(|t| t.id == *id)) else { continue };
         let replies: Vec<Reply> = c.children.iter().filter_map(|n| if let Node::El(r) = n && r.name == "reply" { Some(r) } else { None }).map(|r| Reply {
-            id: r.attr("id").filter(|i| valid_id(i)).map_or_else(|| crate::comments::new_id('r'), str::to_string),
+            id: r.attr("id").filter(|i| valid_id(i)).map_or_else(|| crate::model::new_id('r'), str::to_string),
             author: r.attr("author").unwrap_or_default().to_string(),
             at: r.attr("at").and_then(parse_iso).unwrap_or(0),
             edited: r.attr("edited").and_then(parse_iso),
@@ -158,7 +201,7 @@ fn comments_of(e: &Element) -> Vec<crate::comments::Thread> {
     out
 }
 
-fn write_comments(threads: &[crate::comments::Thread], s: &mut String) {
+fn write_comments(threads: &[crate::model::Thread], s: &mut String) {
     use crate::comments::iso;
     if threads.is_empty() { return }
     s.push_str("<comments>\n");
@@ -325,14 +368,49 @@ fn parse_blocks(children: &[Node]) -> Vec<Block> {
     out
 }
 
+thread_local! {
+    /// While [`parse_with_ids`] reads: each block's Feishu `id`, by the block's own id.
+    static IDS: std::cell::RefCell<Option<std::collections::HashMap<u64, String>>> = const { std::cell::RefCell::new(None) }
+}
+
+/// `e` without its `id` (taken into `IDS` for the block made of it), when ids are being read.
+fn take_id(e: &Element) -> (Option<String>, Option<Element>) {
+    if !feishu() { return (None, None) }
+    let Some(id) = e.attr("id").map(str::to_string) else { return (None, None) };
+    let mut e = e.clone();
+    e.attrs.retain(|(k, _)| k != "id");
+    (Some(id), Some(e))
+}
+
+fn note_id(id: Option<String>, b: &Block) {
+    if let Some(id) = id { IDS.with_borrow_mut(|m| if let Some(m) = m { m.insert(b.id.0, id); }) }
+}
+
+/// A block kept verbatim carries no Feishu ids of its own or of blocks inside it.
+fn strip_ids(e: &Element) -> Element {
+    let mut e = e.clone();
+    e.attrs.retain(|(k, _)| k != "id");
+    for c in &mut e.children { if let Node::El(c) = c && is_block_tag(&c.name) { *c = strip_ids(c) } }
+    e
+}
+
 fn parse_block(e: &Element, out: &mut Vec<Block>) {
+    let (id, stripped) = take_id(e);
+    let e = stripped.as_ref().unwrap_or(e);
+    let at = out.len();
+    parse_block_inner(e, out);
+    // (a list's items note their own)
+    if out.len() == at + 1 { note_id(id, &out[at]) }
+}
+
+fn parse_block_inner(e: &Element, out: &mut Vec<Block>) {
     let name = e.name.as_str();
     // Ours: an Excalidraw scene. Other boards (飞书's `type="blank"`, cloud
     // ones), or a scene that doesn't read, stay as they came.
     if name == "whiteboard" && e.attr("type") == Some("excalidraw") {
         let json: String = e.children.iter().filter_map(|n| if let Node::Text(t) = n { Some(t.as_str()) } else { None }).collect();
-        let height = e.attr("height").and_then(|v| v.parse::<f32>().ok()).filter(|h| h.is_finite() && *h > 0.).unwrap_or(crate::whiteboard::DEFAULT_HEIGHT);
-        if let Some(bd) = crate::whiteboard::Board::from_scene(&json, height) {
+        let height = e.attr("height").and_then(|v| v.parse::<f32>().ok()).filter(|h| h.is_finite() && *h > 0.).unwrap_or(crate::board_model::DEFAULT_HEIGHT);
+        if let Some(bd) = crate::board_model::Board::from_scene(&json, height) {
             let mut b = Block::new(BlockKind::Board(std::sync::Arc::new(bd)), RichText::default());
             b.comments = ids_attr(e);
             out.push(b);
@@ -341,10 +419,10 @@ fn parse_block(e: &Element, out: &mut Vec<Block>) {
     }
     // Ours: a 数据表, by the file it shows. Without one it stays as it came.
     if name == "datatable" && let Some(src) = e.attr("src").filter(|s| !s.is_empty()) {
-        let height = e.attr("height").and_then(|v| v.parse::<f32>().ok()).filter(|h| h.is_finite() && *h > 0.).unwrap_or(crate::table::DEFAULT_HEIGHT);
+        let height = e.attr("height").and_then(|v| v.parse::<f32>().ok()).filter(|h| h.is_finite() && *h > 0.).unwrap_or(crate::table_model::DEFAULT_HEIGHT);
         let named = |k: &str| e.attr(k).filter(|v| !v.is_empty()).map(str::to_string);
         let width = e.attr("width").and_then(|v| v.parse::<f32>().ok()).filter(|w| w.is_finite() && *w > 0.);
-        let mut b = Block::new(BlockKind::DataTable(crate::table::TableRef { doc_id: named("doc-id"), src: src.to_string(), table: named("table"), view: named("view"), height, width }), RichText::default());
+        let mut b = Block::new(BlockKind::DataTable(crate::table_model::TableRef { doc_id: named("doc-id"), src: src.to_string(), table: named("table"), view: named("view"), height, width }), RichText::default());
         b.comments = ids_attr(e);
         out.push(b);
         return;
@@ -412,7 +490,7 @@ fn parse_block(e: &Element, out: &mut Vec<Block>) {
             Block::new(
                 BlockKind::Code {
                     lang: crate::lang::from_token(e.attr("lang").unwrap_or("")),
-                    caption: e.attr("caption").map(str::to_string),
+                    caption: caption_of(e),
                     wrap: e.attr("wrap") == Some("true"),
                     show_code: e.attr("view") == Some("code"),
                     raw: e.attr("md-raw") == Some("true"),
@@ -430,9 +508,9 @@ fn parse_block(e: &Element, out: &mut Vec<Block>) {
                 BlockKind::Image {
                     src_kind: kind,
                     src,
-                    width: e.attr("width").and_then(|v| v.parse().ok()),
-                    height: e.attr("height").and_then(|v| v.parse().ok()),
-                    caption: e.attr("caption").filter(|c| !c.is_empty()).map(str::to_string),
+                    width: e.attr("width").and_then(|v| v.parse::<f32>().ok()).map(|w| scaled(e, w)),
+                    height: e.attr("height").and_then(|v| v.parse::<f32>().ok()).map(|h| scaled(e, h)),
+                    caption: caption_of(e).filter(|c| !c.is_empty()),
                     crop: e.attr("crop").and_then(parse_crop),
                     share: e.attr("width-ratio").and_then(|v| v.parse::<f32>().ok()).filter(|r| *r > 0. && *r <= 1.),
                 },
@@ -462,6 +540,7 @@ fn parse_block(e: &Element, out: &mut Vec<Block>) {
                     let ratio = c.attr("width-ratio").and_then(|v| v.parse().ok()).unwrap_or(0.5);
                     let mut b = Block::new(BlockKind::Column { ratio }, RichText::default())
                         .with_children(non_empty(parse_blocks(&c.children)));
+                    note_id(take_id(c).0, &b);
                     b.comments = ids_attr(c);
                     b
                 })
@@ -475,17 +554,37 @@ fn parse_block(e: &Element, out: &mut Vec<Block>) {
             Block::new(BlockKind::File(file_of(figure_source(e).unwrap_or(e), view)), RichText::default())
         }
         _ if is_inline_object(name) => Block::new(BlockKind::Text, inline_text(std::slice::from_ref(&Node::El(e.clone())))),
+        _ if feishu() => Block::new(BlockKind::Raw { tag: e.name.clone(), xml: serialize_el(&strip_ids(e)) }, RichText::default()),
         _ => Block::new(BlockKind::Raw { tag: e.name.clone(), xml: serialize_el(e) }, RichText::default()),
     };
     block.align = parse_align(e);
-    // Images are centred by default.
-    if e.name == "img" && e.attr("align").is_none() {
+    // Images are centred by default (飞书's are left: it leaves `align` out for left).
+    if e.name == "img" && e.attr("align").is_none() && !feishu() {
         block.align = Align::Center;
     }
     block.folded = e.attr("folded") == Some("true");
     block.bg = parse_bg(e, &block.kind);
     if !matches!(block.kind, BlockKind::Raw { .. }) { block.comments = ids_attr(e); }
     out.push(block);
+}
+
+/// Reading a Feishu document ([`parse_with_ids`]).
+fn feishu() -> bool { IDS.with_borrow(|m| m.is_some()) }
+
+/// A code block's or image's caption; Feishu ends every one with a newline (an empty one is just that).
+fn caption_of(e: &Element) -> Option<String> {
+    let c = e.attr("caption")?;
+    if !feishu() { return Some(c.to_string()) }
+    let c = c.strip_suffix('\n').unwrap_or(c);
+    (!c.is_empty()).then(|| c.to_string())
+}
+
+/// Feishu keeps an image's natural size and the `scale` it is shown at; the model keeps the size shown.
+fn scaled(e: &Element, v: f32) -> f32 {
+    match e.attr("scale").and_then(|s| s.parse::<f32>().ok()).filter(|s| feishu() && s.is_finite() && *s > 0.) {
+        Some(s) => (v * s).round(),
+        None => v,
+    }
 }
 
 fn non_empty(mut v: Vec<Block>) -> Vec<Block> {
@@ -496,6 +595,14 @@ fn non_empty(mut v: Vec<Block>) -> Vec<Block> {
 }
 
 fn parse_li(li: &Element, ordered: bool) -> Block {
+    let (id, stripped) = take_id(li);
+    let li = stripped.as_ref().unwrap_or(li);
+    let b = parse_li_inner(li, ordered);
+    note_id(id, &b);
+    b
+}
+
+fn parse_li_inner(li: &Element, ordered: bool) -> Block {
     let (inline, mut nested) = split_inline_and_blocks(&li.children);
     // A <li> whose only content is a <p> uses the paragraph's text (and its nested blocks).
     let mut text = inline_text(&inline);
@@ -772,7 +879,9 @@ fn inline_of(e: &Element) -> Inline {
         // FORMAT 4 writes the target as a path relative to the file (`href`);
         // the store turns it into the document's id while it is open.
         "cite" if e.attr("type") == Some("doc") => {
-            e.attr("doc-id").or_else(|| e.attr("href")).map(|id| InlineKind::DocLink(InlineDocLink { id: id.to_string(), title: code_text(&e.children) }))
+            // Feishu writes the title as an attribute, the element empty.
+            let title = Some(code_text(&e.children)).filter(|t| !t.is_empty()).or_else(|| e.attr("title").map(str::to_string)).unwrap_or_default();
+            e.attr("doc-id").or_else(|| e.attr("href")).map(|id| InlineKind::DocLink(InlineDocLink { id: id.to_string(), title }))
         }
         "footnote-ref" => e.attr("id").filter(|id| !id.is_empty()).map(|id| InlineKind::Footnote(id.to_string())),
         _ => None,
@@ -908,6 +1017,16 @@ pub fn serialize(doc: &Document) -> String {
     write_blocks(&doc.blocks, &mut s, 0);
     write_comments(&doc.comments, &mut s);
     s
+}
+
+/// DocxXML on one line, nothing indented: what goes to Feishu, which takes the spaces and
+/// newlines between blocks for text (feishu-sync.md §8.2). Written as table cells are (newlines
+/// in content as `&#10;`), so it reads back as [`serialize`]'s output does.
+pub fn serialize_compact(doc: &Document) -> String {
+    let outer = IN_CELL.replace(true);
+    let s = serialize(doc);
+    IN_CELL.set(outer);
+    s.replace('\n', "")
 }
 
 thread_local! {
@@ -1453,6 +1572,25 @@ mod tests {
         assert_eq!(serialize(&parse(&xml).unwrap()), xml);
     }
 
+    /// `FDL_PERF_DOC=<file.xml> cargo test --release -- --ignored parse_and_serialize_speed --nocapture`
+    #[test]
+    #[ignore]
+    fn parse_and_serialize_speed() {
+        let path = std::env::var("FDL_PERF_DOC").expect("FDL_PERF_DOC");
+        let xml = std::fs::read_to_string(path).unwrap();
+        let t = web_time::Instant::now();
+        let doc = parse(&xml).unwrap();
+        let parsed = t.elapsed();
+        let t = web_time::Instant::now();
+        let out = serialize(&doc);
+        let serialized = t.elapsed();
+        let t = web_time::Instant::now();
+        let copy = doc.clone();
+        let cloned = t.elapsed();
+        eprintln!("{} bytes: parse {parsed:?}, serialize {serialized:?}, clone {cloned:?}", out.len());
+        drop(copy);
+    }
+
     #[test]
     fn cell_content_keeps_its_newlines() {
         let src = "<title>T</title><table><colgroup><col width=\"100\"/></colgroup><tbody><tr><td><pre lang=\"rust\"><code>fn a() {\n    1\n}</code></pre><p>x<br/>y</p><chat_card id=\"c\">a\nb</chat_card></td></tr></tbody></table><pre lang=\"rust\"><code>top\nlevel</code></pre>";
@@ -1721,5 +1859,30 @@ mod tests {
         let doc = parse("<table><tbody><tr><td><ul>  <li>a    <p>b</p>  </li></ul><p>c  <p>d</p></p></td></tr></tbody></table>").unwrap();
         let x = serialize(&doc);
         assert!(x.contains("<td><ul><li>a<p>b</p></li></ul><p>c<p>d</p></p></td>"), "{x}");
+    }
+
+    /// Round-trips every document of a real library (its folders too): FDL_ROUNDTRIP_DIR=<library> cargo test -- --ignored
+    #[test]
+    #[ignore]
+    fn library_round_trips() {
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let path = e.unwrap().path();
+                if path.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')) { continue; }
+                if path.is_dir() { walk(&path, out); } else if path.extension().is_some_and(|x| x == "xml") { out.push(path); }
+            }
+        }
+        let dir = std::env::var("FDL_ROUNDTRIP_DIR").expect("FDL_ROUNDTRIP_DIR");
+        let mut files = vec![];
+        walk(std::path::Path::new(&dir), &mut files);
+        assert!(!files.is_empty(), "no documents under {dir}");
+        for path in files {
+            let src = std::fs::read_to_string(&path).unwrap();
+            let doc = parse(&src).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let x = serialize(&doc);
+            let again = parse(&x).unwrap();
+            assert_eq!(serialize(&again), x, "{} is not stable", path.display());
+            assert_eq!(again.plain_text(), doc.plain_text(), "{} lost text", path.display());
+        }
     }
 }

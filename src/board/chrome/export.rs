@@ -29,7 +29,7 @@ use crate::board::restore::{LoadError, RestoreOpts, SceneData, load_from_blob};
 use crate::board::types::Element;
 use crate::design::{Button, ButtonSize, Dialog, Segment, Segmented, Switch};
 use crate::input::{TextField, TextFieldEvent};
-use crate::settings::tr;
+use crate::l10n::tr;
 use crate::ui::TipExt;
 use crate::whiteboard::{Board, ImageExport};
 use std::path::PathBuf;

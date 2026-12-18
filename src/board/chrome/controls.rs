@@ -14,7 +14,7 @@ use super::*;
 use super::tip::ExTip;
 use crate::board::action::BoardAction;
 use crate::design::{Button, ButtonSize};
-use crate::settings::tr;
+use crate::l10n::tr;
 
 pub(crate) fn footer(me: &BoardView, cx: &mut Context<BoardView>) -> impl IntoElement {
     let pct = format!("{}%", (me.viewport().zoom * 100.).round() as i64);

@@ -34,13 +34,13 @@ fn print_link(src: &str, name: Option<&str>) -> Option<String> {
     }
 }
 
-fn html_lang(lang: crate::settings::Lang) -> &'static str {
-    match lang { crate::settings::Lang::Zh => "zh-CN", l => l.code() }
+fn html_lang(lang: crate::l10n::Lang) -> &'static str {
+    match lang { crate::l10n::Lang::Zh => "zh-CN", l => l.code() }
 }
 
 pub fn to_html(doc: &Document, opts: &Options) -> String {
     let library = crate::store::Store::active_dir();
-    let lang = html_lang(crate::settings::lang());
+    let lang = html_lang(crate::l10n::lang());
     crate::theme::light(|| fdl_html::page(doc, &fdl_html::Options {
         sub_pages: opts.sub_pages, style: &PrintStyle(opts.style), base: &PrintStyle(&Style::plain(false)),
         print_assets: Some(fdl_html::PrintAssets {
@@ -49,9 +49,9 @@ pub fn to_html(doc: &Document, opts: &Options) -> String {
         }),
         link: &print_link,
         labels: Labels {
-            image: crate::settings::tr("图片", "Picture"),
-            image_unavailable: crate::settings::tr("图片不可用", "Image unavailable"),
-            countdown: ["天", "时", "分", "秒"].map(crate::settings::text),
+            image: crate::l10n::tr("图片", "Picture"),
+            image_unavailable: crate::l10n::tr("图片不可用", "Image unavailable"),
+            countdown: ["天", "时", "分", "秒"].map(crate::l10n::text),
         },
         now_ms: crate::time::now_ms(),
         lang,
@@ -69,7 +69,7 @@ fn data_uri(src: &str) -> Option<String> {
             .then(|| src.to_string());
     }
     let remote = src.starts_with("http://") || src.starts_with("https://");
-    let read = |p: PathBuf| crate::store::read_bounded(&p, 20 * 1024 * 1024).ok();
+    let read = |p: PathBuf| fdl_core::vfs::read_bounded(&p, 20 * 1024 * 1024).ok();
     // In the library, as written; else where the page finds it (#751: another top folder, a picture a
     // .md links outside its vault, a path written on another computer), a picture's bytes alone.
     let (bytes, inside) = if remote {
@@ -240,9 +240,9 @@ mod tests {
             ..Default::default()
         };
         let h = to_html(&doc, &Options { sub_pages: &[], style: crate::themes::active() });
-        assert!(h.contains(&format!("<html lang=\"{}\">", html_lang(crate::settings::lang()))));
-        assert_eq!(html_lang(crate::settings::Lang::Zh), "zh-CN");
-        assert_eq!(html_lang(crate::settings::Lang::Ar), "ar");
+        assert!(h.contains(&format!("<html lang=\"{}\">", html_lang(crate::l10n::lang()))));
+        assert_eq!(html_lang(crate::l10n::Lang::Zh), "zh-CN");
+        assert_eq!(html_lang(crate::l10n::Lang::Ar), "ar");
         assert!(h.contains("border-inline-start:"));
         assert!(h.contains("padding-inline-start:"));
         assert!(h.contains("margin-inline-end:"));

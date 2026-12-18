@@ -3,7 +3,7 @@
 //! would rewrite any page, a question says how many, and 确定 makes it one undo step.
 
 use super::*;
-use crate::settings::tr;
+use crate::l10n::tr;
 
 pub(crate) struct PagesAsk {
     /// The pages it rewrites.

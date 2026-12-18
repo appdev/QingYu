@@ -600,7 +600,7 @@ width, height). Needs macOS or Windows (unsupported elsewhere).
   qingyu render 周报 --png
   qingyu render '周报#本周进展' --section --png --theme dark
   qingyu render 架构图 --png --frame 登录流程 --out /tmp/login.png"),
-    (&["open"], "qingyu open DOC[#REF] [--dry-run] | qingyu open --folder FOLDER | qingyu open --trash
+    (&["open"], "qingyu open DOC[#REF] [--focus] [--dry-run] | qingyu open --folder FOLDER | qingyu open --trash
 
 Shows the document in QingYu, scrolled to the block REF names and with that
 block selected (REF as `qingyu read` takes it: #3~k7f2, #2.1 or a heading's
