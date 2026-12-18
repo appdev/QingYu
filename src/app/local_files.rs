@@ -1,6 +1,7 @@
 //! Opening files and links in the window (its routing): Markdown files picked or handed over by the
 //! system, a page's own link, and a file's or another app's link (`external_link`, asking first where
 //! it should). `local_files` and `external_link` keep the features' own types and logic.
+#![allow(dead_code)]
 use crate::local_files::DELIVERING;
 #[cfg(not(target_family = "wasm"))]
 use crate::local_files::{BEHIND, arrived, is_link};
@@ -49,7 +50,6 @@ impl Workspace {
 
     /// An `alone` window's sidebar: the folder's name, then each file in it Quiet opens; a click
     /// opens that file in this window (`quick_note::show_document`).
-
     pub(crate) fn render_folder_files(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         use crate::sidebar::{ROW_H, ROW_GAP, ROW_ICON, ROW_R, SB_X};
         use crate::theme::{self, Theme};
@@ -246,7 +246,7 @@ impl Workspace {
     /// An item of the Home Screen's long-press menu: 新建文档 opens a new document where 新建
     /// (⌘N) puts it, its title taking the keyboard. Nothing without a folder to write in (a
     /// phone not signed in shows the sign-in page).
-    fn home_shortcut(&mut self, kind: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn home_shortcut(&mut self, _kind: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.new_doc(window, cx);
         window.request_virtual_keyboard();
     }

@@ -109,10 +109,12 @@ impl SharedStore {
     /// Whether `dir` may be added as a top-level folder (`TopFolders::check`); nothing changes.
     pub fn check_folder(&self, dir: &Path) -> std::result::Result<PathBuf, AddError> { self.0.borrow().tops.check(dir) }
     pub fn add_folder(&self, dir: &Path) -> std::result::Result<String, AddError> { let r = self.0.borrow_mut().tops.add(dir); self.folders_changed(); r }
+    #[allow(dead_code)]
     pub(crate) fn workspace_busy(&self) -> bool {
         let sh = self.0.borrow();
         sh.loading || sh.relisting || self.file_task_busy()
     }
+    #[allow(dead_code)]
     pub(crate) fn switch_workspace(&self, dir: &Path) -> std::result::Result<(), AddError> {
         let mut sh = self.0.borrow_mut();
         let key = sh.tops.switch_workspace(dir)?;
@@ -161,6 +163,7 @@ impl SharedStore {
         top_hint(&tops, &key_path)
     }
     /// `.quiet/format.json` say: what an older release would have to read (更新日志's 回滚).
+    #[allow(dead_code)]
     pub fn library_format(&self) -> u32 {
         let read = |p: &Path| fdl_core::vfs::read(p.join(fdl_core::library_paths::INTERNAL).join("format.json")).ok()
             .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).and_then(|v| v.get("format")?.as_u64()).map(|f| f as u32);

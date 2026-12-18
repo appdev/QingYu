@@ -39,6 +39,7 @@
 //! enables the check in unsigned builds, and allows http and any host). The public key can be replaced at
 //! build time with `QUIET_MD_UPDATE_PUBKEY`.
 
+#![allow(dead_code)]
 use gpui::*;
 use serde::Deserialize;
 use std::collections::HashMap;

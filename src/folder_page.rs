@@ -4,6 +4,7 @@
 
  
 pub(crate) const THUMB_SCALE: f32 = 0.5;
+#[allow(dead_code)]
 pub(crate) const LIST_TOP: f32 = crate::design::HEADER_H + 8. + 8. + 33.;
 #[path = "thumb_style.rs"]
 pub(crate) mod bs;
@@ -486,6 +487,7 @@ pub(crate) fn in_sort_sub(p: Point<Pixels>) -> bool { SORT_SUB.with(|s| s.get())
 pub struct FolderPage {
     pub grid: bool,
     /// A phone's own choice: its pages are cards, two to a row, unless a list is asked for there.
+    #[allow(dead_code)]
     pub phone_list: bool,
     /// A phone's cards: a preview not built yet is queued here and built between frames
     /// (`pump_thumbs`), not in the frame that scrolls it into view.

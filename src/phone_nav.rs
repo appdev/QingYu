@@ -13,7 +13,7 @@
 use crate::l10n::{display_title, tr};
 use crate::store::Entry;
 use crate::theme::Theme;
-use gpui::{prelude::FluentBuilder, *};
+use gpui::*;
 use std::time::Duration;
 use web_time::Instant;
 

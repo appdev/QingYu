@@ -68,7 +68,6 @@ fn other_name(family: &str, cx: &App) -> bool {
     true
 }
 
-use crate::logging::NO_SUCH_FAMILY;
 
 /// Whether the text system finds `family` itself: a family it does not have
 /// resolves to the same fallback face as any other it does not have.

@@ -454,6 +454,7 @@ impl Workspace {
     }
 
     /// Every page this window shows, in front and in the tabs behind.
+    #[allow(dead_code)]
     pub(crate) fn all_editors(&self) -> Vec<Entity<Editor>> {
         self.editor.iter().cloned().chain(self.tabs.panes.iter().flat_map(|p| p.tabs.iter()).filter_map(|t| t.state.as_ref()?.editor.clone())).collect()
     }

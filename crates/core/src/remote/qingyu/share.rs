@@ -1,7 +1,7 @@
 //! Public snapshots, independent of the encrypted sync vault.
 
 use super::{api::{ApiClient, ApiError}, crypto::sha256_hex};
-use crate::{share_theme::ShareTheme, markdown, model::{Block, BlockKind, Document, RichText}, remote::{Http, Request}, store};
+use crate::{share_theme::ShareTheme, markdown, model::{Block, BlockKind, Document, RichText}, remote::{Http, Request}};
 use anyhow::{Context, Result, anyhow, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};

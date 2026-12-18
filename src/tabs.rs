@@ -431,6 +431,7 @@ pub(crate) fn tab_face(b: Bounds<Pixels>) -> Option<Path> {
 
 /// Strip `s` less the face of the tab in front in slot `b` (`tab_face`'s outline, walked backwards),
 /// which stands on the strip's foot: the tint of a strip floating over the document.
+#[allow(dead_code)]
 fn strip_around(s: Bounds<Pixels>, b: Bounds<Pixels>) -> Option<Path> {
     const K: f32 = 0.552_284_8;
     let (x0, y0, w, h) = (b.left(), b.top(), b.size.width, b.size.height);

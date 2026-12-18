@@ -10,6 +10,7 @@
 //! pages as before (`folders.rs`, `folder_page.rs`).
 
  
+#![allow(dead_code)]
 use gpui::*;
 use std::cell::RefCell;
 use std::collections::HashMap;

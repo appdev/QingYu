@@ -2,6 +2,7 @@
 //! what only the window does with one — saving what's typed before, writing a version back over the
 //! page, opening a copy. The drawer and the bar are `history::{drawer, banner}`; what their buttons
 //! ask (`history::Act`) is answered here.
+#![allow(dead_code)]
 use crate::app::Workspace;
 use fdl_core::editor::core::Core;
 use gpui::*;

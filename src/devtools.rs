@@ -144,26 +144,23 @@ pub fn parked(mut options: WindowOptions, cx: &App) -> WindowOptions {
     options
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) fn picture_parity_width() -> bool { false }
+
 /// Move a scripted window off screen where it still renders (unless `FDL_NOPARK`).
 pub(crate) async fn park(ns_view: usize, cx: &mut AsyncApp) {
     let _ = ns_view;
     cx.background_executor().timer(Duration::from_millis(800)).await;
     #[cfg(target_os = "macos")]
     if std::env::var_os("FDL_NOPARK").is_none() {
-        // The window can close during any wait. Get its native view again before using it.
-        let view = |cx: &mut AsyncApp| handle.update(cx, |_, window, _| ns_view_of(window)).ok().flatten();
-        let Some(ns_view) = view(cx) else { return };
         // Opened parked already (`parked`): kept where it is when it renders there. Moving it
         // again had AppKit pull it onto the screen's edge, over the user's windows, for a moment.
         native::float(ns_view);
         cx.background_executor().timer(Duration::from_millis(250)).await;
-        let Some(ns_view) = view(cx) else { return };
         if native::is_visible(ns_view) && native::off_screen(ns_view) { return }
         for origin in native::park_candidates(ns_view) {
-            let Some(ns_view) = view(cx) else { return };
             native::place(ns_view, origin);
             cx.background_executor().timer(Duration::from_millis(250)).await;
-            let Some(ns_view) = view(cx) else { return };
             if native::is_visible(ns_view) { return }
         }
         eprintln!("devtools: no visible off-screen spot; window may stop rendering");
@@ -703,5 +700,6 @@ pub(crate) fn ns_view_of(window: &Window) -> Option<usize> {
 /// The script driver (`app::devtools::start`), handed over at launch: a window opened below the shell
 /// (the component gallery's) starts the script through here.
 static DRIVER: std::sync::OnceLock<fn(&mut Window, &mut App)> = std::sync::OnceLock::new();
+#[allow(dead_code)]
 pub fn set_driver(start: fn(&mut Window, &mut App)) { let _ = DRIVER.set(start); }
 pub fn start(window: &mut Window, cx: &mut App) { if let Some(start) = DRIVER.get() { start(window, cx) } }

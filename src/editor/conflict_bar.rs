@@ -6,6 +6,7 @@
 //! The other way round, where this computer's blocks were the ones replaced: 这里换成了 <设备> 的修改,
 //! with 知道了 / 恢复我的 / 都保留 and a fold showing this computer's.
 
+#![allow(dead_code)]
 use crate::l10n::tr;
 use gpui::*;
 use std::path::PathBuf;

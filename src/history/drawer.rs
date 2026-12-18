@@ -1,5 +1,6 @@
 //! 版本历史's drawer and the bar over a version being viewed, drawn from the window's
 //! `HistoryView`; each button says what it does (`Act`) and the window does it.
+#![allow(dead_code)]
 use crate::design::HEADER_H;
 use crate::input::TextField;
 use crate::theme::{self, Theme};

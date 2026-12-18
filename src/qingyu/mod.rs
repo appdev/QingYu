@@ -250,6 +250,7 @@ impl QingYu {
     }
 
     #[cfg(not(target_family = "wasm"))]
+    #[allow(dead_code)]
     pub fn set_workspace(key: String, name: String, path: PathBuf, cx: &mut App) { runtime::set_workspace(key, name, path, cx); }
 
     #[cfg(not(target_family = "wasm"))]

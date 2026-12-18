@@ -3,6 +3,7 @@
 //! did undone. Each tab holds one (`TabState`). What only the window does (saving what's typed first,
 //! writing a version back, opening a copy) stays the window's (app/versions.rs), which calls in here
 //! with the page's editor and the library.
+#![allow(dead_code)]
 use super::{HistoryView, Preview, VersionRename};
 use crate::editor::view::Editor;
 use crate::editor_ui::ToastKind;
@@ -64,7 +65,7 @@ impl Versions {
 
     /// Show a snapshot in the page, read-only. The first call remembers what
     /// the editor held so 返回当前 can put it back untouched.
-    pub(crate) fn preview(&mut self, name: &str, store: &SharedStore, ed: Option<&Entity<Editor>>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn preview(&mut self, name: &str, store: &SharedStore, ed: Option<&Entity<Editor>>, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(h) = self.view.as_ref() else { return };
         let id = h.id.clone();
         let marks_on = h.marks;

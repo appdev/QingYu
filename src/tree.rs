@@ -112,6 +112,7 @@ impl<'a> Tree<'a> {
     }
 
     /// Count each folder's documents once, including the notes in collapsed subfolders.
+    #[allow(dead_code)]
     pub(crate) fn doc_counts(&self) -> rustc_hash::FxHashMap<String, usize> {
         let mut counts = rustc_hash::FxHashMap::default();
         for (e, _) in self.rows(|_| true).into_iter().rev().filter(|(e, _)| e.meta.folder.is_some()) {
@@ -206,6 +207,34 @@ pub(crate) fn one_top(mut keys: impl Iterator<Item = Option<String>>) -> Option<
     let first = keys.next()??;
     keys.all(|k| k.as_deref() == Some(first.as_str())).then_some(first)
 }
+
+
+pub(crate) struct FolderPicker {
+    pub target: Option<String>,
+    pub(crate) expanded: HashSet<String>,
+    pub(crate) search: Entity<TextField>,
+    pub(crate) scroll: ScrollHandle,
+    _search: Subscription,
+}
+
+impl FolderPicker {
+    pub(crate) fn new(top: Option<String>, cancel: fn(&mut Workspace, &mut Window, &mut Context<Workspace>), window: &mut Window, cx: &mut Context<Workspace>) -> Entity<Self> {
+        let search = cx.new(|cx| {
+            let mut field = TextField::new("搜索目标位置", cx);
+            field.placeholder_color = Theme::text_placeholder();
+            field
+        });
+        let sub = cx.subscribe_in(&search, window, move |w, _, ev: &TextFieldEvent, window, cx| {
+            if let TextFieldEvent::Cancel = ev { cancel(w, window, cx); }
+            cx.notify();
+        });
+        let expanded = top.map(|key| crate::shared_store::top_row(&key)).into_iter().collect();
+        cx.new(|_| Self { target: None, expanded, search, scroll: ScrollHandle::new(), _search: sub })
+    }
+
+    pub(crate) fn focus_handle(&self, cx: &App) -> FocusHandle { self.search.focus_handle(cx) }
+}
+
 
 
 #[cfg(test)]
@@ -416,30 +445,3 @@ mod tests {
         }
     }
 }
-
-pub(crate) struct FolderPicker {
-    pub target: Option<String>,
-    pub(crate) expanded: HashSet<String>,
-    pub(crate) search: Entity<TextField>,
-    pub(crate) scroll: ScrollHandle,
-    _search: Subscription,
-}
-
-impl FolderPicker {
-    pub(crate) fn new(top: Option<String>, cancel: fn(&mut Workspace, &mut Window, &mut Context<Workspace>), window: &mut Window, cx: &mut Context<Workspace>) -> Entity<Self> {
-        let search = cx.new(|cx| {
-            let mut field = TextField::new("搜索目标位置", cx);
-            field.placeholder_color = Theme::text_placeholder();
-            field
-        });
-        let sub = cx.subscribe_in(&search, window, move |w, _, ev: &TextFieldEvent, window, cx| {
-            if let TextFieldEvent::Cancel = ev { cancel(w, window, cx); }
-            cx.notify();
-        });
-        let expanded = top.map(|key| crate::shared_store::top_row(&key)).into_iter().collect();
-        cx.new(|_| Self { target: None, expanded, search, scroll: ScrollHandle::new(), _search: sub })
-    }
-
-    pub(crate) fn focus_handle(&self, cx: &App) -> FocusHandle { self.search.focus_handle(cx) }
-}
-

@@ -27,6 +27,7 @@ pub(crate) mod devtools;
 /// Release builds drive no scripts (see `crate::devtools`'s stand-in).
 #[cfg(not(feature = "devtools"))]
 pub(crate) mod devtools {
+    #[allow(dead_code)]
     pub fn start(_: &mut gpui::Window, _: &mut gpui::App) {}
     pub fn opened(_: &mut gpui::Window, _: &mut gpui::App) {}
     pub fn frame_probe() -> Option<gpui::AnyElement> { None }

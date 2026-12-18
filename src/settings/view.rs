@@ -1,6 +1,7 @@
 //! 设置's pages and their menus, an entity of its own: the window shows it while 设置 is in front
 //! and keeps which view that is, the sidebar's list of pages beside it and the window's buttons
 //! by the traffic lights (`Host`); what a page asks of the window comes back as `SettingsAsk`.
+#![allow(dead_code)]
 use crate::settings::{DOC_CUSTOM, GAP_CUSTOM, LINE_CUSTOM};
 use crate::design::rows::NARROW;
 use crate::l10n::{Lang, lang, tr, label};

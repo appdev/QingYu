@@ -17,8 +17,6 @@ use gpui::prelude::FluentBuilder;
 /// Where a bar goes.
 pub use crate::editor::conflict_bar::{Bar, Place};
 
-/// One bar: the record it settles, the other computer, where it goes, and the other side's words.
-
 fn blocks_text(blocks: &[Block]) -> String {
     blocks.iter().map(fdl_core::block_ref::text_of).filter(|t| !t.trim().is_empty()).collect::<Vec<_>>().join("\n")
 }

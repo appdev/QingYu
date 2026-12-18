@@ -42,6 +42,7 @@ fn is_image_name(p: &Path) -> bool {
 }
 
 /// Text that is one SVG document and nothing else (ChatGPT's 复制 on an SVG code block).
+#[allow(dead_code)]
 pub(super) fn is_svg_text(t: &str) -> bool {
     let t = t.trim();
     let body = t.strip_prefix("<?xml").and_then(|r| r.split_once("?>")).map_or(t, |(_, r)| r.trim_start());

@@ -54,6 +54,7 @@ pub fn doc_props() -> bool { DOC_PROPS.load(Ordering::Relaxed) }
 pub fn paragraph_focus() -> bool { PARAGRAPH_FOCUS.load(Ordering::Relaxed) }
 /// 编辑 › 插入菜单样式 › 平铺: the menus that list the blocks to insert (「/」, the "+" left of a
 /// block and 在下方添加) lay every block out in columns by kind (`menus::TILES`) rather than a list.
+#[allow(dead_code)]
 pub fn insert_tiles() -> bool { INSERT_TILES.load(Ordering::Relaxed) }
 
 /// Browsers 打开链接 can offer, by the name `open -a` takes. Only the ones

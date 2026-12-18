@@ -54,6 +54,7 @@ mod devtools {
         *PHASE.get_or_init(|| std::env::var(SELFTEST_PHASE_ENV).ok().and_then(|p| p.parse().ok()).filter(|p| (1..=2).contains(p)))
     }
     pub fn mark(_: &str) {}
+    #[allow(dead_code)]
     pub fn set_driver(_: fn(&mut gpui::Window, &mut gpui::App)) {}
     pub fn start(_: &mut gpui::Window, _: &mut gpui::App) {}
     pub fn parked(options: gpui::WindowOptions, _: &gpui::App) -> gpui::WindowOptions { options }

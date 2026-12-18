@@ -797,6 +797,7 @@ pub(crate) fn svg_fonts() -> std::sync::Arc<resvg::usvg::fontdb::Database> {
 }
 
 /// An SVG's own size, in points.
+#[allow(dead_code)]
 pub(crate) fn svg_size(bytes: &[u8]) -> Option<(f32, f32)> {
     let opt = resvg::usvg::Options::default();
     let s = resvg::usvg::Tree::from_data(bytes, &opt).ok()?.size();

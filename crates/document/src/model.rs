@@ -221,9 +221,6 @@ pub struct Run {
     pub marks: Marks,
 }
 
-/// The object replacement character standing for an inline object (an
-/// equation, a file, a link to a page …) in a line's text; `Marks::inline` says which.
-
 /// Plain text plus a run-length list of marks. `runs` always covers `text`
 /// exactly (sum of lens == text.len()), with no zero-length runs and adjacent
 /// runs having different marks.

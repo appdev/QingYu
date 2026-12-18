@@ -310,6 +310,7 @@ enum Cmd {
     Share { account: String, source: String, action: Box<share::Action>, control: Arc<share::Control>, reply: Sender<anyhow::Result<share::State>> },
     ShareSaved { account: String, source: String, note: Arc<share::SavedNote>, control: Arc<share::Control> },
     ShareRevoked { account: String, source: String },
+    #[allow(dead_code)]
     SetWorkspace(BoundFolder),
     SyncNow,
     RemotePoke,

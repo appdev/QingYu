@@ -1,6 +1,7 @@
 //! The window's side of a folder's page and its navigation: opening a folder, its header's path
 //! and the crumbs a long path folds, the page laid out in its view, a folder's row menu (its
 //! rows `folders::row_menu`'s), and where a new page goes.
+#![allow(dead_code)]
 use crate::app::Workspace; use crate::shell::View;
 use crate::design::Pointer;
 use crate::l10n::{display_title, tr};

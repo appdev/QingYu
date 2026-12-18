@@ -161,6 +161,7 @@ impl Workspace {
     }
 
     /// The first folder, made on the device: added, synced to a new cloud folder, opened.
+    #[allow(dead_code)]
     pub(crate) fn new_cloud_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A name no folder in the cloud has: an empty folder of a cloud folder's name would join that one
         // instead of making a new one.

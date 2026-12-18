@@ -1,6 +1,7 @@
 //! The top-level folders from the library session's side: adding (the open panel, a drop, Open With),
 //! removing, renaming and following them, and answering their rows (`folder_tops::Act`); the
 //! feature draws them (`folder_tops`), `local_folders` picks folders.
+#![allow(dead_code)]
 use crate::app::Workspace; use crate::shell::{RowMenu, View};
 use crate::l10n::tr;
 use crate::ui::ToastKind;
@@ -10,8 +11,6 @@ use gpui::*;
 use std::path::PathBuf;
 use std::rc::Rc;
 use crate::local_folders::pick;
-
-/// The dialog for a library that couldn't be made at `at` (#660).
 
 impl Workspace {
     /// 添加文件夹…: pick folders and add them to the sidebar where they are.

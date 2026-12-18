@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! 版本历史: a drawer on the right while the page itself shows the chosen
 //! snapshot in place, read-only — the Google Docs / 飞书 shape. The drawer is
 //! the index (grouped by day, with the size of each change); the page is the
@@ -6,25 +7,18 @@
 //! Nothing here writes the previewed text back: the editor is put in reading
 //! mode (`Editor::set_preview`) and `flush` refuses while a preview is up.
 
-use crate::design::HEADER_H;
 use crate::editor::core::Core;
-use crate::input::{TextField, TextFieldEvent};
-use crate::theme::{self, Theme};
-use crate::ui::{format_date, format_time};
-use crate::design::{Button, ButtonSize, Popover, Segment, Segmented, menu as dmenu};
-use fdl_core::changes::Change;
-use fdl_core::model::BlockId;
+use crate::input::TextField;
+use crate::ui::format_date;
 use fdl_core::versions::Version;
 use fdl_core::remote::cloud::api::FileVersion;
-use gpui::{prelude::FluentBuilder, *};
-use std::collections::{HashMap, HashSet};
+use gpui::*;
+use std::collections::HashMap;
 
 mod drawer;
 pub(crate) use drawer::{Act, OnAct, banner, drawer};
 mod versions;
-pub(crate) use versions::{CloudReads, Versions};
-#[cfg(not(target_family = "wasm"))]
-pub(crate) use drawer::ask;
+pub(crate) use versions::Versions;
 
 pub type Past = ();
 
