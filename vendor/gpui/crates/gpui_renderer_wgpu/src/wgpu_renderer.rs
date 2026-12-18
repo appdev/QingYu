@@ -1725,11 +1725,9 @@ impl WgpuRendererCore {
         {
             return;
         }
-        let usage = if self.transient_attachments {
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TRANSIENT_ATTACHMENT
-        } else {
-            wgpu::TextureUsages::RENDER_ATTACHMENT
-        };
+        // Backdrop sub-passes load/store depth across passes, which forbids TRANSIENT_ATTACHMENT.
+        let _ = self.transient_attachments;
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
         let texture = self
             .resources()
             .device

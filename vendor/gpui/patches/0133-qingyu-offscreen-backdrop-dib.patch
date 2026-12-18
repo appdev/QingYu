@@ -1195,7 +1195,7 @@ index e53175c7e657e5c4dddb650131c6a9aa3f5c430b..0cd659ae31beaaf081f7da3884bac357
  fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
      if ((input.quad_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
 diff --git a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
-index ea91cbb6e39a52227ec731a34b62f081c46becb6..1d8dfd77cbb9cfa4f5bcd37731c388d91052eb01 100644
+index ea91cbb6e39a52227ec731a34b62f081c46becb6..ae8bde093549bd76d7de5edea42dad28f04c34a1 100644
 --- a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
 +++ b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
 @@ -125,6 +125,8 @@ pub struct WgpuSurfaceConfig {
@@ -1592,7 +1592,22 @@ index ea91cbb6e39a52227ec731a34b62f081c46becb6..1d8dfd77cbb9cfa4f5bcd37731c388d9
      fn ensure_depth_texture(&mut self, size: Size<DevicePixels>) {
          let width = size.width.0 as u32;
          let height = size.height.0 as u32;
-@@ -2515,57 +2656,57 @@ impl QueryPool {
+@@ -1584,11 +1725,9 @@ impl WgpuRendererCore {
+         {
+             return;
+         }
+-        let usage = if self.transient_attachments {
+-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TRANSIENT_ATTACHMENT
+-        } else {
+-            wgpu::TextureUsages::RENDER_ATTACHMENT
+-        };
++        // Backdrop sub-passes load/store depth across passes, which forbids TRANSIENT_ATTACHMENT.
++        let _ = self.transient_attachments;
++        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+         let texture = self
+             .resources()
+             .device
+@@ -2515,57 +2654,57 @@ impl QueryPool {
      }
  }
  
@@ -1686,7 +1701,7 @@ index ea91cbb6e39a52227ec731a34b62f081c46becb6..1d8dfd77cbb9cfa4f5bcd37731c388d9
              .resources
              .device
              .create_texture(&wgpu::TextureDescriptor {
-@@ -2578,83 +2719,18 @@ impl WgpuHeadlessRenderer {
+@@ -2578,83 +2717,18 @@ impl WgpuHeadlessRenderer {
                  mip_level_count: 1,
                  sample_count: 1,
                  dimension: wgpu::TextureDimension::D2,
@@ -1699,8 +1714,9 @@ index ea91cbb6e39a52227ec731a34b62f081c46becb6..1d8dfd77cbb9cfa4f5bcd37731c388d9
          let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 -        self.render_target = Some(HeadlessRenderTarget { texture, view });
 -        Ok(())
--    }
--
++        Ok(HeadlessRenderTarget { texture, view })
+     }
+ 
 -    fn check_gpu_errors(&mut self) -> anyhow::Result<()> {
 -        anyhow::ensure!(
 -            !self.context.device_lost(),
@@ -1714,9 +1730,8 @@ index ea91cbb6e39a52227ec731a34b62f081c46becb6..1d8dfd77cbb9cfa4f5bcd37731c388d9
 -            anyhow::bail!("GPU error during headless rendering: {error}");
 -        }
 -        Ok(())
-+        Ok(HeadlessRenderTarget { texture, view })
-     }
- 
+-    }
+-
 -    fn render(
 -        &mut self,
 -        scene: &Scene,
@@ -1775,7 +1790,7 @@ index ea91cbb6e39a52227ec731a34b62f081c46becb6..1d8dfd77cbb9cfa4f5bcd37731c388d9
          let bytes_per_row = width
              .checked_mul(4)
              .ok_or_else(|| anyhow::anyhow!("Headless render target row size overflowed"))?;
-@@ -2665,12 +2741,11 @@ impl WgpuHeadlessRenderer {
+@@ -2665,12 +2739,11 @@ impl WgpuHeadlessRenderer {
              .checked_mul(u64::from(height))
              .ok_or_else(|| anyhow::anyhow!("Headless readback buffer size overflowed"))?;
          anyhow::ensure!(
@@ -1790,7 +1805,7 @@ index ea91cbb6e39a52227ec731a34b62f081c46becb6..1d8dfd77cbb9cfa4f5bcd37731c388d9
              .resources
              .device
              .create_buffer(&wgpu::BufferDescriptor {
-@@ -2679,16 +2754,12 @@ impl WgpuHeadlessRenderer {
+@@ -2679,16 +2752,12 @@ impl WgpuHeadlessRenderer {
                  usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
                  mapped_at_creation: false,
              });
@@ -1811,7 +1826,7 @@ index ea91cbb6e39a52227ec731a34b62f081c46becb6..1d8dfd77cbb9cfa4f5bcd37731c388d9
                  mip_level: 0,
                  origin: wgpu::Origin3d::ZERO,
                  aspect: wgpu::TextureAspect::All,
-@@ -2708,7 +2779,6 @@ impl WgpuHeadlessRenderer {
+@@ -2708,7 +2777,6 @@ impl WgpuHeadlessRenderer {
              },
          );
          let submission = self
@@ -1819,7 +1834,7 @@ index ea91cbb6e39a52227ec731a34b62f081c46becb6..1d8dfd77cbb9cfa4f5bcd37731c388d9
              .resources
              .queue
              .submit(std::iter::once(encoder.finish()))
-@@ -2721,8 +2791,7 @@ impl WgpuHeadlessRenderer {
+@@ -2721,8 +2789,7 @@ impl WgpuHeadlessRenderer {
                      log::error!("Headless readback receiver was dropped before mapping completed");
                  }
              });
@@ -1829,7 +1844,7 @@ index ea91cbb6e39a52227ec731a34b62f081c46becb6..1d8dfd77cbb9cfa4f5bcd37731c388d9
              .device
              .poll(wgpu::PollType::Wait {
                  submission_index: Some(submission),
-@@ -2733,7 +2802,6 @@ impl WgpuHeadlessRenderer {
+@@ -2733,7 +2800,6 @@ impl WgpuHeadlessRenderer {
              .recv_timeout(std::time::Duration::from_secs(30))
              .map_err(|error| anyhow::anyhow!("Failed to receive headless mapping result: {error}"))?
              .map_err(|error| anyhow::anyhow!("Failed to map headless readback buffer: {error}"))?;
@@ -1837,7 +1852,7 @@ index ea91cbb6e39a52227ec731a34b62f081c46becb6..1d8dfd77cbb9cfa4f5bcd37731c388d9
  
          let mapped_data = readback_buffer.slice(..).get_mapped_range()?;
          let pixel_capacity = usize::try_from(u64::from(bytes_per_row) * u64::from(height))
-@@ -2748,7 +2816,7 @@ impl WgpuHeadlessRenderer {
+@@ -2748,7 +2814,7 @@ impl WgpuHeadlessRenderer {
          drop(mapped_data);
          readback_buffer.unmap();
  
@@ -1846,7 +1861,7 @@ index ea91cbb6e39a52227ec731a34b62f081c46becb6..1d8dfd77cbb9cfa4f5bcd37731c388d9
              for pixel in pixels.chunks_exact_mut(4) {
                  pixel.swap(0, 2);
              }
-@@ -2759,6 +2827,127 @@ impl WgpuHeadlessRenderer {
+@@ -2759,6 +2825,127 @@ impl WgpuHeadlessRenderer {
      }
  }
  
