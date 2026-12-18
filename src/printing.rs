@@ -744,6 +744,7 @@ pub(crate) mod webview2 {
 }
 
 #[cfg(any(target_os = "macos", windows))]
+#[allow(dead_code)]
 pub fn parent_of(window: &gpui::Window) -> usize {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match HasWindowHandle::window_handle(window).ok().map(|h| h.as_raw()) {
