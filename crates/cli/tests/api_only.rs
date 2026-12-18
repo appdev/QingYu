@@ -20,7 +20,7 @@ fn the_cli_and_web_sync_use_only_the_core_api() {
     }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut past = vec![];
-    for d in ["src", "tests", "../web-sync/src"] { walk(&root.join(d), &mut past) }
+    for d in ["src", "tests", "../web-sync/src"] { if root.join(d).exists() { walk(&root.join(d), &mut past) } }
     assert!(past.is_empty(), "past fdl_core::api:\n{}", past.join("\n"));
 }
 

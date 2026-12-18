@@ -6,7 +6,7 @@ use crate::web_state::*;
 use crate::settings::Page;
 
 /// The settings pages by the names `Window::page` keeps.
-pub(crate) const PAGES: [Page; 9] = [Page::General, Page::Appearance, Page::Editing, Page::Shortcuts, Page::Sync, Page::Privacy, Page::Agents, Page::Changelog, Page::About];
+pub(crate) const PAGES: [Page; 9] = [Page::General, Page::Appearance, Page::Editing, Page::Shortcuts, Page::Sync, Page::Privacy, Page::Agents, Page::Changes, Page::About];
 
 impl Window {
     fn of(w: &Workspace, cx: &App) -> Window {
@@ -32,7 +32,7 @@ pub fn save_now(cx: &mut App) {
 pub fn tick(cx: &mut App) {
     let now = js_sys::Date::now();
     // Signing out cleared what is kept here: nothing goes back.
-    if now - LAST_LOOK.with(|l| l.get()) < 1000. || crate::cloud::web::leaving() { return }
+    if now - LAST_LOOK.with(|l| l.get()) < 1000. { return }
     LAST_LOOK.with(|l| l.set(now));
     let Some(s) = storage() else { return };
     let files = serde_json::to_string(&settings_files()).unwrap_or_default();

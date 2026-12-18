@@ -125,8 +125,13 @@ pub fn create(store: &mut Store, kind: NewKind, title: &str, parent: Option<&str
         NewKind::Folder => store.create_folder(title, parent),
         NewKind::Board => store.create_board_in(title, &Default::default(), parent),
         NewKind::Table => {
-            let column = if title.is_ascii() { "Text" } else { "文本" };
-            store.create_table_in(title, &crate::table_model::Base::blank_named(crate::time::now_ms() as i64, title, column), parent)
+            #[cfg(any(not(target_family = "wasm"), feature = "web-library", feature = "web-sqlite"))]
+            {
+                let column = if title.is_ascii() { "Text" } else { "文本" };
+                store.create_table_in(title, &crate::table_model::Base::blank_named(crate::time::now_ms() as i64, title, column), parent)
+            }
+            #[cfg(not(any(not(target_family = "wasm"), feature = "web-library", feature = "web-sqlite")))]
+            { Err(anyhow::anyhow!("tables require sqlite")) }
         }
         NewKind::Doc => store.create_from_in(&doc, parent),
     }
@@ -136,11 +141,19 @@ pub fn create(store: &mut Store, kind: NewKind, title: &str, parent: Option<&str
 /// columns) as `<uuid>.sqlite` in the library's assets; the src a 数据表 block names it by (from the
 /// library's top, as the desktop's: `.assets/<uuid>.sqlite`).
 pub fn new_table_asset(store: &Store, name: &str, column: &str) -> anyhow::Result<String> {
-    let dir = crate::library_paths::assets_in(store.top_dir());
-    vfs::create_dir_all(&dir)?;
-    let path = dir.join(format!("{}.sqlite", uuid::Uuid::new_v4()));
-    crate::table::sqlite::create(&path, &crate::table_model::Base::blank_named(crate::time::now_ms() as i64, name, column))?;
-    crate::paths::portable_in(&path, store.top_dir()).ok_or_else(|| anyhow::anyhow!("the assets are outside the library"))
+    #[cfg(any(not(target_family = "wasm"), feature = "web-library", feature = "web-sqlite"))]
+    {
+        let dir = crate::library_paths::assets_in(store.top_dir());
+        vfs::create_dir_all(&dir)?;
+        let path = dir.join(format!("{}.sqlite", uuid::Uuid::new_v4()));
+        crate::table::sqlite::create(&path, &crate::table_model::Base::blank_named(crate::time::now_ms() as i64, name, column))?;
+        crate::paths::portable_in(&path, store.top_dir()).ok_or_else(|| anyhow::anyhow!("the assets are outside the library"))
+    }
+    #[cfg(not(any(not(target_family = "wasm"), feature = "web-library", feature = "web-sqlite")))]
+    {
+        let _ = (store, name, column);
+        Err(anyhow::anyhow!("tables require sqlite"))
+    }
 }
 
 /// The key that puts a new pin on top of 置顶 (app.rs `toggle_pin`): `keys`, the pins' `pin_order` in

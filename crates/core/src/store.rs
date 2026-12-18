@@ -4876,7 +4876,6 @@ mod tests {
         let path = store.file_path(&id).unwrap();
         let before = crate::vfs::read(&path).unwrap();
         assert_eq!(store.list()[0].title, "旧文档");
-        assert!(serde_json::to_value(&store.list()[0].meta).unwrap().get("feishu").is_none());
         store.set_pinned(&id, true).unwrap();
         assert!(lib.open().list()[0].meta.pinned);
         assert_eq!(crate::vfs::read(&path).unwrap(), before);

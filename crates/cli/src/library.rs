@@ -205,7 +205,7 @@ impl Session {
 }
 
 /// What `qingyu import` brings in at commit: a file, a folder of notes as a folder (its
-/// sub-folders kept, each file's times kept), or 思源笔记 through `fdl_core::siyuan`.
+/// sub-folders kept, each file's times kept), or 思源笔记 through `fdl_core::api::convert::siyuan`.
 /// The new item's id and what to report besides.
 pub(crate) fn import_any(store: &mut Store, top: &Path, path: &Path, parent: Option<&str>) -> R<(String, Value)> {
     if fdl_core::api::convert::siyuan::recognizes(path) {
@@ -317,7 +317,7 @@ impl Session {
             },
             None => { let home = Store::legacy_dir(); match self.tops.folders.iter().find(|r| r.store.is_some() && r.path == home) { Some(r) => r.key.clone(), None => self.landing(None)?.0 } }
         };
-        use fdl_core::guides::Language;
+        use fdl_core::api::library::guides::Language;
         let language = match arg(a, "lang") {
             Some(l) => Language::from_code(l).ok_or_else(|| fail("usage", format!("no guide in {l:?}")).hint("--lang en, zh or zh-TW"))?,
             None => app_guide_language(),
@@ -329,8 +329,8 @@ impl Session {
 
 fn app_language_is_chinese() -> bool { app_language() == "zh" }
 
-fn app_guide_language() -> fdl_core::guides::Language {
-    fdl_core::guides::Language::from_code(&app_language()).unwrap_or(fdl_core::guides::Language::En)
+fn app_guide_language() -> fdl_core::api::library::guides::Language {
+    fdl_core::api::library::guides::Language::from_code(&app_language()).unwrap_or(fdl_core::api::library::guides::Language::En)
 }
 
 /// QingYu's interface language's code (`settings::Lang::code`), from its preferences as the app

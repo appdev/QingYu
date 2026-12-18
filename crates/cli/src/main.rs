@@ -547,14 +547,14 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
 fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     // Titles sort as the app lists them, in its interface language (拼音 in 简体中文).
-    fdl_core::natural::set_language(&library::app_language());
+    fdl_core::api::util::natural::set_language(&library::app_language());
     let json_out = wants_json(&raw);
     if raw.first().map(String::as_str) == Some("__send-usage") { std::process::exit(usage::send()); }
     if raw.first().map(String::as_str) == Some("mcp") { usage::count("mcp", true); std::process::exit(mcp::serve(raw[1..].to_vec())); }
     let name = usage::name(&raw);
     // Who writes (the Git history's author): a script, or the CLI in whichever agent runs it.
-    let kind = if raw.first().map(String::as_str) == Some("run") { fdl_core::provenance::ActorKind::Script } else { fdl_core::provenance::ActorKind::Cli };
-    fdl_core::provenance::set_actor(fdl_core::provenance::Actor::cli(kind));
+    let kind = if raw.first().map(String::as_str) == Some("run") { fdl_core::api::util::provenance::ActorKind::Script } else { fdl_core::api::util::provenance::ActorKind::Cli };
+    fdl_core::api::util::provenance::set_actor(fdl_core::api::util::provenance::Actor::cli(kind));
     let mut out = String::new();
     let r = execute(raw, Input(None), &mut out);
     usage::count(&name, r.is_ok());

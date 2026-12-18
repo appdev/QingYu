@@ -446,7 +446,7 @@ impl Session {
         match (it.kind, ext.as_str()) {
             ("board", "svg" | "excalidraw") => {
                 let bd = fdl_core::api::board::whiteboard::board_of(&doc).cloned().unwrap_or_default();
-                let text = if ext == "svg" { fdl_core::whiteboard::svg_in(&bd, &root) } else { bd.file_json() };
+                let text = if ext == "svg" { fdl_core::api::board::whiteboard::svg_in(&bd, &root) } else { bd.file_json() };
                 fdl_core::api::util::vfs::write(&to, text).map_err(|e| io(e.into()))?;
                 v["format"] = json!(ext);
             }

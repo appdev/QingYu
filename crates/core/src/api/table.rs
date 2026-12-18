@@ -13,6 +13,7 @@ pub mod formula { pub use crate::table::formula::{check, compile, deps, function
 pub mod ops { pub use crate::table::ops::{Dirty, Doc, Op}; }
 pub mod query { pub use crate::table::query::{Row, ViewResult, ops_for, passes, run, stat, stats_for}; }
 pub mod sample { pub use crate::table::sample::demo; }
+#[cfg(any(not(target_family = "wasm"), feature = "web-library", feature = "web-sqlite"))]
 pub mod sqlite { pub use crate::table::sqlite::{all_text, create, is_table_file, load, load_marked, replace_text, rewrite_notes, save, stamp}; }
 pub mod wire { pub use crate::table::wire::{decode, encode}; }
 

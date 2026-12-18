@@ -2,7 +2,7 @@
 //! `qingyu git on|off|always on|off|status`, `qingyu log [DOC]`, `qingyu revert COMMIT`.
 //! The recording itself happens in `Session::commit`.
 
-use fdl_core::git_history::{Change, Choices, Decision, History};
+use fdl_core::api::sync::git_history::{Change, Choices, Decision, History};
 use serde_json::{Value, json};
 
 use crate::fail::{R, fail};
@@ -40,10 +40,10 @@ pub fn git(s: &mut Session, pos: &[String], only: Option<&str>) -> R<Value> {
         None | Some("status") => {
             let c = Choices::load();
             let list: Vec<Value> = folders(s, only).into_iter().map(|(_, path, id)| {
-                let place = fdl_core::git_history::find(&path, &id).map(|p| match p {
-                    fdl_core::git_history::Place::Theirs { .. } => "your repository",
-                    fdl_core::git_history::Place::Inside(_) => "in the folder (.git)",
-                    fdl_core::git_history::Place::Outside(_) => "on this computer (cloud folder)",
+                let place = fdl_core::api::sync::git_history::find(&path, &id).map(|p| match p {
+                    fdl_core::api::sync::git_history::Place::Theirs { .. } => "your repository",
+                    fdl_core::api::sync::git_history::Place::Inside(_) => "in the folder (.git)",
+                    fdl_core::api::sync::git_history::Place::Outside(_) => "on this computer (cloud folder)",
                 });
                 json!({ "folder": name(&path), "history": place.is_some(), "where": place, "answer": c.folders.get(&id) })
             }).collect();
@@ -74,13 +74,13 @@ pub fn log(s: &mut Session, doc: Option<&str>, limit: usize) -> R<Value> {
 
 /// `qingyu revert COMMIT`: undo that commit in whichever folder has it.
 pub fn revert(s: &mut Session, commit: &str, take: &[String], dry: bool) -> R<Value> {
-    let author = fdl_core::git_history::author_of(&fdl_core::provenance::actor());
+    let author = fdl_core::api::sync::git_history::author_of(&fdl_core::api::util::provenance::actor());
     for (_, folder, id) in folders(s, None) {
-        let Ok(Decision::Record(h)) = fdl_core::git_history::decide(&folder, &id, false) else { continue };
+        let Ok(Decision::Record(h)) = fdl_core::api::sync::git_history::decide(&folder, &id, false) else { continue };
         let Ok(files) = h.changes(commit) else { continue };
         if dry { return Ok(json!({ "commit": commit, "folder": name(&folder), "would_revert": files.iter().map(|f| f.path.clone()).collect::<Vec<_>>() })) }
         let paths: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
-        let _ = h.commit_paths("你", &fdl_core::git_history::outside_message(), &paths);
+        let _ = h.commit_paths("你", &fdl_core::api::sync::git_history::outside_message(), &paths);
         let r = h.revert(commit, &author, take).map_err(|e| fail("io", format!("{e:#}")))?;
         return Ok(json!({ "commit": commit, "folder": name(&folder), "restored": r.restored, "conflicts": r.conflicts, "revert": r.commit }));
     }

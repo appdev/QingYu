@@ -3326,9 +3326,9 @@ mod tests {
         let v1_hash = sha256_hex(b"v1");
         assert!(store.exists(&format!("objects/{v1_hash}")).unwrap());
 
-        fs::write(root.join("a.md"), "v2").unwrap();
+        fs::write(root.join("a.md"), "v2-updated").unwrap();
         sync_folder_for_device(&root, &store, &key, Some("dev-a")).unwrap();
-        let v2_hash = sha256_hex(b"v2");
+        let v2_hash = sha256_hex(b"v2-updated");
         let (head, _) = read_manifest(&store, &key).unwrap().unwrap();
 
         // MemoryStore 返回 last_modified = Some(0)，因此 now_secs >= min_age_secs 时 v1 孤儿对象被回收，v2 保留

@@ -16,6 +16,8 @@ pub mod object_model { pub use crate::object_model::FileVersion; }
 #[cfg(not(target_family = "wasm"))]
 pub mod git_export { pub use crate::git_export::{Commit, Options, OtherHistory, Source, export}; }
 #[cfg(not(target_family = "wasm"))]
+pub mod git_history { pub use crate::git_history::{Change, Choices, Decision, History, Place, author_of, decide, edit_message, find, outside_message}; }
+#[cfg(not(target_family = "wasm"))]
 pub mod git_push { pub use crate::git_push::{Diverged, Pushed}; }
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod control { pub use crate::control::{Instance, ask, forget, instances}; }

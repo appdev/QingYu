@@ -66,9 +66,6 @@ impl Workspace {
 
     /// The dialog's 新建: a folder in the cloud, or of this browser when signed out (the web only).
     pub(crate) fn make_top_folder(&mut self, name: &str) {
-        #[cfg(target_family = "wasm")]
-        crate::cloud::web::new_folder(name);
-        #[cfg(not(target_family = "wasm"))]
         let _ = name;
     }
 

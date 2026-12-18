@@ -86,7 +86,7 @@ pub(crate) enum Pending {
     Untrash { top: String, id: String, title: String },
     Import { top: String, path: PathBuf, folder: Option<String> },
     /// 导入最新的开始指南: this build's guides as a new folder at `top`'s top.
-    ImportGuides { top: String, language: fdl_core::guides::Language },
+    ImportGuides { top: String, language: fdl_core::api::library::guides::Language },
     RestoreTable { id: String, version: String },
     /// 彻底删除 from the 回收站 of `top`.
     Purge { top: String, id: String, title: String },
@@ -1193,7 +1193,7 @@ impl Session {
         if dry { return self.write_all(true) }
         let (ids, full) = self.touched();
         let tops: std::collections::BTreeSet<String> = ids.iter().map(|(t, _)| t.clone()).collect();
-        let author = fdl_core::git_history::author_of(&fdl_core::provenance::actor());
+        let author = fdl_core::api::sync::git_history::author_of(&fdl_core::api::util::provenance::actor());
         let before = self.paths_of(&ids);
         // The documents written, by their key in this run: one made now has its id only after.
         let keys: Vec<String> = self.docs.iter().filter(|d| d.dirty).map(|d| d.key.clone()).collect();
@@ -1202,14 +1202,14 @@ impl Session {
         for r in self.tops.folders.iter().filter(|r| r.store.is_some() && tops.contains(&r.key)) {
             let id = r.store.as_ref().map(|s| s.library_id()).unwrap_or_default();
             if id.is_empty() { continue }
-            match fdl_core::git_history::decide(&r.path, &id, false) {
-                Ok(fdl_core::git_history::Decision::Record(h)) => {
+            match fdl_core::api::sync::git_history::decide(&r.path, &id, false) {
+                Ok(fdl_core::api::sync::git_history::Decision::Record(h)) => {
                     let mine: Vec<String> = before.iter().filter(|(t, _)| *t == r.key).map(|(_, p)| p.clone()).collect();
-                    let _ = if full { h.commit("你", &fdl_core::git_history::outside_message()) } else { h.commit_paths("你", &fdl_core::git_history::outside_message(), &mine) };
+                    let _ = if full { h.commit("你", &fdl_core::api::sync::git_history::outside_message()) } else { h.commit_paths("你", &fdl_core::api::sync::git_history::outside_message(), &mine) };
                     histories.push((r.key.clone(), h));
                 }
-                Ok(fdl_core::git_history::Decision::Ask) => { let _ = fdl_core::git_history::Choices::agent_wrote(&id, &author); asked.push(r.key.clone()) }
-                Ok(fdl_core::git_history::Decision::Skip) => {}
+                Ok(fdl_core::api::sync::git_history::Decision::Ask) => { let _ = fdl_core::api::sync::git_history::Choices::agent_wrote(&id, &author); asked.push(r.key.clone()) }
+                Ok(fdl_core::api::sync::git_history::Decision::Skip) => {}
                 Err(e) => eprintln!("warning: Git history of {}: {e:#}", r.path.display()),
             }
         }
@@ -1227,7 +1227,7 @@ impl Session {
         // each folder's commit names its own files, as they are in that folder
         for (key, h) in &histories {
             let mine: Vec<String> = paths.iter().filter(|(t, _)| t == key).map(|(_, p)| p.clone()).collect();
-            let message = fdl_core::git_history::edit_message(&mine);
+            let message = fdl_core::api::sync::git_history::edit_message(&mine);
             let written: std::collections::BTreeMap<String, Vec<u8>> = wrote.iter().filter(|((t, _), _)| t == key).map(|((_, p), b)| (p.clone(), b.clone())).collect();
             let done = if full { h.commit(&author, &message) } else { h.commit_written(&author, &message, &mine, &written) };
             match done {
@@ -1440,7 +1440,7 @@ impl Session {
                     report.push(r);
                 }
                 Pending::ImportGuides { top, language } => {
-                    let files: Vec<_> = fdl_core::guides::files(language).into_iter().map(|(n, b)| (n, std::borrow::Cow::Borrowed(b))).collect();
+                    let files: Vec<_> = fdl_core::api::library::guides::files(language).into_iter().map(|(n, b)| (n, std::borrow::Cow::Borrowed(b))).collect();
                     let id = self.lib(&top)?.import_guides(&files, language.folder_name()).map_err(crate::fail::Fail::from)?;
                     self.refresh();
                     report.push(json!({ "path": self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default(), "action": "imported the guide" }));

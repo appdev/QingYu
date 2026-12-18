@@ -410,7 +410,10 @@ pub fn lazy(path: &Path) -> bool {
 pub fn unjournaled<R>(f: impl FnOnce() -> R) -> R { f() }
 
 #[cfg(target_family = "wasm")]
-pub use mem::{add_lazy, finish_lazy, set_fetcher, lazy_under, lazy_url, journal, take_journal, unjournaled, set_loader, set_head_loader, seed_backed, evict, Backend, set_backend, mirrored, seed_remote, apply_quietly};
+pub use mem::{add_lazy, finish_lazy, set_fetcher, lazy_under, lazy_url, journal, take_journal, unjournaled, set_loader, set_head_loader, seed_backed, evict};
+
+#[cfg(target_family = "wasm")]
+pub fn mirrored() -> bool { false }
 
 /// Puts a file into the in-memory library (web build), creating its folders.
 #[cfg(target_family = "wasm")]

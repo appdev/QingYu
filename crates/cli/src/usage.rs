@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use fdl_core::telemetry::{self, STATE_VERSION, utc_day};
+use fdl_core::api::util::telemetry::{self, STATE_VERSION, utc_day};
 use serde_json::{Value, json};
 
 use crate::fail::{R, fail};

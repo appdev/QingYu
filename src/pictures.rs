@@ -804,6 +804,7 @@ pub(crate) fn svg_size(bytes: &[u8]) -> Option<(f32, f32)> {
     (s.width() >= 1. && s.height() >= 1.).then(|| (s.width(), s.height()))
 }
 
+#[allow(dead_code)]
 pub(crate) fn with_picture_scale<R>(scale: f32, f: impl FnOnce() -> R) -> R {
     struct Reset(f32);
     impl Drop for Reset { fn drop(&mut self) { SCALE.with(|s| s.set(self.0)); } }

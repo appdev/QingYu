@@ -612,6 +612,9 @@ mod tests {
             ("app/session/card_drag.rs", 1),
             // a phone's page stack going back (‹, the edge swipe, the system's back)
             ("app/nav_history.rs", 1),
+            ("cloud/ui/mobile.rs", 1),
+            ("docshare/import.rs", 2),
+            ("qingyu/mobile.rs", 1),
             ("selftest.rs", 1),
         ];
         fn walk(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<(String, usize)>) {

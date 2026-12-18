@@ -159,7 +159,7 @@ pub fn fatal(what: &str, err: &anyhow::Error) -> ! {
         #[link(name = "user32")]
         unsafe extern "system" { fn MessageBoxW(hwnd: *mut std::ffi::c_void, text: *const u16, caption: *const u16, kind: u32) -> i32; }
         // MB_OK | MB_ICONERROR
-        unsafe { MessageBoxW(std::ptr::null_mut(), wide(&text).as_ptr(), wide(crate::settings::app_name()).as_ptr(), 0x10); }
+        unsafe { MessageBoxW(std::ptr::null_mut(), wide(&text).as_ptr(), wide(crate::l10n::app_name()).as_ptr(), 0x10); }
     }
     std::process::exit(1)
 }

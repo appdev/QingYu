@@ -57,6 +57,7 @@ pub(crate) fn install_link() -> std::io::Result<PathBuf> {
 /// launch, so the panel opens at once. Nothing when it is here already, or no plugin is installed (the
 /// plugins have no install step that could fetch it).
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[allow(dead_code)]
 pub fn prefetch_panel_web() {
     use std::path::PathBuf;
     let Some(home) = dirs::home_dir() else { return };
