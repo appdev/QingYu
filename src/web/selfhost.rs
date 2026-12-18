@@ -48,7 +48,7 @@ pub fn start() {
     super::status("Loading library…");
     crate::web_state::restore();
     wasm_bindgen_futures::spawn_local(async {
-        let (loaded, fonts, _) = futures::join!(open(), futures::future::join_all(FONTS.iter().map(|f| fetch_font(f))), crate::l10n::load(settings::prefs().lang()));
+        let (loaded, fonts, _) = futures::join!(open(), futures::future::join_all(FONTS.iter().map(|f| fetch_font(f))), crate::l10n::load(crate::prefs::prefs().lang()));
         if let Err(error) = loaded { super::status(&error); return }
         vfs::journal(true);
         super::status("");

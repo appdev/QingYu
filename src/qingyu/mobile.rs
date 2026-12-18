@@ -4,8 +4,10 @@ use super::ui::QingYuDialog;
 use super::QingYu;
 use crate::app::Workspace;
 use crate::design::{Button, color, icon};
-use crate::phone::{Haptic, haptic};
-use crate::settings::{self, Page, tr};
+use crate::l10n::tr;
+use crate::platform::{Haptic, haptic};
+use crate::prefs;
+use crate::settings::{self, Page};
 use fdl_core::app_url::Target;
 use fdl_core::remote::qingyu::sync::KeyState;
 use gpui::{prelude::FluentBuilder, *};
@@ -17,10 +19,10 @@ fn scan_hint() -> &'static str {
 
 impl Workspace {
     fn finish_welcome(&mut self, cx: &mut Context<Self>) {
-        if !settings::prefs().welcomed {
-            let mut p = settings::prefs();
+        if !prefs::prefs().welcomed {
+            let mut p = prefs::prefs();
             p.welcomed = true;
-            if let Err(e) = settings::save(&p) {
+            if let Err(e) = prefs::save(&p) {
                 self.show_toast_kind(crate::design::ToastTone::Error, &e.to_string(), cx);
             }
         }
@@ -36,7 +38,7 @@ impl Workspace {
                 "You’re already signed in to QingYu Cloud. To switch accounts, sign out in Settings › Sync first."), cx);
             return;
         }
-        if settings::prefs().welcomed { self.open_settings(Page::Sync, cx); }
+        if prefs::prefs().welcomed { self.open_settings(Page::Sync, cx); }
         if !scanned {
             self.qingyu.dialog = Some(QingYuDialog::Scan(Some(code)));
             cx.notify();
@@ -62,7 +64,7 @@ impl Workspace {
             return;
         }
         if !view.ready || view.busy || !view.connected() { return; }
-        if !settings::prefs().welcomed { self.qingyu.auto_bind = true; }
+        if !prefs::prefs().welcomed { self.qingyu.auto_bind = true; }
         if matches!(self.qingyu.dialog, Some(QingYuDialog::Unlock { .. })) { return; }
         if !view.key_unlocked {
             if self.qingyu.auto_bind && let Some(key @ (KeyState::Locked | KeyState::New)) = view.key_state

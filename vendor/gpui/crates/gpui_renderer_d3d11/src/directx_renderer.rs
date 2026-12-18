@@ -603,7 +603,7 @@ impl D3D11Renderer {
             .context("Failed to build RgbaImage from staging readback")
     }
 
-    pub(crate) fn render_to_image_at(
+    pub fn render_to_image_at(
         &mut self,
         scene: &Scene,
         size: Size<DevicePixels>,

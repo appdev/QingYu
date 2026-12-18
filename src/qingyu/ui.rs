@@ -268,10 +268,10 @@ impl Workspace {
         let col = div().w_full().flex().flex_col().gap(px(g.section_gap)).children(self.qy_messages(&v, cx));
         if v.profile.is_none() { return col.child(self.qy_signed_out(&v, cx)); }
         #[cfg(mobile)]
-        if self.settings_phone.get() {
+        if self.settings.read(cx).settings_phone.get() {
             return col.child(self.qy_account_phone(&v, cx))
                 .child(self.qy_sync_group(SyncBackend::QingYu, &v, cx))
-                .child(crate::prefs::phone_group("qy-footer", None, Some(tr("本机文件夹和笔记会保留，只是停止与轻羽云同步。", "Local folders and notes stay on this device; syncing with QingYu stops.")), vec![
+                .child(crate::settings::phone_group("qy-footer", None, Some(tr("本机文件夹和笔记会保留，只是停止与轻羽云同步。", "Local folders and notes stay on this device; syncing with QingYu stops.")), vec![
                     crate::design::mobile::ListRow::new("qy-sign-out").title(tr("退出登录", "Sign out")).destructive(true).centered()
                         .on_click(cx.listener(|w, _, _, cx| QingYu::logout(w.window, cx))),
                 ]));
@@ -296,9 +296,9 @@ impl Workspace {
             tr("笔记只在这台电脑上，是普通文件。开启后可使用轻羽云或自定义 S3 同步。", "Your notes stay on this computer as ordinary files. Turn this on to sync with QingYu Cloud or custom S3.")
         };
         #[cfg(mobile)]
-        if self.settings_phone.get() {
+        if self.settings.read(cx).settings_phone.get() {
             use crate::design::mobile::ListRow;
-            return crate::prefs::phone_group("qy-master-sync", None, Some(desc), vec![
+            return crate::settings::phone_group("qy-master-sync", None, Some(desc), vec![
                 ListRow::new("qy-master-switch").title(tr("云同步", "Cloud sync"))
                     .child(div().when(locked, |d| d.opacity(0.5)).child(crate::design::mobile::Switch::new(on)))
                     .when(locked, |r| r.passive())
@@ -615,7 +615,7 @@ impl Workspace {
                     .child(div().h_full().w(relative(ratio)).min_w(px(6.)).rounded_full().bg(tone::accent())))
                 .into_any_element());
         }
-        crate::prefs::phone_group_mixed("qy-account", None, None, rows)
+        crate::settings::phone_group_mixed("qy-account", None, None, rows)
     }
 
     /// 手机上的「同步」：开关、笔记库和「立即同步」一组，密钥单独一组，说明放在组下面，
@@ -623,7 +623,7 @@ impl Workspace {
     #[cfg(mobile)]
     fn qy_sync_phone(&self, backend: SyncBackend, v: &View, cx: &mut Context<Self>) -> Div {
         use crate::design::mobile::ListRow;
-        use crate::prefs::phone_group;
+        use crate::settings::phone_group;
         let here = v.active == Some(backend);
         let on = v.syncing_to(backend);
         let syncing = matches!(v.sync, SyncPhase::Syncing);
@@ -707,7 +707,7 @@ impl Workspace {
             .child(ListRow::new("qy-refresh").title(tr("刷新", "Refresh"))
                 .when(busy, |r| r.passive().opacity(0.5))
                 .when(!busy, |r| r.on_click(cx.listener(|w, _, _, cx| { w.close_qy_account_actions(cx); QingYu::refresh_account(cx); }))));
-        crate::prefs::phone_sheet("qy-account-actions", tr("账号操作", "Account actions").into(), false,
+        crate::settings::phone_sheet("qy-account-actions", tr("账号操作", "Account actions").into(), false,
             body.px(px(mobile::EDGE)).into_any_element(), |w, _, cx| w.close_qy_account_actions(cx), window, cx)
     }
 
@@ -715,7 +715,7 @@ impl Workspace {
     /// 密钥和笔记库两行（有冲突时再接一组待处理冲突）。
     pub(super) fn qy_sync_group(&self, backend: SyncBackend, v: &View, cx: &mut Context<Self>) -> Div {
         #[cfg(mobile)]
-        if self.settings_phone.get() { return self.qy_sync_phone(backend, v, cx); }
+        if self.settings.read(cx).settings_phone.get() { return self.qy_sync_phone(backend, v, cx); }
         let g = geo();
         let mut rows: Vec<AnyElement> = Vec::new();
         #[cfg(not(target_family = "wasm"))]

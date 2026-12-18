@@ -3056,7 +3056,7 @@ impl Workspace {
         #[cfg(mobile)]
         if !crate::prefs::prefs().welcomed {
             return div().relative().size_full().child(self.render_qy_welcome(window, cx))
-                .children(self.render_pref_menu(window, cx)).into_any_element();
+                .children(self.settings.update(cx, |s, scx| s.render_pref_menu(window, scx))).into_any_element();
         }
         let insets = window.insets();
         let (inset_top, inset_bottom) = (f32::from(insets.safe_area.top), f32::from(insets.safe_area.bottom));

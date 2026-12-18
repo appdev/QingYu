@@ -1034,7 +1034,7 @@ index 7adc7f12e829da6acd0b5ab862788231ffd65bad..e8734d6ad467c9f6ab8d7d63829697a9
          self.state.renderer.borrow().sprite_atlas()
      }
 diff --git a/crates/gpui_renderer_d3d11/src/directx_renderer.rs b/crates/gpui_renderer_d3d11/src/directx_renderer.rs
-index 3769c2bd4af0c46ba82551986a78e9e43c766036..356b493e67d9b900706e3c3fd960fe45748940dd 100644
+index 3769c2bd4af0c46ba82551986a78e9e43c766036..4ca95a4b1b912fbfe7f1f5186a26529a694cc23d 100644
 --- a/crates/gpui_renderer_d3d11/src/directx_renderer.rs
 +++ b/crates/gpui_renderer_d3d11/src/directx_renderer.rs
 @@ -25,7 +25,8 @@ use windows::{
@@ -1051,7 +1051,7 @@ index 3769c2bd4af0c46ba82551986a78e9e43c766036..356b493e67d9b900706e3c3fd960fe45
              .context("Failed to build RgbaImage from staging readback")
      }
  
-+    pub(crate) fn render_to_image_at(
++    pub fn render_to_image_at(
 +        &mut self,
 +        scene: &Scene,
 +        size: Size<DevicePixels>,

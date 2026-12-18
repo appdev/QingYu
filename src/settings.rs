@@ -19,6 +19,37 @@ mod spelling;
 mod sync;
 mod agent;
 
+/// Mobile settings group (`ListGroup` with section header/footer and rules).
+#[allow(dead_code)]
+pub(crate) fn phone_group(id: impl Into<ElementId>, title: Option<&'static str>, footer: Option<&'static str>, rows: Vec<crate::design::mobile::ListRow>) -> Div {
+    use crate::design::mobile::{self, ListGroup};
+    let n = rows.len();
+    let mut card = ListGroup::new(id).mx(px(0.));
+    for (i, r) in rows.into_iter().enumerate() {
+        card = card.child(r.rule(i + 1 < n).ends(i == 0, i + 1 == n));
+    }
+    div().w_full().flex().flex_col()
+        .when_some(title, |d, t| d.child(mobile::section_header(t).pl(px(mobile::ROW_PX)).pr(px(0.)).pt(px(4.)).pb(px(8.))))
+        .child(card)
+        .when_some(footer, |d, f| d.child(mobile::section_footer(f).px(px(mobile::ROW_PX))))
+}
+
+/// Mobile settings group that mixes `ListRow`s with custom full-width rows (fields, previews, storage bars).
+#[allow(dead_code)]
+pub(crate) fn phone_group_mixed(id: impl Into<ElementId>, title: Option<&'static str>, footer: Option<&'static str>, rows: Vec<AnyElement>) -> Div {
+    use crate::design::mobile::{self, ListGroup};
+    let n = rows.len();
+    let mut card = ListGroup::new(id).mx(px(0.));
+    for (i, r) in rows.into_iter().enumerate() {
+        card = card.child(div().relative().w_full().child(r)
+            .when(i + 1 < n, |d| d.child(div().absolute().bottom_0().left(px(mobile::ROW_PX)).right(px(mobile::ROW_PX)).h(px(0.5)).bg(mobile::tone::hairline()))));
+    }
+    div().w_full().flex().flex_col()
+        .when_some(title, |d, t| d.child(mobile::section_header(t).pl(px(mobile::ROW_PX)).pr(px(0.)).pt(px(4.)).pb(px(8.))))
+        .child(card)
+        .when_some(footer, |d, f| d.child(mobile::section_footer(f).px(px(mobile::ROW_PX))))
+}
+
 /// What a change of preferences does in the window, after `prefs::apply` set the switches: the
 /// names sorted again, the web's strings fetched, the phone's shortcuts, the document theme and fonts.
 fn effects(p: &crate::prefs::Preferences, resorted: bool) {

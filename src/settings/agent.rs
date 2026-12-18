@@ -13,7 +13,7 @@ use crate::agent_connect::bundled_cli;
 use crate::agent_connect::install_link;
 #[cfg(target_os = "macos")]
 use crate::agent_connect::linked;
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(target_os = "macos")]
 use crate::agent_connect::prefetch_panel_web;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use crate::agent_connect::small;
