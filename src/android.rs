@@ -91,8 +91,6 @@ fn keystore(env: &mut JNIEnv, activity: &JObject) {
     }
 }
 
-}
-
 /// Runs `f` with this thread's JNI env and the Activity (any thread; app classes are reached
 /// through the Activity, since a native thread's class loader can't find them). None before
 /// `start`, or when `f` threw.

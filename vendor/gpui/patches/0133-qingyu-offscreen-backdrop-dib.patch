@@ -165,10 +165,10 @@ index 316c4099b91496585ad2fbada8c1b20eb369308e..cc6666994e7ff97c70eb726b2e4be99f
  }
  
 diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
-index 6ebef802be964fc58c6e551954d32e8fe2b7ba9f..9dc2919c135753eaa55059af802b8bc12d41e443 100644
+index 93153bd0c862e9b87cda2f4f9d36744c6cab130c..989fd68774edb03ee0aae5e46b2660f6c95e7381 100644
 --- a/crates/gpui/src/platform.rs
 +++ b/crates/gpui/src/platform.rs
-@@ -1579,6 +1579,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+@@ -1590,6 +1590,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
      fn render_to_image(&self, _scene: &Scene) -> Result<RgbaImage> {
          anyhow::bail!("render_to_image not implemented for this platform")
      }
@@ -215,7 +215,7 @@ index 1dfe749f13157365aa9f05825414fe8ff529e6ad..9ef58362c8682e8167255819009814e2
                      BackgroundTag::LinearGradient => color
                          .colors
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index cdf4e9f941705f1fa33996e852911657a15c7a40..797605c7aa934d864ef6b30d8563b5819e3e0150 100644
+index 12894656daa4438fc72e239f40ea49a9df6428e8..bfa534e6e2da491c066f3950957a07acca1b5cbf 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
 @@ -1510,8 +1510,31 @@ impl WindowGlyphCache {
@@ -381,7 +381,7 @@ index cdf4e9f941705f1fa33996e852911657a15c7a40..797605c7aa934d864ef6b30d8563b581
      /// quiet.md: hollow images (`RenderImage::hollow`) this window could not
      /// draw since the last call: their owner should decode them again.
      pub fn take_missing_images(&mut self) -> Vec<crate::ImageId> {
-@@ -5200,7 +5340,7 @@ impl Window {
+@@ -5211,7 +5351,7 @@ impl Window {
      /// Note that the multiple calls to this method will only result in one `Asset::load` call at a
      /// time.
      pub fn use_asset<A: Asset>(&mut self, source: &A::Source, cx: &mut App) -> Option<A::Output> {
@@ -825,10 +825,10 @@ index d3df641e19c1717b94cf0fd83d1de8899c7b6546..375639c94580e3f8dbb221de9a98966d
          let mut state = self.borrow_mut();
          let state = &mut *state;
 diff --git a/crates/gpui_platform_linux/src/linux/x11/window.rs b/crates/gpui_platform_linux/src/linux/x11/window.rs
-index f86d6094cd213bc77a9b78c1454277b3b5632d88..70ffb2acf2e27fd07852b081f0765a6fd1e9a5f9 100644
+index 8132735221f2e368fb896d31430e1d9127991b87..e65febc85fc4aacb14a744179f91466b6e76c551 100644
 --- a/crates/gpui_platform_linux/src/linux/x11/window.rs
 +++ b/crates/gpui_platform_linux/src/linux/x11/window.rs
-@@ -1778,6 +1778,15 @@ impl PlatformWindow for X11Window {
+@@ -1795,6 +1795,15 @@ impl PlatformWindow for X11Window {
          self.0.callbacks.borrow_mut().button_layout_changed = Some(callback);
      }
  
@@ -845,10 +845,10 @@ index f86d6094cd213bc77a9b78c1454277b3b5632d88..70ffb2acf2e27fd07852b081f0765a6f
          let mut inner = self.0.state.borrow_mut();
          let inner = &mut *inner;
 diff --git a/crates/gpui_platform_macos/src/window.rs b/crates/gpui_platform_macos/src/window.rs
-index 925c1cad1fd68c3537bc137ebe2ab40466f040c0..6631329688a378272e918bf2f01f542c910d6cc0 100644
+index dc8a40456afd13f52f9fcec52132da42f1c7e5e8..db76886acbfafd25408ac479a43e86ca0fc16184 100644
 --- a/crates/gpui_platform_macos/src/window.rs
 +++ b/crates/gpui_platform_macos/src/window.rs
-@@ -2662,6 +2662,10 @@ impl PlatformWindow for MacWindow {
+@@ -2701,6 +2701,10 @@ impl PlatformWindow for MacWindow {
          this.renderer.render_to_image(scene)
      }
  
@@ -1019,10 +1019,10 @@ index 594cd06e0544c566c31455d11a802b5b52ed9696..65978857d5816add3eba012bde7afd41
      let img_format = gpui_to_image_format(format)?;
      let image = image::load_from_memory_with_format(bytes, img_format)
 diff --git a/crates/gpui_platform_windows/src/window.rs b/crates/gpui_platform_windows/src/window.rs
-index 87245824d68d21c0e8e4936f44d4e7bbea8019c5..9640cb50f77c4b059ad9e6168fea76ccd7c4f222 100644
+index 7adc7f12e829da6acd0b5ab862788231ffd65bad..e8734d6ad467c9f6ab8d7d63829697a9d485b4bd 100644
 --- a/crates/gpui_platform_windows/src/window.rs
 +++ b/crates/gpui_platform_windows/src/window.rs
-@@ -1095,6 +1095,10 @@ impl PlatformWindow for WindowsWindow {
+@@ -1128,6 +1128,10 @@ impl PlatformWindow for WindowsWindow {
              .render_to_image(scene, self.state.background_appearance.get())
      }
  
@@ -1034,10 +1034,20 @@ index 87245824d68d21c0e8e4936f44d4e7bbea8019c5..9640cb50f77c4b059ad9e6168fea76cc
          self.state.renderer.borrow().sprite_atlas()
      }
 diff --git a/crates/gpui_renderer_d3d11/src/directx_renderer.rs b/crates/gpui_renderer_d3d11/src/directx_renderer.rs
-index 3769c2bd4af0c46ba82551986a78e9e43c766036..e9223d259921896154b82cb027f44f9e5f036290 100644
+index 3769c2bd4af0c46ba82551986a78e9e43c766036..356b493e67d9b900706e3c3fd960fe45748940dd 100644
 --- a/crates/gpui_renderer_d3d11/src/directx_renderer.rs
 +++ b/crates/gpui_renderer_d3d11/src/directx_renderer.rs
-@@ -602,6 +602,56 @@ impl D3D11Renderer {
+@@ -25,7 +25,8 @@ use windows::{
+         Graphics::{
+             Direct3D::{D3D_PRIMITIVE_TOPOLOGY, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP},
+             Direct3D11::{
+-                D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_DEPTH_STENCIL, D3D11_BIND_SHADER_RESOURCE,
++                D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_DEPTH_STENCIL, D3D11_BIND_RENDER_TARGET,
++                D3D11_BIND_SHADER_RESOURCE,
+                 D3D11_BLEND_DESC, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_INV_SRC1_COLOR,
+                 D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_SRC1_COLOR,
+                 D3D11_BLEND_ZERO, D3D11_BUFFER_DESC, D3D11_CLEAR_DEPTH,
+@@ -602,6 +603,56 @@ impl D3D11Renderer {
              .context("Failed to build RgbaImage from staging readback")
      }
  
