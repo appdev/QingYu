@@ -18,6 +18,38 @@ ln -s /Applications "$stage/Applications"
 cp packaging/macos/dmg-background.tiff "$stage/.background/background.tiff"
 # Window geometry matches the background: 640×400 pt of content under a 32 pt title bar, icons
 # centred on the arrow's ends.
+layout_dmgbuild() {
+  command -v dmgbuild >/dev/null 2>&1 || return 1
+  local cfg="$work/dmgbuild-settings.py"
+  cat > "$cfg" <<'PY'
+import os
+format = "ULMO"
+files = [os.environ["DMG_STAGE_APP"]]
+symlinks = {"Applications": "/Applications"}
+background = os.environ["DMG_BACKGROUND"]
+window_rect = ((200, 120), (640, 400))
+default_view = "icon-view"
+show_status_bar = False
+show_tab_view = False
+show_toolbar = False
+show_pathbar = False
+show_sidebar = False
+icon_size = 128
+text_size = 13
+icon_locations = {
+    "Quiet.app": (170, 190),
+    "Applications": (470, 190),
+}
+PY
+  for try in 1 2 3; do
+    rm -f "$dmg"
+    DMG_STAGE_APP="$stage/Quiet.app" \
+    DMG_BACKGROUND="$PWD/packaging/macos/dmg-background.tiff" \
+      dmgbuild -s "$cfg" "QingYu" "$dmg" && return 0
+    [ "$try" = 3 ] && return 1
+    sleep 5
+  done
+}
 layout() {
   # Laid out under a name of its own: Finder finds disks by name, and another "Quiet" may be
   # mounted (an earlier download). Renamed afterwards; the window keeps its background.
@@ -66,7 +98,7 @@ APPLESCRIPT
   rm -f "$dmg"
   hdiutil convert -quiet "$rw" -format ULMO -o "$dmg"
 }
-if [ -z "${DMG_PLAIN:-}" ] && layout; then :
+if [ -z "${DMG_PLAIN:-}" ] && (layout_dmgbuild || layout); then :
 elif [ -z "${DMG_PLAIN:-}" ] && [ "${SIGNING_IDENTITY:-}" != - ]; then
   echo "Finder could not lay out the disk image window (allow the terminal to control Finder, or DMG_PLAIN=1)" >&2; exit 1
 else

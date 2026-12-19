@@ -1,0 +1,115 @@
+name: macOS Release Backfill
+
+# Build ad-hoc signed (or notarized if Apple secrets are configured) macOS arm64 + x86_64
+# styled DMGs and ZIPs and attach them to an existing GitHub Release (e.g. v0.2.6).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Existing release tag, e.g. v0.2.6 (empty = Cargo.toml)'
+        required: false
+      update_homebrew:
+        description: 'Push updated Cask to appdev/homebrew-tap after upload'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: qingyu-macos-backfill
+  cancel-in-progress: false
+
+jobs:
+  build-and-attach:
+    if: github.repository == 'appdev/QingYu'
+    runs-on: macos-15
+    timeout-minutes: 180
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+      SIGNING_IDENTITY: '-'
+      RELEASE_ADHOC: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install toolchain and dmgbuild
+        run: |
+          rustup target add x86_64-apple-darwin
+          python3 -m venv "$RUNNER_TEMP/dmgbuild-venv"
+          "$RUNNER_TEMP/dmgbuild-venv/bin/pip" install --quiet dmgbuild
+          echo "$RUNNER_TEMP/dmgbuild-venv/bin" >> "$GITHUB_PATH"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          env-vars: MACOSX_DEPLOYMENT_TARGET
+
+      - name: Package Apple Silicon
+        run: scripts/release.sh
+
+      - name: Cross-compile and package Intel
+        env:
+          MACOS_TARGET: x86_64-apple-darwin
+        run: scripts/release.sh
+
+      - name: Attach macOS packages to Release and refresh SHA256SUMS
+        id: upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version=$(python3 scripts/github-release.py --version "$REQUESTED")
+          tag="v$version"
+
+          stage=$(mktemp -d)
+          for arch in arm64 x86_64; do
+            for ext in dmg zip; do
+              f=$(ls dist-release.*/QingYu-"$version"-macos-"$arch"."$ext")
+              cp "$f" "$f.sha256" "$stage/"
+            done
+          done
+
+          # Refresh SHA256SUMS with the new macOS checksums if one already exists.
+          if gh release download "$tag" --repo "$GITHUB_REPOSITORY" -p SHA256SUMS -D "$stage" 2>/dev/null; then
+            grep -v "QingYu-$version-macos-" "$stage/SHA256SUMS" > "$stage/SHA256SUMS.new" || true
+            cat "$stage"/QingYu-"$version"-macos-*.sha256 >> "$stage/SHA256SUMS.new"
+            mv "$stage/SHA256SUMS.new" "$stage/SHA256SUMS"
+          else
+            cat "$stage"/QingYu-"$version"-macos-*.sha256 > "$stage/SHA256SUMS"
+          fi
+
+          gh release upload "$tag" "$stage"/* --clobber --repo "$GITHUB_REPOSITORY"
+
+          arm_sha=$(awk '{print $1}' "$stage/QingYu-$version-macos-arm64.dmg.sha256")
+          intel_sha=$(awk '{print $1}' "$stage/QingYu-$version-macos-x86_64.dmg.sha256")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "arm_sha=$arm_sha" >> "$GITHUB_OUTPUT"
+          echo "intel_sha=$intel_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Update appdev/homebrew-tap
+        if: inputs.update_homebrew
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VERSION: ${{ steps.upload.outputs.version }}
+          ARM_SHA: ${{ steps.upload.outputs.arm_sha }}
+          INTEL_SHA: ${{ steps.upload.outputs.intel_sha }}
+        run: |
+          set -euo pipefail
+          bash packaging/homebrew/update.sh "$VERSION" "$ARM_SHA" "$INTEL_SHA"
+          if [[ -z "$TAP_TOKEN" ]]; then
+            echo "::warning::HOMEBREW_TAP_TOKEN secret is not set; skipping push to appdev/homebrew-tap."
+            exit 0
+          fi
+          tap=$(mktemp -d)
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/appdev/homebrew-tap.git" "$tap"
+          mkdir -p "$tap/Casks"
+          cp packaging/homebrew/Casks/qingyu.rb "$tap/Casks/qingyu.rb"
+          cd "$tap"
+          if git diff --quiet -- Casks/qingyu.rb; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/qingyu.rb
+          git commit -m "qingyu $VERSION"
+          git push origin HEAD

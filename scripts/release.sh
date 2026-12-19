@@ -96,8 +96,12 @@ fi
 codesign --verify --deep --strict --verbose=2 "$app"
 suffix=
 if [ "$SIGNING_IDENTITY" = - ]; then
-  suffix=-unsigned
-  echo "CI package only: ad-hoc signed, without notarization; do not publish."
+  if [ "${RELEASE_ADHOC:-0}" = 1 ]; then
+    echo "Ad-hoc signed release package (not notarized)."
+  else
+    suffix=-unsigned
+    echo "CI package only: ad-hoc signed, without notarization; do not publish."
+  fi
 else
   ditto -c -k --norsrc --noextattr --noqtn --keepParent "$app" "$out/notarization.zip"
   xcrun notarytool submit "$out/notarization.zip" --keychain-profile "$NOTARY_PROFILE" --wait --output-format json > "$out/notarization.json"

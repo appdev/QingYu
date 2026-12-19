@@ -26,6 +26,7 @@ jobs:
     outputs:
       version: ${{ steps.validate.outputs.version }}
       macos: ${{ steps.validate.outputs.macos }}
+      macos_adhoc: ${{ steps.validate.outputs.macos_adhoc }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,10 +62,16 @@ jobs:
             exit 1
           fi
           if [[ "$ANDROID_READY" != true ]]; then echo "::error::Missing Android signing secrets"; exit 1; fi
-          if [[ "$MACOS_READY" != true ]]; then echo "::notice::Apple signing unavailable. macOS downloads will be omitted."; fi
+          if [[ "$MACOS_READY" == true ]]; then
+            macos_adhoc=false
+          else
+            macos_adhoc=true
+            echo "::notice::Apple signing unavailable. macOS packages will be ad-hoc signed with styled DMGs."
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "macos=$MACOS_READY" >> "$GITHUB_OUTPUT"
-          echo "QingYu $tag · $GITHUB_SHA · Windows x64, Linux x86_64, Android arm64 · macOS $MACOS_READY" >> "$GITHUB_STEP_SUMMARY"
+          echo "macos=true" >> "$GITHUB_OUTPUT"
+          echo "macos_adhoc=$macos_adhoc" >> "$GITHUB_OUTPUT"
+          echo "QingYu $tag · $GITHUB_SHA · Windows x64, Linux x86_64, Android arm64, macOS arm64/x86_64 (adhoc=$macos_adhoc)" >> "$GITHUB_STEP_SUMMARY"
 
   packages:
     needs: prepare
@@ -75,6 +82,7 @@ jobs:
     with:
       release: true
       macos: ${{ needs.prepare.outputs.macos == 'true' }}
+      macos_adhoc: ${{ needs.prepare.outputs.macos_adhoc == 'true' }}
     secrets:
       MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
       MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -149,6 +157,7 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           MODE: ${{ inputs.mode }}
           MACOS: ${{ needs.prepare.outputs.macos }}
+          MACOS_ADHOC: ${{ needs.prepare.outputs.macos_adhoc }}
         run: |
           set -euo pipefail
           tag="v$VERSION"
@@ -157,8 +166,21 @@ jobs:
           if [[ -n "$ref" && "$ref" != "$commit" ]]; then echo "::error::Tag changed during build"; exit 1; fi
           if [[ "$GITHUB_REF_TYPE" == tag && -z "$ref" ]]; then echo "::error::Release tag was deleted"; exit 1; fi
           notes="Windows x64 (unsigned installer), Linux x86_64, Android arm64 (signed APK)"
-          if [[ "$MACOS" == true ]]; then notes+=", macOS arm64 and x86_64 (notarized)"; fi
+          if [[ "$MACOS" == true ]]; then
+            if [[ "$MACOS_ADHOC" == true ]]; then
+              notes+=", macOS arm64 and x86_64 (ad-hoc signed DMG)"
+            else
+              notes+=", macOS arm64 and x86_64 (notarized)"
+            fi
+          fi
           echo "$notes" > notes.md
+          if [[ "$MACOS" == true && "$MACOS_ADHOC" == true ]]; then
+            printf '\n### macOS 安装说明\n' >> notes.md
+            printf -- '- 推荐使用 Homebrew 安装（自动移除隔离属性，免 Gatekeeper 拦截）：\n' >> notes.md
+            printf '  ```bash\n  brew install --cask appdev/tap/qingyu\n  ```\n' >> notes.md
+            printf -- '- 若直接下载 `.dmg` 安装，首次打开若被 macOS 拦截，请在终端运行：\n' >> notes.md
+            printf '  ```bash\n  xattr -dr com.apple.quarantine /Applications/Quiet.app\n  ```\n' >> notes.md
+          fi
           if [[ -f "docs/releases/$VERSION.md" ]]; then
             echo >> notes.md
             cat "docs/releases/$VERSION.md" >> notes.md

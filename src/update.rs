@@ -641,8 +641,13 @@ fn supported() -> bool {
     #[cfg(target_os = "macos")]
     {
         // The updater probes this on a background thread at startup; don't run codesign again on every call.
-        static RELEASE_SIGNED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *RELEASE_SIGNED.get_or_init(|| app_bundle().is_some_and(|app| team(&app).is_some()))
+        // Release bundles (Quiet.app / quiet.md.app) signed with either a Developer ID or an ad-hoc signature
+        // can self-update; integrity of the downloaded package is guaranteed by the Ed25519 minisign check.
+        static CAN_UPDATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *CAN_UPDATE.get_or_init(|| app_bundle().is_some_and(|app| {
+            let release_name = app.file_name().and_then(|n| n.to_str()).is_some_and(|n| matches!(n, "Quiet.app" | "quiet.md.app"));
+            release_name && (team(&app).is_some() || codesign_valid(&app))
+        }))
     }
     #[cfg(target_os = "windows")]
     { std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("unins000.exe").is_file())).unwrap_or(false) }
@@ -738,9 +743,10 @@ fn stage(m: &Manifest, download: bool) -> Result<PathBuf, String> {
             // Quiet.app from 0.2.1 on; the zip keeps the old quiet.md.app so 0.2.0 and earlier still update.
             let app = ["Quiet.app", "quiet.md.app"].map(|n| unpacked.join(n)).into_iter().find(|a| a.is_dir()).ok_or_else(|| failed("bundle"))?;
             run(Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict"]).arg(&app)).map_err(|_| failed("codesign"))?;
-            // Signed by the same team as this copy (unsigned only against unsigned, when testing).
+            // A Developer ID signed copy only accepts updates from the same team; ad-hoc signed copies
+            // rely on the Ed25519 signature verified above and can also upgrade to a Developer ID release.
             let mine = app_bundle().and_then(|a| team(&a));
-            if team(&app) != mine || mine.is_none() && override_url().is_none() { return Err(failed("team")) }
+            if !team_compatible(mine.as_deref(), team(&app).as_deref()) { return Err(failed("team")) }
             warm(&app.join("Contents/MacOS/quiet_md"));
             Ok(app)
         })();
@@ -1024,6 +1030,22 @@ fn team(app: &Path) -> Option<String> {
     let text = String::from_utf8_lossy(&out.stderr);
     let id = text.lines().find_map(|l| l.strip_prefix("TeamIdentifier="))?.trim();
     (id != "not set" && !id.is_empty()).then(|| id.to_string())
+}
+
+/// Whether `app` carries a valid code signature (including ad-hoc signatures).
+#[cfg(target_os = "macos")]
+fn codesign_valid(app: &Path) -> bool {
+    Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict"]).arg(app)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .status().is_ok_and(|s| s.success())
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn team_compatible(mine: Option<&str>, next: Option<&str>) -> bool {
+    match mine {
+        Some(t) => next == Some(t),
+        None => true,
+    }
 }
 
 /// Waits for `pid` to exit, swaps the bundles (putting the old one back if the
@@ -1668,6 +1690,18 @@ FuE4L1zQnqL1nA/5xffpEtZyK2ca882Q1joA5X11poZ1xezdAlEMfn/36MJc5C60clQFec4vQf66MoxP
         assert!(offers(&m, "0.1.15"));
         assert!(!offers(&m, "0.2.1"));
         assert!(!offers(&m, "1.0"));
+    }
+
+    #[test]
+    fn adhoc_update_team_compatibility() {
+        use super::team_compatible;
+        // Ad-hoc build (None) accepts both ad-hoc updates and future Developer ID releases.
+        assert!(team_compatible(None, None));
+        assert!(team_compatible(None, Some("TEAM123456")));
+        // Developer ID build only accepts updates from the exact same team (never downgrades to ad-hoc).
+        assert!(team_compatible(Some("TEAM123456"), Some("TEAM123456")));
+        assert!(!team_compatible(Some("TEAM123456"), None));
+        assert!(!team_compatible(Some("TEAM123456"), Some("OTHERTEAM9")));
     }
 }
 

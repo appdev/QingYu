@@ -1,0 +1,96 @@
+name: Homebrew
+
+# Update Casks/qingyu.rb in appdev/homebrew-tap whenever a release is published or triggered manually.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version, e.g. 0.2.6 (empty = latest release)'
+        required: false
+      push:
+        description: 'Push updated Cask to appdev/homebrew-tap'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: homebrew-tap
+  cancel-in-progress: false
+
+jobs:
+  update-cask:
+    if: github.repository == 'appdev/QingYu'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve release version and macOS DMG checksums
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_VERSION:-$RELEASE_TAG}"
+          if [[ -z "$tag" ]]; then
+            tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)
+          fi
+          version="${tag#v}"
+          tag="v$version"
+
+          tmp=$(mktemp -d)
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
+            -p "QingYu-$version-macos-arm64.dmg.sha256" \
+            -p "QingYu-$version-macos-x86_64.dmg.sha256" \
+            -D "$tmp"
+
+          arm_sha=$(awk '{print $1}' "$tmp/QingYu-$version-macos-arm64.dmg.sha256")
+          intel_sha=$(awk '{print $1}' "$tmp/QingYu-$version-macos-x86_64.dmg.sha256")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "arm_sha=$arm_sha" >> "$GITHUB_OUTPUT"
+          echo "intel_sha=$intel_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Render and verify Casks/qingyu.rb
+        run: |
+          bash packaging/homebrew/update.sh \
+            "${{ steps.meta.outputs.version }}" \
+            "${{ steps.meta.outputs.arm_sha }}" \
+            "${{ steps.meta.outputs.intel_sha }}"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: homebrew-cask-qingyu
+          path: packaging/homebrew/Casks/qingyu.rb
+          retention-days: 7
+
+      - name: Push Cask to appdev/homebrew-tap
+        if: ${{ github.event_name == 'release' || inputs.push }}
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$TAP_TOKEN" ]]; then
+            echo "::warning::HOMEBREW_TAP_TOKEN secret is not set; skipping push to appdev/homebrew-tap."
+            exit 0
+          fi
+          tap=$(mktemp -d)
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/appdev/homebrew-tap.git" "$tap"
+          mkdir -p "$tap/Casks"
+          cp packaging/homebrew/Casks/qingyu.rb "$tap/Casks/qingyu.rb"
+          cd "$tap"
+          if git diff --quiet -- Casks/qingyu.rb; then
+            echo "Casks/qingyu.rb is already up to date for v$VERSION."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/qingyu.rb
+          git commit -m "qingyu $VERSION"
+          git push origin HEAD

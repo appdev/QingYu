@@ -17,6 +17,9 @@ on:
       macos:
         type: boolean
         default: false
+      macos_adhoc:
+        type: boolean
+        default: false
     secrets:
       MACOS_CERTIFICATE_BASE64:
         required: false
@@ -101,7 +104,8 @@ jobs:
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
       SIGNING_IDENTITY: '-'
-      DMG_PLAIN: '1'
+      DMG_PLAIN: ${{ inputs.release && inputs.macos && '' || '1' }}
+      RELEASE_ADHOC: ${{ inputs.release && inputs.macos && inputs.macos_adhoc && '1' || '0' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -131,8 +135,15 @@ jobs:
           FDL_FUZZ_SEEDS: "200"
         run: cargo test --release --locked -p fdl_core devices_converge_through_a_bad_network
 
-      - name: Configure Developer ID and notarization
+      - name: Install dmgbuild for DMG layout
         if: inputs.release && inputs.macos
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dmgbuild-venv"
+          "$RUNNER_TEMP/dmgbuild-venv/bin/pip" install --quiet dmgbuild
+          echo "$RUNNER_TEMP/dmgbuild-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Configure Developer ID and notarization
+        if: inputs.release && inputs.macos && !inputs.macos_adhoc
         env:
           CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
           CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -167,7 +178,7 @@ jobs:
         run: scripts/release.sh
 
       - name: Remove signing keychain
-        if: always() && inputs.release && inputs.macos
+        if: always() && inputs.release && inputs.macos && !inputs.macos_adhoc
         run: security delete-keychain "$RUNNER_TEMP/release.keychain-db"
 
       - name: Test Intel update validation under Rosetta
@@ -197,7 +208,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Upload notarized macOS packages
+      - name: Upload macOS packages
         if: inputs.release && inputs.macos
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
