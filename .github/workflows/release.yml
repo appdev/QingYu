@@ -140,7 +140,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          pattern: '{android-arm64-release,windows-x64-package,linux-x86_64-packages,macos-release}'
+          pattern: '{android-arm64-release,windows-x64-package,linux-x86_64-packages,macos-release*}'
           path: packages
       - name: Verify packages and checksums
         env:

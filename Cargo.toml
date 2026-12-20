@@ -177,8 +177,8 @@ gpui_renderer_wgpu = { path = "vendor/gpui/crates/gpui_renderer_wgpu" }
 # the raw addresses a panic logs can still be resolved (src/logging.rs).
 [profile.dist]
 inherits = "release"
-lto = "fat"
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 strip = "symbols"
 debug = "line-tables-only"
 split-debuginfo = "packed"

@@ -1,7 +1,7 @@
 name: macOS Release Backfill
 
-# Build ad-hoc signed (or notarized if Apple secrets are configured) macOS arm64 + x86_64
-# styled DMGs and ZIPs and attach them to an existing GitHub Release (e.g. v0.2.6).
+# Build ad-hoc signed macOS arm64 + x86_64 styled DMGs and ZIPs in parallel and attach them
+# to an existing GitHub Release (e.g. v0.2.6).
 on:
   workflow_dispatch:
     inputs:
@@ -21,10 +21,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-and-attach:
+  build:
+    name: Build macOS ${{ matrix.arch }}
     if: github.repository == 'appdev/QingYu'
     runs-on: macos-15
-    timeout-minutes: 180
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            target: ''
+          - arch: x86_64
+            target: x86_64-apple-darwin
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
       SIGNING_IDENTITY: '-'
@@ -34,24 +43,50 @@ jobs:
 
       - name: Install toolchain and dmgbuild
         run: |
-          rustup target add x86_64-apple-darwin
+          if [[ -n "${{ matrix.target }}" ]]; then
+            rustup target add "${{ matrix.target }}"
+          fi
           python3 -m venv "$RUNNER_TEMP/dmgbuild-venv"
           "$RUNNER_TEMP/dmgbuild-venv/bin/pip" install --quiet dmgbuild
           echo "$RUNNER_TEMP/dmgbuild-venv/bin" >> "$GITHUB_PATH"
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          key: macos-dist-${{ matrix.arch }}
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
           env-vars: MACOSX_DEPLOYMENT_TARGET
 
-      - name: Package Apple Silicon
+      - name: Package macOS ${{ matrix.arch }}
+        env:
+          MACOS_TARGET: ${{ matrix.target }}
         run: scripts/release.sh
 
-      - name: Cross-compile and package Intel
-        env:
-          MACOS_TARGET: x86_64-apple-darwin
-        run: scripts/release.sh
+      - name: Upload ${{ matrix.arch }} packages
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-backfill-${{ matrix.arch }}
+          path: |
+            dist-release.*/QingYu-*-macos-${{ matrix.arch }}.dmg
+            dist-release.*/QingYu-*-macos-${{ matrix.arch }}.dmg.sha256
+            dist-release.*/QingYu-*-macos-${{ matrix.arch }}.zip
+            dist-release.*/QingYu-*-macos-${{ matrix.arch }}.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Attach to Release and update Homebrew
+    needs: build
+    if: github.repository == 'appdev/QingYu'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          pattern: 'macos-backfill-*'
+          path: packages
 
       - name: Attach macOS packages to Release and refresh SHA256SUMS
         id: upload
@@ -66,12 +101,12 @@ jobs:
           stage=$(mktemp -d)
           for arch in arm64 x86_64; do
             for ext in dmg zip; do
-              f=$(ls dist-release.*/QingYu-"$version"-macos-"$arch"."$ext")
+              f=$(find packages -name "QingYu-$version-macos-$arch.$ext" -type f | head -n 1)
+              [[ -n "$f" ]] || { echo "::error::Missing QingYu-$version-macos-$arch.$ext"; exit 1; }
               cp "$f" "$f.sha256" "$stage/"
             done
           done
 
-          # Refresh SHA256SUMS with the new macOS checksums if one already exists.
           if gh release download "$tag" --repo "$GITHUB_REPOSITORY" -p SHA256SUMS -D "$stage" 2>/dev/null; then
             grep -v "QingYu-$version-macos-" "$stage/SHA256SUMS" > "$stage/SHA256SUMS.new" || true
             cat "$stage"/QingYu-"$version"-macos-*.sha256 >> "$stage/SHA256SUMS.new"

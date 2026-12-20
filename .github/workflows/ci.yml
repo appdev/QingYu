@@ -173,6 +173,7 @@ jobs:
         run: scripts/release.sh
 
       - name: Cross-compile and package Intel
+        if: ${{ !inputs.release }}
         env:
           MACOS_TARGET: x86_64-apple-darwin
         run: scripts/release.sh
@@ -182,6 +183,7 @@ jobs:
         run: security delete-keychain "$RUNNER_TEMP/release.keychain-db"
 
       - name: Test Intel update validation under Rosetta
+        if: ${{ !inputs.release }}
         run: |
           sudo softwareupdate --install-rosetta --agree-to-license
           cargo test --release --locked --no-fail-fast --target x86_64-apple-darwin --bin quiet_md update::tests
@@ -189,10 +191,12 @@ jobs:
       # The packages as shipped, end to end (src/selftest.rs): unpacked into a
       # path with spaces and CJK, each runs its built-in scenarios on a
       # temporary library; Intel runs under Rosetta.
-      - name: Release self-test of both packages
+      - name: Release self-test of packaged app
         run: |
           status=0
-          for arch in arm64 x86_64; do
+          arches=(arm64)
+          if [[ "${{ inputs.release }}" != "true" ]]; then arches+=(x86_64); fi
+          for arch in "${arches[@]}"; do
             scripts/self-test-macos.sh dist-release.*/QingYu-*-macos-"$arch"*.zip "self-test/macos-$arch" || status=1
           done
           exit $status
@@ -208,16 +212,16 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Upload macOS packages
+      - name: Upload macOS arm64 packages
         if: inputs.release && inputs.macos
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: macos-release
+          name: macos-release-arm64
           path: |
-            dist-release.*/QingYu-*-macos-*.dmg
-            dist-release.*/QingYu-*-macos-*.dmg.sha256
-            dist-release.*/QingYu-*-macos-*.zip
-            dist-release.*/QingYu-*-macos-*.zip.sha256
+            dist-release.*/QingYu-*-macos-arm64.dmg
+            dist-release.*/QingYu-*-macos-arm64.dmg.sha256
+            dist-release.*/QingYu-*-macos-arm64.zip
+            dist-release.*/QingYu-*-macos-arm64.zip.sha256
           if-no-files-found: error
           retention-days: 7
 
@@ -229,6 +233,97 @@ jobs:
           path: |
             dist-release.*/QingYu-*-macos-*-unsigned.zip
             dist-release.*/QingYu-*-macos-*-unsigned.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  macos-intel:
+    name: macOS x86_64 build
+    if: inputs.scope != 'quick' && inputs.release && inputs.macos
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+      SIGNING_IDENTITY: '-'
+      DMG_PLAIN: ''
+      RELEASE_ADHOC: ${{ inputs.macos_adhoc && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install toolchain and dmgbuild
+        run: |
+          rustup target add x86_64-apple-darwin
+          python3 -m venv "$RUNNER_TEMP/dmgbuild-venv"
+          "$RUNNER_TEMP/dmgbuild-venv/bin/pip" install --quiet dmgbuild
+          echo "$RUNNER_TEMP/dmgbuild-venv/bin" >> "$GITHUB_PATH"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: macos-dist-x86_64
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          env-vars: MACOSX_DEPLOYMENT_TARGET
+
+      - name: Configure Developer ID and notarization
+        if: ${{ !inputs.macos_adhoc }}
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 18000 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+          p12=$(mktemp)
+          trap 'rm -f "$p12"' EXIT
+          printf '%s' "$CERTIFICATE" | base64 -D > "$p12"
+          security import "$p12" -f pkcs12 -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain"
+          identity=$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application:/ {print $2}')
+          [[ "$identity" =~ ^[A-Fa-f0-9]{40}$ ]] || { echo "::error::Expected one Developer ID Application identity"; exit 1; }
+          xcrun notarytool store-credentials QingYu --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+          echo "SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "NOTARY_PROFILE=QingYu" >> "$GITHUB_ENV"
+
+      - name: Cross-compile and package Intel
+        env:
+          MACOS_TARGET: x86_64-apple-darwin
+        run: scripts/release.sh
+
+      - name: Remove signing keychain
+        if: always() && !inputs.macos_adhoc
+        run: security delete-keychain "$RUNNER_TEMP/release.keychain-db"
+
+      - name: Release self-test of Intel package
+        run: |
+          sudo softwareupdate --install-rosetta --agree-to-license
+          scripts/self-test-macos.sh dist-release.*/QingYu-*-macos-x86_64*.zip "self-test/macos-x86_64"
+
+      - name: Upload self-test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: self-test-macos-x86_64
+          path: |
+            self-test/
+            !self-test/**/文档库 Library/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload macOS x86_64 packages
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-release-x86_64
+          path: |
+            dist-release.*/QingYu-*-macos-x86_64.dmg
+            dist-release.*/QingYu-*-macos-x86_64.dmg.sha256
+            dist-release.*/QingYu-*-macos-x86_64.zip
+            dist-release.*/QingYu-*-macos-x86_64.zip.sha256
           if-no-files-found: error
           retention-days: 7
 
