@@ -23,7 +23,7 @@ impl Workspace {
         s(&mut self.versions, &mut t.versions);
         s(&mut self.conflicts_for, &mut t.conflicts_for);
         s(&mut self.nav, &mut t.nav);
-        self.folder_page.update(cx, |p, _| std::mem::swap(p, &mut t.folder_page));
+        self.folder_page.update(cx, |p, _| s(p, &mut t.folder_page));
         s(&mut self.page_nav, &mut t.page_nav);
         s(&mut self.settings_from, &mut t.settings_from);
     }
@@ -67,7 +67,11 @@ impl Workspace {
     pub(crate) fn open_in(&mut self, id: &str, how: OpenIn, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let id = self.note_or(id);
         let now = self.target_now();
-        let to = landing(how, self.tabs_on(), self.tabs.front_pinned(), now.as_deref(), self.tab_showing(&id), &id);
+        // History belongs to this tab, even when another tab shows its destination.
+        let history = how == OpenIn::Here && self.nav.going.as_ref().is_some_and(|(_, to)| to == &id);
+        let keeps = self.tabs.front_pinned() || (!history && crate::prefs::prefs().new_tab
+            && self.entries.iter().any(|e| e.id == id && e.meta.folder.is_none()));
+        let to = landing(how, self.tabs_on(), keeps, now.as_deref(), self.tab_showing(&id), &id);
         match to {
             Landing::Front => {
                 self.try_open(&id, window, cx)
@@ -133,6 +137,11 @@ impl Workspace {
         let reading = self.opening.take().or_else(|| self.downloading.take());
         self.preloaded = None;
         let pending = st.pending.take();
+        self.folder_page.update(cx, |p, _| {
+            // The worker writes to the front page. Requeue visible cards when this tab returns.
+            p.thumb_task = None;
+            p.thumb_queue.borrow_mut().clear();
+        });
         self.swap_tab(&mut st, cx);
         st.pending = reading;
         self.tab_pending = pending;
@@ -150,7 +159,11 @@ impl Workspace {
             self.current = None; self.editor = None; self.editor_sub = None; self.view = View::Default;
         }
         if let Some(t) = self.tab_pending.take() { self.open_target(&t, window, cx); }
+        self.follow_page_meta(None, cx);
         if self.view == View::Doc && let Some(ed) = &self.editor {
+            if !cfg!(mobile) && let Some(pinned) = crate::prefs::prefs().outline_pinned && ed.read(cx).cat_pinned != pinned {
+                ed.update(cx, |e, cx| { e.cat_pinned = pinned; cx.notify(); });
+            }
             if !cfg!(mobile) { let f = ed.read(cx).focus.clone(); window.focus(&f, cx); }
         } else { window.focus(&self.focus, cx); }
         let shown = if self.view == View::Doc { self.current.clone() } else { self.folder_current.clone() };
@@ -505,7 +518,7 @@ impl Workspace {
     pub(crate) fn render_strip(&self, pane: u64, corner: bool, cx: &mut Context<Self>) -> AnyElement {
         // under the caption buttons (Windows, Linux) the strip keeps their room: the tabs and "+" end before them
         let right = if self.tabs.top_right() == pane { crate::ui::WINDOW_CONTROLS_W.max(8.) } else { 8. };
-        let left = if corner { theme::traffic_lights_w() + 28. } else { 0. };
+        let left = if corner { theme::traffic_lights_w() + 4. + 28. } else { 0. };
         let Some(p) = self.tabs.pane_ix(pane).map(|i| &self.tabs.panes[i]) else { return div().into_any_element() };
         let focused = pane == self.tabs.focus;
         let page = if p.tabs.get(p.active).is_some_and(|t| t.state.is_none() && self.view == View::Doc) { crate::editor_theme::Theme::bg_body() } else { Theme::bg_body() };
@@ -660,7 +673,7 @@ impl Workspace {
             .bg(strip_bg)
             .title_bar()
             .when(corner, |d| d.child(div().self_start().flex_none().h(px(crate::design::HEADER_H - 2. * STRIP_TOP)).flex().items_center().child(
-                crate::ui::sidebar_opener("open-sidebar-tabs").icon(crate::sidebar::toggle_glyph(false))
+                crate::ui::sidebar_opener("open-sidebar-tabs").ml(px(4.)).icon(crate::sidebar::toggle_glyph(false))
                     .on_click(cx.listener(|w, _, _, cx| w.set_sidebar(true, cx))))))
             // the tabs take what they want up to the room there is, then scroll; "+" right after the last
             // (Chrome's: 6 from its face, as two faces stand), so it stays at the right end once they scroll
@@ -710,7 +723,7 @@ impl Workspace {
                 .on_click(cx.listener(move |w, _, window, cx| { close(w); w.split_tab(tab, pane_id, Zone::Bottom, window, cx) })))
             .when(doc && !cfg!(any(target_family = "wasm", mobile)), |m| m.child(MenuItem::new("tab-window").label(tr("在新窗口中打开", "Open in New Window"))
                 .on_click(cx.listener(move |w, _, window, cx| { close(w); w.tab_to_window(tab, None, window, cx) }))));
-        Some(deferred(anchored().anchor(Anchor::TopLeft).position(pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu.fit(crate::design::room(pos, Anchor::TopLeft)))).with_priority(2).into_any_element())
+        Some(deferred(anchored().anchor(Anchor::TopLeft).position(pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu.fit(crate::design::room(pos, Anchor::TopLeft)))).with_priority(crate::design::layer::MENU).into_any_element())
     }
 
     /// 向右分屏 / 向下分屏 from a tab's menu: a copy of its page beside it (the tab itself when its
@@ -731,7 +744,7 @@ impl Workspace {
         match into {
             Some((h, pane, zone)) => {
                 let t = target.clone();
-                let _ = h.downcast::<Workspace>().map(|h| h.update(cx, move |ws, window, cx| ws.take_tab(t, pane, zone, window, cx)));
+                let _ = crate::app::Win::of(h, cx).map(|h| h.update(cx, move |ws, window, cx| ws.take_tab(t, pane, zone, window, cx)));
             }
             None if !target.starts_with("view:") => self.open_in_new_window(target.clone(), window, cx),
             None => return,
@@ -865,11 +878,10 @@ impl Workspace {
                 let o = window.bounds().origin;
                 let screen = point(o.x + p.x, o.y + p.y);
                 let mine = window.window_handle();
-                let into = cx.windows().into_iter().filter(|h| h.window_id() != mine.window_id())
-                    .filter(|h| h.downcast::<Workspace>().is_some())
+                let into = crate::app::workspaces(cx).into_iter().map(|h| h.handle()).filter(|h| h.window_id() != mine.window_id())
                     .find(|h| h.update(cx, |_, w, _| w.bounds().contains(&screen)).unwrap_or(false));
                 cx.defer(move |cx| {
-                    let _ = mine.update(cx, |root, window, cx| if let Ok(ws) = root.downcast::<Workspace>() {
+                    let _ = mine.update(cx, |root, window, cx| if let Ok(ws) = crate::app::ws_in(&root, cx) {
                         ws.update(cx, |w, cx| w.tab_to_window(tab, into.map(|h| (h, 0, Zone::Center)), window, cx));
                     });
                 });

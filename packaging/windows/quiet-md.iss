@@ -14,7 +14,7 @@ AppId={{59DC98EE-A136-40C9-A7BD-EB0CC50E37C2}
 AppName=QingYu
 AppVersion={#AppVersion}
 AppPublisher=Quiet
-AppPublisherURL=https://github.com/s1dashu/quiet-md
+AppPublisherURL=https://github.com/appdev/QingYu
 ; quiet.md before 0.2.1 (the app was Quiet.md): an earlier install keeps its folder (UsePreviousAppDir).
 DefaultDirName={localappdata}\Programs\Quiet
 DisableDirPage=no

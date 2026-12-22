@@ -22,7 +22,6 @@ serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 sha1_smol = "1.0"
 sha2 = "0.10.9"
 unicode-normalization = "0.1.26"
-unicode-segmentation = "1.13.3"
 unicode-width = "0.2.2"
 uuid = { version = "1.28.0", features = ["v4"] }
 web-time = { version = "1", features = ["serde"] }

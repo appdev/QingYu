@@ -4,7 +4,8 @@
 
 use crate::design::{Button, Dialog, Field, FieldSize, Separator, scrim};
 use crate::design::Pointer;
-use crate::input::{TextField, TextFieldEvent};
+use crate::design::Input;
+use crate::input::TextFieldEvent;
 use crate::l10n::display_title;
 use crate::store::Entry;
 use crate::theme::{self, Theme};
@@ -26,13 +27,10 @@ pub(crate) struct MoveDialog {
     ids: Vec<String>,
     /// The library's rows as the window lists them.
     rows: Arc<Vec<Entry>>,
-    /// The top-level folder they are from, by name; `None` when from several.
-    from: Option<String>,
-    /// Chosen destination: a folder, or a top-level folder's row (`top_row`, its top level).
-    /// Never `Some(None)`: there is no 我的文档 above the top-level folders to move to.
+    /// Chosen destination: a folder, or the workspace's top row (`top_row`).
     target: Option<Option<String>>,
     expanded: HashSet<String>,
-    search: Entity<TextField>,
+    search: Entity<Input>,
     scroll: ScrollHandle,
     _subs: Vec<Subscription>,
 }
@@ -40,20 +38,15 @@ pub(crate) struct MoveDialog {
 impl EventEmitter<MoveAsk> for MoveDialog {}
 
 impl MoveDialog {
-    /// `expanded`: the rows open at first (the top-level folder the pages are from). The search
-    /// field takes the keys; Esc in it closes the dialog.
-    pub(crate) fn new(ids: Vec<String>, rows: Arc<Vec<Entry>>, from: Option<String>, expanded: HashSet<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| {
-            let mut f = TextField::new("搜索目标位置", cx);
-            f.placeholder_color = Theme::text_placeholder();
-            f
-        });
+    /// `expanded`: the rows open at first. The search field takes the keys; Esc in it closes the dialog.
+    pub(crate) fn new(ids: Vec<String>, rows: Arc<Vec<Entry>>, expanded: HashSet<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| Input::new("搜索目标位置", window, cx));
         let subs = vec![cx.subscribe_in(&search, window, |_, _, ev: &TextFieldEvent, _, cx| {
             if let TextFieldEvent::Cancel = ev { cx.emit(MoveAsk::Close); }
             cx.notify();
         })];
         window.focus(&search.focus_handle(cx), cx);
-        MoveDialog { ids, rows, from, target: None, expanded, search, scroll: ScrollHandle::new(), _subs: subs }
+        MoveDialog { ids, rows, target: None, expanded, search, scroll: ScrollHandle::new(), _subs: subs }
     }
 }
 
@@ -62,7 +55,6 @@ impl Render for MoveDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dlg = &*self;
         let tree = Tree::new(&dlg.rows);
-        let from = dlg.from.clone();
         let hidden: HashSet<String> = dlg.ids.iter().flat_map(|id| tree.subtree(id)).collect();
         let q = dlg.search.read(cx).query().trim().to_lowercase();
         let border = crate::design::color::border();
@@ -70,32 +62,10 @@ impl Render for MoveDialog {
         let search = Field::new("move-search")
             .sized(FieldSize::Sm)
             .mt(px(12.))
-            .mx(px(8.))
+            .mx(px(12.))
             .mb(px(10.))
             .child(crate::design::icon("search", 16., crate::design::color::muted_foreground()))
             .child(div().flex_1().min_w_0().flex().child(dlg.search.clone()));
-        // The location column reads like a sidebar: a grey surface and
-        // a quiet pill for the selected location.
-        let left = div()
-            .w(px(240.))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .bg(Theme::bg_overlay())
-            .rounded_l(px(9.))
-            .child(search)
-            .children(from.clone().map(|name|
-                div()
-                    .mx(px(8.))
-                    .h(px(30.))
-                    .pl(px(10.))
-                    .pr(px(10.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(9.))
-                    .bg(Theme::fill_hover_strong())
-                    .child(icon("folder", 15., Theme::icon()))
-                    .child(div().ml(px(8.)).text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 7.)).child(ui_text(name)))));
 
         let row = |key: String, selected: bool| {
             div()
@@ -179,26 +149,27 @@ impl Render for MoveDialog {
         }
 
         let ready = dlg.target.is_some();
+        let tree_box = list.child(crate::design::scroll::bar("move-tree", &dlg.scroll, crate::design::geo().button_r));
+        let body = div()
+            .h(px(460.))
+            .flex()
+            .flex_col()
+            .border_1()
+            .border_color(border)
+            .rounded(px(crate::design::geo().button_r))
+            .overflow_hidden()
+            .child(search)
+            .child(Separator::new())
+            .child(tree_box);
         // 确定 waits for a target.
         let ok = Button::primary("move-ok").label(crate::l10n::text("确定")).disabled(!ready).relative().children(crate::devtools::anchor_probe("move-ok"));
         let dialog = Dialog::new("move-dialog")
             .relative()
-            .w(px(828.))
+            .w(px(480.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .title(match &from { Some(name) => crate::localized_format!("从「{}」移动到", "Move from {} to", name), None => crate::l10n::text("移动到…").to_string() })
+            .title(crate::l10n::text("移动到…").to_string())
             .closable(cx.listener(|_, _, _, cx| cx.emit(MoveAsk::Close)))
-            .child(
-                div()
-                    .h(px(512.))
-                    .flex()
-                    .border_1()
-                    .border_color(border)
-                    .rounded(px(crate::design::geo().button_r))
-                    .overflow_hidden()
-                    .child(left)
-                    .child(Separator::new().vertical())
-                    .child(list.child(crate::design::scroll::bar("move-tree", &dlg.scroll, crate::design::geo().button_r))),
-            )
+            .child(body)
             .footer(
                 div()
                     .flex()
@@ -216,6 +187,6 @@ impl Render for MoveDialog {
                 .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.emit(MoveAsk::Close)))
                 .child(dialog),
         )
-        .with_priority(3)
+        .with_priority(crate::design::layer::DIALOG)
     }
 }

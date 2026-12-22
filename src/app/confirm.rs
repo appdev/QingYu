@@ -21,12 +21,10 @@ impl Workspace {
             Confirm::Restore(id) => self.restore_doc(&id, cx),
             Confirm::Purge(id) => self.purge_doc(&id, cx),
             Confirm::EmptyTrash => self.empty_trash(cx),
-            Confirm::EmptyTrashOf(key, _, _) => self.empty_trash_of(&key, cx),
-            Confirm::ClearHistory(lib, _, _) => crate::cloud::Cloud::clear_history(&lib, cx),
-            Confirm::PurgeLibrary(lib, _) => crate::cloud::Cloud::purge_library(&lib, cx),
             Confirm::HistoryOff => self.set_keeps_history(false, window, cx),
             Confirm::ClearLocalHistory(..) => self.clear_history(cx),
             Confirm::RunFile(path) => self.run_file(&path, cx),
+            Confirm::ChooseLink { .. } => {}
             Confirm::OpenApp { url, scheme, always } => self.allow_app_link(&url, &scheme, always, cx),
             Confirm::RemoveUnused(root, files) => self.remove_unused_assets(root, files, cx),
             Confirm::Refs { show, no_ask } => {
@@ -39,13 +37,6 @@ impl Workspace {
             }
             Confirm::SaveFailed => self.resolve_save_failed(true, window, cx),
             Confirm::Migrate(_) => self.migrate_library(window, cx),
-            Confirm::RemoveFolder(key, _) => {
-                // a phone's folder removed from the cloud elsewhere: its link goes too, so nothing waits on it
-                if crate::cloud::sync_first() && crate::cloud::Cloud::folder(&key, cx).is_some() { crate::cloud::Cloud::set_folder(&key, false, cx) }
-                self.remove_folder(&key, window, cx)
-            }
-            Confirm::ClearBrowser(_) => crate::cloud::Cloud::sign_in(cx),
-            Confirm::DeleteAccount(_) => crate::cloud::Cloud::delete_account(cx),
             Confirm::Import { what, target } => self.import_dropped(what, target, window, cx),
             Confirm::Convert { id, markdown, .. } => self.convert_doc(&id, markdown, window, cx),
             Confirm::AddFolder(ask) => self.add_asked_folder(ask, window, cx),
@@ -110,7 +101,7 @@ impl Workspace {
             crate::design::scrim().id("confirm-mask")
                 .on_mouse_down(MouseButton::Left, cx.listener(|w, _, _, cx| { cx.stop_propagation(); w.dismiss_confirm(cx); }))
                 .child(sheet),
-        ).with_priority(3).into_any_element()
+        ).with_priority(crate::design::layer::DIALOG).into_any_element()
     }
 
     pub(crate) fn render_confirm(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -129,15 +120,8 @@ impl Workspace {
                 {
                     // A folder goes with what is in it: say how much (备忘录's 「其中的 N 条笔记也会删除」).
                     let m = crate::tree::Tree::new(&self.entries).docs_inside(ids);
-                    let body = if m > 0 { crate::localized_count!(m, "包括其中的 {} 篇文档。删除的内容将进入回收站，30 天后自动彻底删除", "This includes the {} document inside. Deleted items will be moved to Trash and permanently deleted after 30 days.", "This includes the {} documents inside. Deleted items will be moved to Trash and permanently deleted after 30 days.", m) }
-                    else { crate::l10n::text("删除的内容将进入回收站，30 天后自动彻底删除").to_string() };
-                    // A folder that is (or holds) a top-level folder of its own (workspaces.md 2.6): it leaves the sidebar too.
-                    let dirs: Vec<std::path::PathBuf> = ids.iter().filter(|id| self.entries.iter().any(|e| e.id == **id && e.meta.folder.is_some())).filter_map(|id| self.store.folder_dir(Some(id))).collect();
-                    match self.store.tops_within(&dirs).as_slice() {
-                        [] => body,
-                        [(_, name)] => format!("{} {}", crate::localized_format!("「{}」也是侧栏里的一个顶层文件夹，会一起从侧栏移除。", "“{}” is also a top-level folder in the sidebar and leaves it too.", name), body),
-                        more => format!("{} {}", crate::localized_count!(more.len(), "其中有 {} 个也是侧栏里的顶层文件夹，会一起从侧栏移除。", "{} of them is also a top-level folder in the sidebar and leaves it too.", "{} of them are also top-level folders in the sidebar and leave it too.", more.len()), body),
-                    }
+                    if m > 0 { crate::localized_count!(m, "包括其中的 {} 篇文档。删除的内容将进入回收站，30 天后自动彻底删除", "This includes the {} document inside. Deleted items will be moved to Trash and permanently deleted after 30 days.", "This includes the {} documents inside. Deleted items will be moved to Trash and permanently deleted after 30 days.", m) }
+                    else { crate::l10n::text("删除的内容将进入回收站，30 天后自动彻底删除").to_string() }
                 },
                 crate::l10n::text("删除"),
                 true,
@@ -147,25 +131,6 @@ impl Workspace {
                 crate::l10n::text("确认清空回收站？").to_string(),
                 crate::localized_count!(self.trash.len(), "回收站中的 {} 项将被彻底删除，无法恢复", "The {} item in the Trash will be deleted permanently. This cannot be undone.", "The {} items in the Trash will be deleted permanently. This cannot be undone.", self.trash.len()),
                 crate::l10n::text("清空"),
-                true,
-            ),
-            Confirm::EmptyTrashOf(_, name, n) => (
-                crate::localized_format!("清空「{}」的回收站？", "Empty the Trash of “{}”?", name),
-                format!("{} {}", crate::localized_count!(*n, "回收站中的 {} 项将被彻底删除，无法恢复。", "The {} item in its Trash will be deleted permanently. This cannot be undone.", "The {} items in its Trash will be deleted permanently. This cannot be undone.", *n),
-                    crate::l10n::tr("之后会检查哪些图片和附件不再被使用，由你决定是否移除。", "Afterwards, the pictures and attachments nothing uses any more are listed for you to remove.")),
-                crate::l10n::tr("清空", "Empty"),
-                true,
-            ),
-            Confirm::ClearHistory(_, name, bytes) => (
-                crate::localized_format!("清除「{}」的历史版本？", "Clear the version history of “{}”?", name),
-                crate::localized_format!("云端会只保留这个文件夹现在的文件，旧版本和删掉的文件（{}）会立即删除，无法找回；各设备上的文件不受影响。", "The cloud keeps only the folder’s files as they are now; older versions and deleted files ({}) are removed at once and can’t be restored. Files on your devices are not affected.", crate::cloud::ui::size(*bytes)),
-                crate::l10n::tr("清除历史版本", "Clear History"),
-                true,
-            ),
-            Confirm::PurgeLibrary(_, name) => (
-                crate::localized_format!("永久删除「{}」？", "Delete “{}” permanently?", name),
-                crate::l10n::tr("云端的这个文件夹和它的历史版本会立即删除，无法找回；各设备上已有的文件不受影响。", "This folder and its version history are deleted from the cloud at once and can’t be restored. Files already on your devices are not affected.").to_string(),
-                crate::l10n::tr("永久删除", "Delete Permanently"),
                 true,
             ),
             Confirm::HistoryOff => (
@@ -224,40 +189,6 @@ impl Workspace {
                     false,
                 )
             }
-            Confirm::RemoveFolder(_, name) if crate::cloud::sync_first() => (
-                crate::localized_format!("移除「{}」？", "Remove “{}”?", name),
-                crate::l10n::tr("它会从列表里去掉，文件不会删除，仍可以在「文件」App 的「我的 iPhone › 轻羽」里找到。", "It leaves the list; nothing is deleted, and its files stay in the Files app under On My iPhone › QingYu.").to_string(),
-                crate::l10n::tr("移除", "Remove"),
-                false,
-            ),
-            Confirm::RemoveFolder(_, name) => (
-                crate::localized_format!("从侧栏移除「{}」？", "Remove “{}” from the sidebar?", name),
-                crate::l10n::tr("只是从侧栏去掉，文件夹里的文件不会删除。以后重新打开这个文件夹，置顶、历史版本和回收站都还在。", "It only leaves the sidebar; nothing in the folder is deleted. Open the folder again later and its pins, history and Trash are still there.").to_string(),
-                crate::l10n::tr("移除", "Remove"),
-                false,
-            ),
-            Confirm::ClearBrowser(files) => {
-                let names = files.iter().take(3).cloned().collect::<Vec<_>>().join(crate::l10n::tr("、", ", "));
-                let which = if files.len() > 3 { crate::localized_format!("{} 等 {} 个文件", "{} and others, {} files in all", names, files.len()) } else { names };
-                (
-                    crate::l10n::tr("登录已失效", "You’ve been signed out").to_string(),
-                    crate::localized_format!("这个浏览器里有改动还没上传到云端：{}。重新登录会接着上传；也可以先下载这些文件，再清除这个浏览器里的副本。", "Some changes in this browser haven’t reached the cloud: {}. Sign in again to upload them, or download these files and then clear this browser’s copies.", which),
-                    crate::l10n::tr("重新登录", "Sign in again"),
-                    false,
-                )
-            }
-            Confirm::DeleteAccount(email) if crate::cloud::sync_first() => (
-                crate::l10n::tr("注销账号？", "Delete your account?").to_string(),
-                crate::localized_format!("{} 的账号和云端的所有文件夹、历史版本会立即删除，无法找回；用 Apple 登录的，也会解除对 Quiet 的授权。这台设备上的文件仍在「文件」App 里。", "The account {} and every folder and version in the cloud are deleted right away and can’t be restored; if you signed in with Apple, Quiet’s access is revoked too. Files on this device stay in the Files app.", email),
-                crate::l10n::tr("注销账号", "Delete Account"),
-                true,
-            ),
-            Confirm::DeleteAccount(email) => (
-                crate::l10n::tr("注销账号？", "Delete your account?").to_string(),
-                crate::localized_format!("{} 的账号和云端的所有文件夹、历史版本会立即删除，无法找回。这台电脑上的文件夹和文件都会保留。", "The account {} and every folder and version in the cloud are deleted right away and can’t be restored. Folders and files on this computer stay.", email),
-                crate::l10n::tr("注销账号", "Delete Account"),
-                true,
-            ),
             Confirm::Convert { markdown, losses, .. } => (
                 if *markdown { crate::l10n::tr("转换为 Markdown？", "Convert to Markdown?") } else { crate::l10n::tr("转换为轻羽文档？", "Convert to a QingYu document?") }.to_string(),
                 crate::localized_format!("转换后会丢失：{}。原文件会移到回收站，可以从那里恢复。", "Converting drops {}. The original file goes to the Trash, where you can restore it.",
@@ -281,23 +212,44 @@ impl Workspace {
             Confirm::AddFolder(ask) => {
                 let name = ask[0].0.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let why = crate::localized_format!("这个文件夹里有 {} 多个文件。", "This folder holds more than {} files. ", crate::loading::grouped(fdl_core::shown::SURVEY_LIMIT));
-                let switch = crate::local_folders::single_workspace();
                 (
-                    if switch { crate::localized_format!("切换到「{}」？", "Switch to “{}”?", name) } else { crate::localized_format!("添加「{}」？", "Add “{}”?", name) },
-                    why + if switch { crate::l10n::tr("轻羽会原地使用这个文件夹，并在其中创建隐藏的 .quiet 文件夹。", "QingYu opens this folder in place and creates a hidden .quiet directory inside it.") } else { crate::l10n::tr("轻羽只显示其中的 Markdown 文件和轻羽文档，不进入依赖、构建产物和 .gitignore 忽略的文件夹；添加后，文件夹里会多一个隐藏的 .quiet 文件夹。",
-                        "QingYu shows only its Markdown files and QingYu documents, and skips dependencies, build output and what .gitignore leaves out. Adding it puts a hidden .quiet folder inside.") },
-                    if switch { crate::l10n::tr("切换", "Switch") } else { crate::l10n::tr("添加", "Add") },
+                    crate::localized_format!("切换到「{}」？", "Switch to “{}”?", name),
+                    why + crate::l10n::tr("轻羽会原地使用这个文件夹，并在其中创建隐藏的 .quiet 文件夹。", "QingYu opens this folder in place and creates a hidden .quiet directory inside it."),
+                    crate::l10n::tr("切换", "Switch"),
                     false,
                 )
             }
             Confirm::NewFolder(_) => (
                 crate::l10n::tr("新建文件夹", "New Folder").to_string(),
                 if cfg!(mobile) { crate::l10n::tr("文件夹保存在这台设备上。", "The folder is stored on this device.") }
-                else if matches!(crate::cloud::Cloud::status(cx).account, fdl_core::remote::cloud::status::AccountState::SignedIn { .. }) { crate::l10n::tr("文件夹在云端，登录这个账号的设备都会同步它。", "The folder is in the cloud; every device signed in to this account syncs it.") }
                 else { crate::l10n::tr("文件夹只保存在这个浏览器里。", "The folder is kept in this browser only.") }.to_string(),
                 crate::l10n::text("新建"),
                 false,
             ),
+            Confirm::ChooseLink { vault, paths, .. } => {
+                let rows = paths.iter().enumerate().map(|(i, path)| {
+                    let label = path.strip_prefix(vault).unwrap_or(path).to_string_lossy().into_owned();
+                    crate::design::focus::focusable(div().id(("link-file", i)).w_full().px(px(10.)).py(px(8.)).rounded(px(6.)).cursor_control()
+                        .hover(|s| s.bg(crate::design::color::muted())).child(crate::design::ui_text::ui_para(label)), 6.)
+                        .on_click(cx.listener(move |w, _, window, cx| {
+                            if let Some(Confirm::ChooseLink { paths, anchor, how, .. }) = w.confirm.take() {
+                                if let Some(path) = paths.get(i) { w.open_local_path(path, &anchor, how, window, cx); }
+                                cx.notify();
+                            }
+                        }))
+                });
+                let dialog = Dialog::alert("choose-link")
+                    .key_context("Confirm")
+                    .map(|d| crate::design::focus::trap(d, &self.confirm_focus))
+                    .on_action(cx.listener(|w, _: &ConfirmCancel, _, cx| w.dismiss_confirm(cx)))
+                    .on_action(cx.listener(|_, _: &ConfirmOk, window, cx| if crate::design::focus::on_button(window) { cx.propagate() }))
+                    .title(crate::l10n::tr("选择要打开的文件", "Choose a file to open"))
+                    .child(div().id("link-files").max_h(px((f32::from(window.viewport_size().height) * 0.5).min(360.))).overflow_y_scroll().children(rows))
+                    .footer(div().flex().justify_end().child(Button::outline("confirm-cancel").autofocus().label(crate::l10n::text("取消"))
+                        .on_click(cx.listener(|w, _, _, cx| w.dismiss_confirm(cx)))));
+                return Some(deferred(crate::design::scrim().id("confirm-mask").on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(dialog)).with_priority(crate::design::layer::DIALOG).into_any_element())
+            }
             Confirm::RunFile(path) => (
                 crate::localized_format!("运行「{}」？", "Run “{}”?", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
                 format!("{}\n{}", crate::l10n::tr("这是一个程序、脚本或安装包，打开它会在这台电脑上运行。只打开来源可信的文件。",
@@ -340,7 +292,7 @@ impl Workspace {
             .on_action(cx.listener(move |w, _: &ConfirmOk, window, cx| if crate::design::focus::on_button(window) { cx.propagate() } else if danger { w.dismiss_confirm(cx) } else { w.confirm_ok(window, cx) }))
             .on_action(cx.listener(|w, _: &ConfirmCancel, _, cx| w.dismiss_confirm(cx)))
             .w(px({
-                let w: f32 = if matches!(c, Confirm::SaveFailed | Confirm::Migrate(_) | Confirm::ClearBrowser(_)) { 520. } else { 400. };
+                let w: f32 = if matches!(c, Confirm::SaveFailed | Confirm::Migrate(_)) { 520. } else { 400. };
                 // A phone keeps 16pt clear on each side.
                 let vw = f32::from(window.viewport_size().width);
                 if theme::compact(vw) { w.min(vw - 32.) } else { w }
@@ -364,7 +316,7 @@ impl Workspace {
                             .child(Checkbox::new(on))
                             .child(ui_text(match c { Confirm::OpenApp { scheme, .. } => crate::localized_format!("始终允许 {}: 链接", "Always allow {}: links", scheme).into(), _ => SharedString::from(crate::l10n::text("不再提示")) })), 6.)
                             // a checkbox: space ticks it, ↩ answers the dialog
-                            .space_only().on_click(cx.listener(|w, _, _, cx| {
+                            .space_only().kind(crate::design::focus::Kind::Check { on, partial: false }).on_click(cx.listener(|w, _, _, cx| {
                                 match &mut w.confirm {
                                     Some(Confirm::Refs { no_ask, .. }) => *no_ask = !*no_ask,
                                     Some(Confirm::OpenApp { always, .. }) => *always = !*always,
@@ -378,14 +330,6 @@ impl Workspace {
                         if matches!(w.confirm, Some(Confirm::Migrate(_))) { crate::prefs::migrate_later(); }
                         w.dismiss_confirm(cx);
                     })))
-                    .when(matches!(c, Confirm::ClearBrowser(_)), |d| {
-                        d.child(Button::outline("confirm-download").label(crate::l10n::tr("下载这些文件", "Download these files")).on_click(cx.listener(|_, _, _, cx| crate::cloud::Cloud::export_unsynced(cx))))
-                        .child(Button::destructive("confirm-clear").label(crate::l10n::tr("清除", "Clear")).on_click(cx.listener(|w, _, _, cx| {
-                            w.confirm = None;
-                            crate::cloud::Cloud::forget_browser(cx);
-                            cx.notify();
-                        })))
-                    })
                     .when_some(match c { Confirm::RunFile(p) if crate::local_files::can_reveal() => Some(p.clone()), _ => None }, |d, p| {
                         d.child(Button::outline("confirm-reveal").label(crate::local_files::show_in_files()).on_click(cx.listener(move |w, _, _, cx| {
                             w.confirm = None;
@@ -411,7 +355,7 @@ impl Workspace {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(dialog),
             )
-            .with_priority(3)
+            .with_priority(crate::design::layer::DIALOG)
             .into_any_element(),
         )
     }

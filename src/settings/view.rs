@@ -7,12 +7,12 @@ use crate::design::rows::NARROW;
 use crate::l10n::{Lang, lang, tr, label};
 use crate::prefs::{typewriter, paragraph_focus, browsers, Preferences, prefs};
 use crate::{theme::{self, Theme}, themes, ui};
-use crate::design::{Button, ButtonSize, Field, FieldSize, MenuItem, MenuLabel, Popover, Segment, Segmented, menu};
+use crate::design::{Select, SelectEvent, SelectItem, SelectList, Button, ButtonSize, Field, FieldSize, MenuItem, MenuLabel, Popover, Segment, Segmented, menu};
 use crate::ui::{TitleBarExt, TipExt};
-use crate::input::{TextField, TextFieldEvent};
+use crate::input::TextFieldEvent;
 use gpui::{prelude::FluentBuilder, *};
 use crate::prefs::{page_width_of, title_mode_of};
-use crate::settings::{Choice, DOWNLOAD, FontMenu, FontTarget, PAGE_S, PENDING_DOC, Page, REPO, SITE, THEME_CSS, about_icon, badge, button, folded, font_choices, font_info, font_sample, key_family, link_button, open_in_editor, phone, popup_button, pref_title, sample_page, sheet_rows};
+use crate::settings::{Choice, DOWNLOAD, FontMenu, FontTarget, PAGE_S, PENDING_DOC, Page, REPO, SITE, THEME_CSS, about_icon, badge, button, folded, font_choices, font_info, font_sample, key_family, link_button, open_in_editor, phone, phone_group, phone_group_mixed, phone_sheet_list, popup_button, pref_title, sample_page};
 use crate::design::rows::{COLUMN_W, desc, group, row, switch};
 use std::rc::Rc;
 use std::sync::atomic::AtomicU32;
@@ -51,8 +51,6 @@ pub(crate) struct Host {
     pub nav: Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyElement>>,
     /// Where an element was drawn, under this name, for scripts.
     pub track: Rc<dyn Fn(&'static str) -> AnyElement>,
-    /// 同步's buttons and menus (`cloud::ui::Act`).
-    pub cloud: crate::cloud::ui::OnAct,
     /// Sections other features add below 同步's own, on its home only (a service's own sync).
     pub sync_sections: Rc<dyn Fn(&mut Window, &mut App) -> Vec<AnyElement>>,
     /// 改动记录 (`timeline::changes_page`).
@@ -74,11 +72,8 @@ pub(crate) struct SettingsView {
     pub(crate) settings_scroll: ScrollHandle,
     /// 外观's theme dropdown while open: the theme its preview shows.
     pub(crate) theme_menu: Option<String>,
-    /// Where the theme dropdown's button was drawn last frame.
-    pub(crate) theme_anchor: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// 通用's language dropdown while open: the highlighted language.
     pub(crate) lang_menu: Option<Lang>,
-    pub(crate) lang_anchor: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// 通用's other dropdowns (快捷新建, 网页搜索, 打开链接) and 同步's ⋯: the open one, and where each
     /// button was drawn last frame.
     pub(crate) pref_menu: Option<PrefMenu>,
@@ -88,14 +83,16 @@ pub(crate) struct SettingsView {
     pub(crate) font_menu: Option<FontMenu>,
     pub(crate) font_anchors: Rc<std::cell::RefCell<std::collections::HashMap<&'static str, Bounds<Pixels>>>>,
     /// 快捷键's filter field.
-    pub(crate) settings_filter: Entity<TextField>,
+    pub(crate) settings_filter: Entity<crate::design::Input>,
     /// 设置 › 快速笔记's 子文件夹 and 名称格式, saved as they are typed.
-    pub(crate) quick_path_field: Entity<TextField>,
-    pub(crate) quick_name_field: Entity<TextField>,
+    pub(crate) quick_path_field: Entity<crate::design::Input>,
+    pub(crate) quick_name_field: Entity<crate::design::Input>,
     /// 设置 › 网络与隐私 › 网络代理, saved as typed once it reads as a proxy's address.
-    pub(crate) sync_proxy_field: Entity<TextField>,
+    #[cfg(not(any(mobile, target_family = "wasm")))]
+    picgo_field: Entity<crate::design::Input>,
+    pub(crate) sync_proxy_field: Entity<crate::design::Input>,
     /// 你的资料 › 昵称.
-    pub(crate) profile_name_field: Entity<TextField>,
+    pub(crate) profile_name_field: Entity<crate::design::Input>,
     /// Last synced QingYu Cloud `(account_id, display_name)` shown in `profile_name_field`.
     pub(crate) profile_name_synced: std::cell::RefCell<Option<(String, String)>>,
     /// Debounced cloud save task for `profile_name_field`.
@@ -120,19 +117,17 @@ impl EventEmitter<SettingsAsk> for SettingsView {}
 
 impl SettingsView {
     pub(crate) fn new(store: crate::shared_store::SharedStore, focus: FocusHandle, host: Host, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let settings_filter = cx.new(|cx| {
-            let mut f = TextField::new(tr("搜索快捷键", "Search shortcuts"), cx);
-            f.placeholder_color = Theme::text_disabled();
-            f
-        });
-        let quick_field = |placeholder: &'static str, text: &str, cx: &mut Context<Self>| cx.new(|cx| {
-            let mut f = TextField::new(placeholder, cx);
+        let settings_filter = cx.new(|cx| { let mut f = crate::design::Input::new(tr("搜索快捷键", "Search shortcuts"), window, cx); f.placeholder_color = Theme::text_disabled(); f });
+        let mut quick_field = |placeholder: &'static str, text: &str, cx: &mut Context<Self>| cx.new(|cx| {
+            let mut f = crate::design::Input::new(placeholder, window, cx);
             f.placeholder_color = Theme::text_disabled();
             f.set_text(text, cx);
             f
         });
         let p = prefs();
         let (quick_path_field, quick_name_field) = (quick_field("YYYY/MM", &p.quick_note_path, cx), quick_field("YYYYMMDD", &p.quick_note_name, cx));
+        #[cfg(not(any(mobile, target_family = "wasm")))]
+        let picgo_field = quick_field(crate::editor::picgo::DEFAULT, &p.picgo_endpoint, cx);
         let sync_proxy_field = quick_field(tr("跟随系统", "System"), &p.sync_proxy, cx);
         let profile_name_field = quick_field(Box::leak(fdl_core::comments::system_author().into_boxed_str()), &p.profile_name, cx);
         HISTORY_LIMIT.store(store.history_limit(), std::sync::atomic::Ordering::Relaxed);
@@ -145,13 +140,20 @@ impl SettingsView {
                 TextFieldEvent::Submit => w.commit_cloud_profile_name(cx),
                 _ => {}
             }),
+            #[cfg(not(any(mobile, target_family = "wasm")))]
+            cx.subscribe(&picgo_field, |w, f, ev: &TextFieldEvent, cx| if matches!(ev, TextFieldEvent::Changed) {
+                let endpoint = f.read(cx).text.trim().to_string();
+                w.set_pref(|p| p.picgo_endpoint = endpoint, cx);
+            }),
             cx.subscribe(&sync_proxy_field, |w, f, ev: &TextFieldEvent, cx| if matches!(ev, TextFieldEvent::Changed) { w.proxy_typed(f.read(cx).text.trim().to_string(), cx) }),
             cx.observe_global::<crate::font_downloads::Tick>(|w, cx| if w.font_menu.is_some() { cx.notify() }),
         ];
         SettingsView {
             settings_page: Default::default(), settings_index: true, settings_phone: std::cell::Cell::new(false), settings_scroll: ScrollHandle::new(),
-            theme_menu: None, theme_anchor: Default::default(), lang_menu: None, lang_anchor: Default::default(),
+            theme_menu: None, lang_menu: None,
             pref_menu: None, pref_anchors: Default::default(), font_menu: None, font_anchors: Default::default(),
+            #[cfg(not(any(mobile, target_family = "wasm")))]
+            picgo_field,
             settings_filter, quick_path_field, quick_name_field, sync_proxy_field, profile_name_field,
             profile_name_synced: std::cell::RefCell::new(None),
             #[cfg(not(target_family = "wasm"))]
@@ -193,11 +195,10 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Keys while a dropdown is open (the theme's, the language's, another): ↑ ↓, ↩ picks, Esc
-    /// closes it; true when used.
+    /// Keys while a ⋯ actions menu is open: ↑ ↓, ↩ picks, Esc closes it; true when used. The
+    /// dropdowns (`design::Select`) take their own on their trigger.
     pub(crate) fn menu_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        (self.theme_menu.is_some() && self.theme_menu_key(key, cx)) || (self.lang_menu.is_some() && self.lang_menu_key(key, cx))
-            || (self.pref_menu.is_some() && self.pref_menu_key(key, cx))
+        self.pref_menu.is_some() && self.pref_menu_key(key, cx)
     }
 
     pub(crate) fn set_pref(&mut self, f: impl FnOnce(&mut Preferences), cx: &mut Context<Self>) {
@@ -311,54 +312,71 @@ fn apply_theme(w: &mut SettingsView, id: String, cx: &mut Context<SettingsView>)
 impl SettingsView {
     /// A compact theme list; applying a choice updates the page preview below.
     pub(crate) fn render_theme_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let focused = self.theme_menu.as_ref()?;
-        if self.settings_page != Page::Appearance { return None }
+        let _focused = self.theme_menu.as_ref()?;
+        if self.settings_page != Page::Appearance || !phone(window) { return None }
         let current = prefs().theme_id();
         let list = themes::themes();
-        let rows: Vec<AnyElement> = list.iter().map(|t| {
+        let sheet: Vec<crate::design::mobile::ListRow> = list.iter().map(|t| {
             let g = SharedString::from(format!("theme-opt-{}", t.id));
-            let (id, hover_id) = (t.id.clone(), t.id.clone());
-            MenuItem::new(g).label(t.name().to_string()).selected(&t.id == focused)
-                .children(badge(t).map(|b| crate::design::Badge::secondary(label(b))))
-                .checked(t.id == current)
-                .on_hover(cx.listener(move |w, hovered: &bool, _, cx| if *hovered && w.theme_menu.as_ref() != Some(&hover_id) { w.theme_menu = Some(hover_id.clone()); cx.notify(); }))
+            let id = t.id.clone();
+            crate::design::mobile::ListRow::new(g).title(t.name().to_string())
+                .when_some(badge(t), |r, b| r.child(crate::design::Badge::secondary(label(b))))
+                .when(t.id == current, |r| r.child(crate::design::icon("check", 18., crate::design::mobile::tone::accent())))
                 .on_click(cx.listener(move |w, _, _, cx| apply_theme(w, id.clone(), cx)))
-                .into_any_element()
         }).collect();
         drop(list);
-        if phone(window) { return Some(crate::settings::phone_sheet("theme-menu", tr("文档主题", "Document theme").into(), false, sheet_rows("theme-menu-list", rows), |w, _, cx| { w.theme_menu = None; cx.notify(); }, window, cx)) }
-        let b = self.theme_anchor.get()?;
-        let anchor = self.theme_anchor.clone();
-        let menu = Popover::new("theme-menu")
-            .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                // A press on the button itself: its click closes the menu.
-                if anchor.get().is_some_and(|b| b.contains(&ev.position)) { return }
-                w.theme_menu = None;
-                cx.notify();
-            }))
-            .child({ let h = crate::design::scroll::handle("theme-menu-list"); crate::design::scroll::make_room(div().id("theme-menu-list").w(px(220.)).max_h(px(302.)).overflow_y_scroll().track_scroll(&h).py(px(menu::PAD)).flex().flex_col(), "theme-menu-list", menu::PAD).children(rows).child(crate::design::scroll::bar("theme-menu-list", &h, crate::design::geo().menu_r)) });
-        Some(deferred({ let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None); anchored().anchor(corner).position(pos) }.snap_to_window_with_margin(crate::design::menu::margin()).child(menu)).with_priority(2).into_any_element())
+        Some(crate::settings::phone_sheet("theme-menu", tr("文档主题", "Document theme").into(), false, phone_sheet_list("theme-menu-list", sheet), |w, _, cx| { w.theme_menu = None; cx.notify(); }, window, cx))
     }
 
-    /// A choice as a dropdown button, like 界面语言's: the picked label, a menu of the rest.
-    pub(crate) fn select<L: Into<SharedString>>(&self, id: &'static str, labels: Vec<L>, selected: usize, on: impl Fn(&mut SettingsView, usize, &mut Context<SettingsView>) + 'static, cx: &mut Context<Self>) -> Field {
+    /// 文档主题's dropdown (`design::Select`): every theme, a long list scrolling; the first open
+    /// loads the themes not loaded yet.
+    fn theme_select(&self, current: &str, name: String, open_id: String, cx: &mut Context<Self>) -> Select {
+        let list = themes::themes();
+        let ids: Vec<String> = list.iter().map(|t| t.id.clone()).collect();
+        let open = self.theme_menu.is_some();
+        // the rows only while open
+        let items = if open { list.iter().map(|t| SelectItem::new(format!("theme-opt-{}", t.id), t.name().to_string()).badge(badge(t).map(Into::into))).collect() } else { vec![] };
+        drop(list);
+        let (picked, lit) = (ids.iter().position(|id| id == current), self.theme_menu.as_ref().and_then(|m| ids.iter().position(|id| id == m)));
+        let me = cx.entity().downgrade();
+        Select::new("theme-picker", name, move |e, _, cx| { let _ = me.update(cx, |w, cx| {
+            match e {
+                SelectEvent::Open => {
+                    if !themes::all_loaded() { themes::load(&prefs().theme_id(), true, || cx.text_system().all_font_names()); }
+                    w.theme_menu = Some(open_id.clone())
+                }
+                SelectEvent::Close => w.theme_menu = None,
+                SelectEvent::Highlight(i) => if let Some(id) = ids.get(i) { w.theme_menu = Some(id.clone()) },
+                SelectEvent::Pick(i) => if let Some(id) = ids.get(i) { return apply_theme(w, id.clone(), cx) },
+            }
+            cx.notify();
+        }); })
+        .items(items).picked(picked).open(open).lit(lit).list_id("theme-menu").list(SelectList::Scroll { w: 220., max_h: 302., key: "theme-menu-list" }).sheet(self.settings_phone.get())
+    }
+
+    /// A choice as a dropdown (`design::Select`), like 界面语言's: the picked label, a menu of them all.
+    pub(crate) fn select<L: Into<SharedString>>(&self, id: &'static str, labels: Vec<L>, selected: usize, on: impl Fn(&mut SettingsView, usize, &mut Context<SettingsView>) + 'static, cx: &mut Context<Self>) -> Select {
         let labels: Vec<SharedString> = labels.into_iter().map(Into::into).collect();
-        let open = self.pref_menu.as_ref().is_some_and(|m| m.id == id);
-        let anchors = self.pref_anchors.clone();
+        let lit = self.pref_menu.as_ref().filter(|m| m.id == id && m.actions.is_none()).map(|m| m.focused);
+        let items = labels.iter().enumerate().map(|(i, l)| SelectItem::new(format!("{id}-opt-{i}"), crate::l10n::label(l))).collect();
+        let value = labels.get(selected).cloned().unwrap_or_default();
         let on: std::rc::Rc<dyn Fn(&mut SettingsView, usize, &mut Context<SettingsView>)> = std::rc::Rc::new(on);
-        popup_button(id, labels.get(selected).cloned().unwrap_or_default(), open)
-            .child(canvas(move |b, _, _| { anchors.borrow_mut().insert(id.into(), b); }, |_, _, _, _| {}).absolute().inset_0())
-            .relative()
-            .on_click(cx.listener(move |w, _, _, cx| {
-                w.lang_menu = None;
-                w.pref_menu = (!open).then(|| PrefMenu { id: id.into(), labels: labels.clone(), actions: None, selected, focused: selected, on: on.clone() });
-                cx.notify();
-            }))
+        let me = cx.entity().downgrade();
+        Select::new(id, value, move |e, _, cx| { let _ = me.update(cx, |w, cx| {
+            match e {
+                SelectEvent::Open => { w.lang_menu = None; w.pref_menu = Some(PrefMenu { id: id.into(), labels: labels.clone(), actions: None, selected, focused: selected, on: on.clone() }) }
+                SelectEvent::Close => w.pref_menu = None,
+                SelectEvent::Highlight(i) => if let Some(m) = &mut w.pref_menu { m.focused = i },
+                SelectEvent::Pick(i) => w.pick_pref(i, cx),
+            }
+            cx.notify();
+        }); })
+        .items(items).picked(Some(selected)).open(lit.is_some()).lit(lit).list_id("pref-menu").sheet(self.settings_phone.get())
     }
 
     pub(crate) fn render_pref_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let m = self.pref_menu.as_ref()?;
-        if !matches!(self.settings_page, Page::General | Page::Editing | Page::Sync) { return None }
+        if !matches!(self.settings_page, Page::General | Page::Appearance | Page::Editing | Page::Sync) { return None }
         let rows = m.labels.iter().enumerate().map(|(i, label)| {
             let g = SharedString::from(format!("{}-opt-{i}", m.id));
             let item = MenuItem::new(g).label(crate::l10n::label(label)).selected(i == m.focused);
@@ -367,14 +385,23 @@ impl SettingsView {
                 .on_click(cx.listener(move |w, _, _, cx| w.pick_pref(i, cx)))
         }).collect::<Vec<_>>();
         if phone(window) {
-            let rows = rows.into_iter().map(|r| r.into_any_element()).collect();
+            let sheet: Vec<crate::design::mobile::ListRow> = m.labels.iter().enumerate().map(|(i, lbl)| {
+                let g = SharedString::from(format!("{}-opt-{i}", m.id));
+                let row = crate::design::mobile::ListRow::new(g).title(crate::l10n::label(lbl));
+                match m.actions {
+                    Some(danger) => row.destructive(danger == Some(i)),
+                    None => row.when(i == m.selected, |r| r.child(crate::design::icon("check", 18., crate::design::mobile::tone::accent()))),
+                }.on_click(cx.listener(move |w, _, _, cx| w.pick_pref(i, cx)))
+            }).collect();
             // a folder's ⋯ is titled with the folder's name
             let title: SharedString = match m.id.strip_prefix("folder-more-") {
                 Some(key) => self.store.top_folders().into_iter().find(|f| f.0 == key).map(|f| f.1.into()).unwrap_or_else(|| tr("更多", "More").into()),
                 None => pref_title(&m.id).into(),
             };
-            return Some(crate::settings::phone_sheet("pref-menu", title, false, sheet_rows("pref-menu-list", rows), |w, _, cx| { w.pref_menu = None; cx.notify(); }, window, cx))
+            return Some(crate::settings::phone_sheet("pref-menu", title, false, phone_sheet_list("pref-menu-list", sheet), |w, _, cx| { w.pref_menu = None; cx.notify(); }, window, cx))
         }
+        // a choice's list is its `Select`'s; only a ⋯'s actions hang from here
+        m.actions?;
         let b = *self.pref_anchors.borrow().get(&m.id)?;
         let anchors = self.pref_anchors.clone();
         let id = m.id.clone();
@@ -386,7 +413,7 @@ impl SettingsView {
                 cx.notify();
             }))
             .children(rows);
-        { let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None); Some(deferred(anchored().anchor(corner).position(pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu.fit(crate::design::room(pos, corner)))).with_priority(2).into_any_element()) }
+        { let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None); Some(deferred(anchored().anchor(corner).position(pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu.fit(crate::design::room(pos, corner)))).with_priority(crate::design::layer::MENU).into_any_element()) }
     }
 
     fn pick_pref(&mut self, i: usize, cx: &mut Context<Self>) {
@@ -410,11 +437,7 @@ impl SettingsView {
                 if crate::font_downloads::on_disk(&e.id) && crate::font_downloads::fonts(&e.id).is_none() { crate::font_downloads::want(&e.id, crate::font_downloads::Mode::Cache); }
             }
         }
-        let field = cx.new(|cx| {
-            let mut f = TextField::new(tr("搜索字体", "Search fonts"), cx);
-            f.placeholder_color = Theme::text_disabled();
-            f
-        });
+        let field = cx.new(|cx| { let mut f = crate::design::Input::new(tr("搜索字体", "Search fonts"), window, cx); f.placeholder_color = Theme::text_disabled(); f });
         // Typing re-filters the list; the keys walk it (the field stops the
         // window's own key handling, so the events come from here).
         let sub = cx.subscribe_in(&field, window, |w, _, ev: &TextFieldEvent, window, cx| {
@@ -551,7 +574,7 @@ impl SettingsView {
                 .child(div().relative().pb(px(menu::PAD)).child(list)
                     // its bottom end clear of the popover's corner, which is the menu's padding below it
                     .when(n > 0, |d| d.child(crate::design::scroll::bar_corners("font-list", &bar_handle, 0., (crate::design::geo().menu_r - menu::PAD).max(0.))))));
-        Some(deferred({ let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None); anchored().anchor(corner).position(pos) }.snap_to_window_with_margin(crate::design::menu::margin()).child(popup)).with_priority(2).into_any_element())
+        Some(deferred({ let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None); anchored().anchor(corner).position(pos) }.snap_to_window_with_margin(crate::design::menu::margin()).child(popup)).with_priority(crate::design::layer::MENU).into_any_element())
     }
 
     /// A row picked (its key): saved, and kept in 最近使用.
@@ -655,6 +678,8 @@ impl SettingsView {
     /// Keys while a 通用 dropdown is open; true when used.
     pub(crate) fn pref_menu_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         let Some(m) = &mut self.pref_menu else { return false };
+        // a choice's keys are its `Select`'s (on its trigger)
+        if m.actions.is_none() { return false }
         match key {
             "escape" => self.pref_menu = None,
             "up" => m.focused = m.focused.saturating_sub(1),
@@ -668,60 +693,34 @@ impl SettingsView {
 
     /// 界面语言's dropdown, each language in its own name.
     pub(crate) fn render_lang_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let focused = self.lang_menu?;
-        if self.settings_page != Page::General { return None }
+        let _focused = self.lang_menu?;
+        if self.settings_page != Page::General || !phone(window) { return None }
         let current = prefs().lang();
-        let rows = Lang::ALL.map(|l| {
+        let sheet: Vec<crate::design::mobile::ListRow> = Lang::ALL.into_iter().map(|l| {
             let g = SharedString::from(format!("lang-opt-{}", l.code()));
-            MenuItem::new(g).label(l.name()).selected(l == focused).checked(l == current)
-                .on_hover(cx.listener(move |w, hovered: &bool, _, cx| if *hovered && w.lang_menu != Some(l) { w.lang_menu = Some(l); cx.notify(); }))
+            crate::design::mobile::ListRow::new(g).title(l.name())
+                .when(l == current, |r| r.child(crate::design::icon("check", 18., crate::design::mobile::tone::accent())))
                 .on_click(cx.listener(move |w, _, _, cx| w.pick_lang(l, cx)))
-        });
-        if phone(window) {
-            let rows = rows.into_iter().map(|r| r.into_any_element()).collect();
-            return Some(crate::settings::phone_sheet("lang-menu", tr("界面语言", "Interface language").into(), false, sheet_rows("lang-menu-list", rows), |w, _, cx| { w.lang_menu = None; cx.notify(); }, window, cx))
-        }
-        let b = self.lang_anchor.get()?;
-        let anchor = self.lang_anchor.clone();
-        let menu = Popover::new("lang-menu").menu().w(px(crate::design::menu_w::SM))
-            .modal({ let me = cx.entity().downgrade(); move |_: &mut Window, cx: &mut App| { let _ = me.update(cx, |w, cx| { w.lang_menu = None; cx.notify(); }); } })
-            .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                if anchor.get().is_some_and(|b| b.contains(&ev.position)) { return }
-                w.lang_menu = None;
-                cx.notify();
-            }))
-            .children(rows);
-        { let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None); Some(deferred(anchored().anchor(corner).position(pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu.fit(crate::design::room(pos, corner)))).with_priority(2).into_any_element()) }
+        }).collect();
+        Some(crate::settings::phone_sheet("lang-menu", tr("界面语言", "Interface language").into(), false, phone_sheet_list("lang-menu-list", sheet), |w, _, cx| { w.lang_menu = None; cx.notify(); }, window, cx))
     }
 
-    /// Keys while the language dropdown is open; true when used.
-    pub(crate) fn lang_menu_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        let at = self.lang_menu.map_or(0, |l| l as usize);
-        match key {
-            "escape" => self.lang_menu = None,
-            "up" => self.lang_menu = Some(Lang::ALL[at.saturating_sub(1)]),
-            "down" => self.lang_menu = Some(Lang::ALL[(at + 1).min(Lang::ALL.len() - 1)]),
-            "enter" | "space" => { self.pick_lang(Lang::ALL[at], cx); return true }
-            _ => return false,
-        }
-        cx.notify();
-        true
+    /// 界面语言's dropdown (`design::Select`), each language in its own name.
+    fn lang_select(&self, current: Lang, cx: &mut Context<Self>) -> Select {
+        let items = Lang::ALL.map(|l| SelectItem::new(format!("lang-opt-{}", l.code()), l.name())).into_iter().collect();
+        let me = cx.entity().downgrade();
+        Select::new("lang-picker", current.name(), move |e, _, cx| { let _ = me.update(cx, |w, cx| {
+            match e {
+                SelectEvent::Open => { w.pref_menu = None; w.lang_menu = Some(current) }
+                SelectEvent::Close => w.lang_menu = None,
+                SelectEvent::Highlight(i) => w.lang_menu = Some(Lang::ALL[i]),
+                SelectEvent::Pick(i) => w.pick_lang(Lang::ALL[i], cx),
+            }
+            cx.notify();
+        }); })
+        .items(items).picked(Some(current as usize)).open(self.lang_menu.is_some()).lit(self.lang_menu.map(|l| l as usize)).list_id("lang-menu").sheet(self.settings_phone.get())
     }
 
-    /// Keys while the theme dropdown is open; true when used.
-    pub(crate) fn theme_menu_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        let ids: Vec<String> = themes::themes().iter().map(|t| t.id.clone()).collect();
-        let at = self.theme_menu.as_ref().and_then(|p| ids.iter().position(|id| id == p)).unwrap_or(0);
-        match key {
-            "escape" => self.theme_menu = None,
-            "up" => self.theme_menu = Some(ids[at.saturating_sub(1)].clone()),
-            "down" => self.theme_menu = Some(ids[(at + 1).min(ids.len().saturating_sub(1))].clone()),
-            "enter" | "space" => { apply_theme(self, ids[at].clone(), cx); return true }
-            _ => return false,
-        }
-        cx.notify();
-        true
-    }
 }
 
 impl SettingsView {
@@ -846,7 +845,7 @@ impl SettingsView {
         let body = match page {
             Page::General => self.general_page(cx),
             Page::Appearance => self.appearance_page(cx),
-            Page::Editing => self.editing_page(cx),
+            Page::Editing => self.editing_page(window, cx),
             Page::Privacy => self.privacy_page(cx),
             Page::Shortcuts => self.shortcut_settings(cx),
             Page::Sync => self.sync_page(window, cx),
@@ -861,10 +860,11 @@ impl SettingsView {
         if phone {
             use crate::design::mobile::{self, GlassButton, tone};
             let flow_back = self.host.flow_back.clone();
-            let back = GlassButton::new("settings-back", "chevron-left").on_click(cx.listener(move |_, _, window, cx| {
+            let me = cx.entity().downgrade();
+            let back = GlassButton::new("settings-back", "chevron-left").on_click(move |_, window, cx| {
                 if flow_back(window, cx) { return }
-                cx.emit(SettingsAsk::Close);
-            }));
+                let _ = me.update(cx, |_, cx| cx.emit(SettingsAsk::Close));
+            });
             let column = div().id("settings-content").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.settings_scroll)
                 .child(div().w_full().flex().flex_col().items_center().px(px(mobile::GROUP_X)).pt(px(mobile::bar_room(safe_top) + 16.)).pb(px(64. + keyboard))
                     .child(div().w_full().max_w(px(COLUMN_W)).flex().flex_col().gap(px(20.)).child(body)));
@@ -890,8 +890,67 @@ impl SettingsView {
             .into_any_element()
     }
 
+    /// A phone's value row matching iOS 26 Settings: full-row tap, right-side grey value + chevron.
+    pub(crate) fn phone_value_row(&self, id: impl Into<ElementId>, title: impl Into<SharedString>, subtitle: Option<SharedString>, value: impl Into<SharedString>, on_click: impl Fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>) + 'static, cx: &mut Context<Self>) -> crate::design::mobile::ListRow {
+        crate::design::mobile::ListRow::new(id)
+            .title(title)
+            .subtitle(subtitle)
+            .detail(value)
+            .chevron()
+            .on_click(cx.listener(on_click))
+    }
+
+    /// A phone's single-choice setting row: shows the current option with a chevron and opens `phone_sheet`.
+    pub(crate) fn phone_choice_row<L: Into<SharedString>>(&self, id: &'static str, title: impl Into<SharedString>, subtitle: Option<SharedString>, labels: Vec<L>, selected: usize, on_pick: impl Fn(&mut Self, usize, &mut Context<Self>) + 'static, cx: &mut Context<Self>) -> crate::design::mobile::ListRow {
+        let labels: Vec<SharedString> = labels.into_iter().map(Into::into).collect();
+        let current = labels.get(selected).cloned().unwrap_or_default();
+        let on: Rc<dyn Fn(&mut SettingsView, usize, &mut Context<SettingsView>)> = Rc::new(on_pick);
+        self.phone_value_row(id, title, subtitle, current, move |w, _, _, cx| {
+            w.lang_menu = None;
+            w.theme_menu = None;
+            w.pref_menu = Some(PrefMenu { id: id.into(), labels: labels.clone(), actions: None, selected, focused: selected, on: on.clone() });
+            cx.notify();
+        }, cx)
+    }
+
+    /// A phone's toggle row: `ListRow` with `mobile::Switch` on the right; tapping anywhere on the row toggles.
+    pub(crate) fn phone_switch_row(&self, id: impl Into<ElementId>, title: impl Into<SharedString>, subtitle: Option<SharedString>, on: bool, on_toggle: impl Fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>) + 'static, cx: &mut Context<Self>) -> crate::design::mobile::ListRow {
+        crate::design::mobile::ListRow::new(id)
+            .title(title)
+            .subtitle(subtitle)
+            .child(crate::design::mobile::Switch::new(on))
+            .on_click(cx.listener(on_toggle))
+    }
+
     fn general_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = prefs();
+        if self.settings_phone.get() {
+            let current = p.lang();
+            let mut basics = vec![
+                self.phone_value_row("lang-picker", tr("界面语言", "Interface language"), None, current.name(), move |w, _, _, cx| {
+                    w.pref_menu = None;
+                    w.lang_menu = if w.lang_menu.is_some() { None } else { Some(current) };
+                    cx.notify();
+                }, cx),
+            ];
+            if !cfg!(target_family = "wasm") {
+                basics.push(self.phone_choice_row("pref-start", tr("启动时打开", "On launch"),
+                    desc(tr("上次阅读的文档，或文档文件夹。", "The document read last, or the documents folder.")),
+                    vec![tr("上次文档", "Last document"), tr("文档文件夹", "Documents folder")], p.start_folder as usize,
+                    |w, i, cx| w.set_pref(|p| p.start_folder = i == 1, cx), cx));
+            }
+            let search_sel = match p.search_engine.as_str() { "baidu" => 1, "bing" => 2, "duckduckgo" => 3, _ => 0 };
+            let links = vec![
+                self.phone_choice_row("search-engine", tr("网页搜索", "Web search"), None,
+                    vec!["Google", tr("百度", "Baidu"), "Bing", "DuckDuckGo"], search_sel,
+                    |w, i, cx| w.set_pref(|p| p.search_engine = ["", "baidu", "bing", "duckduckgo"][i].into(), cx), cx),
+            ];
+            return div().w_full().flex().flex_col().gap(px(20.))
+                .child(phone_group("group-general", Some(tr("基本", "Basics")), None, basics))
+                .child(phone_group("group-links", Some(tr("链接与搜索", "Links and search")),
+                    Some(tr("选中文字后「网页搜索」用哪个网站。", "Which site “Web search” opens the selected text in.")), links))
+                .into_any_element();
+        }
         // 打开链接: which browser a clicked link (and 网页搜索) opens in. The
         // list is what this Mac has, so the row is only there when there is a
         // choice to make.
@@ -914,19 +973,14 @@ impl SettingsView {
             .child(group("group-profile", Some(tr("你的资料", "Profile")), self.profile_rows(cx)))
             // On the web a visit always opens on its folder's page and has no files opened alone.
             .child(group("group-general", Some(tr("基本", "Basics")), [
-                Some(row(tr("界面语言", "Interface language"), None, {
-                    let anchor = self.lang_anchor.clone();
-                    let current = p.lang();
-                    popup_button("lang-picker", current.name(), self.lang_menu.is_some())
-                        .child(canvas(move |b, _, _| anchor.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
-                        .relative()
-                        .on_click(cx.listener(move |w, _, _, cx| { w.pref_menu = None; w.lang_menu = if w.lang_menu.is_some() { None } else { Some(current) }; cx.notify(); }))
-                }).into_any_element()),
+                Some(row(tr("界面语言", "Interface language"), None, self.lang_select(p.lang(), cx)).into_any_element()),
                 (!cfg!(target_family = "wasm")).then(|| row(tr("启动时打开", "On launch"), desc(tr("上次阅读的文档，或文档文件夹。", "The document read last, or the documents folder.")),
                     segmented("pref-start", &[tr("上次文档", "Last document"), tr("文档文件夹", "Documents folder")], p.start_folder as usize,
                         |w, i, cx| w.set_pref(|p| p.start_folder = i == 1, cx), cx)).into_any_element()),
                 Some(row(tr("点击文件夹名时展开", "Clicking a folder's name unfolds it"), desc(tr("关闭后，点文件夹名只打开文件夹页，点左侧箭头才展开或收起。", "Off, the name only opens the folder's page; its arrow unfolds and folds it.")),
                     switch("pref-folder-name-unfolds", p.folder_name_unfolds).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.folder_name_unfolds = !p.folder_name_unfolds, cx)))).into_any_element()),
+                (!cfg!(mobile)).then(|| row(tr("总是在新标签页打开文档", "Always open documents in a new tab"), desc(tr("从侧栏、链接或搜索打开的文档开在新标签页，不替换当前标签页。", "Documents opened from the sidebar, links or search come up in a new tab instead of replacing the current one.")),
+                    switch("pref-new-tab", p.new_tab).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.new_tab = !p.new_tab, cx)))).into_any_element()),
             ].into_iter().flatten().collect()))
             .child(group("group-links", Some(tr("链接与搜索", "Links and search")), links.into_iter().chain([
                 // 网页搜索 opens the selection in the browser; which site is the
@@ -943,6 +997,34 @@ impl SettingsView {
     /// 网络与隐私: everything that may go over the network on its own (split off 通用, 2026-12-04).
     fn privacy_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = prefs();
+        let legal = crate::urls::legal_links(lang());
+        let links = [
+            ("privacy-policy", tr("隐私政策", "Privacy Policy"), legal.privacy),
+            ("terms-of-service", tr("服务条款", "Terms of Service"), legal.terms),
+            ("delete-account", tr("注销账号", "Delete account"), legal.delete_account),
+        ];
+        if self.settings_phone.get() {
+            let mut stats = vec![
+                self.phone_switch_row("pref-usage-stats", tr("匿名使用统计", "Anonymous usage statistics"), None, p.usage_stats(),
+                    |w, _, _, cx| w.set_pref(|p| p.usage_stats = Some(!p.usage_stats()), cx), cx),
+            ];
+            if !cfg!(target_family = "wasm") {
+                stats.push(self.phone_switch_row("pref-crash-reports", tr("发送崩溃报告", "Send crash reports"), None, p.crash_reports,
+                    |w, _, _, cx| w.set_pref(|p| p.crash_reports = !p.crash_reports, cx), cx));
+            }
+            return div().w_full().flex().flex_col().gap(px(20.))
+                .child(phone_group("group-privacy-remote", None,
+                    Some(tr("关闭后不联网，网络图片显示为占位，点击单独加载。", "When off the app stays offline; web images show a placeholder you can tap to load.")),
+                    vec![self.phone_switch_row("pref-remote", tr("自动下载网络图片", "Download web images"), None, p.remote_images,
+                        |w, _, _, cx| w.set_pref(|p| p.remote_images = !p.remote_images, cx), cx)]))
+                .child(phone_group("group-privacy-stats", None,
+                    Some(tr("轻羽每天发送一次匿名的使用次数，只有计数，不含任何个人信息、文档内容或文件名。", "QingYu sends anonymous usage counts once a day. Only counts: no personal information, documents or file names.")),
+                    stats))
+                .child(phone_group("privacy-links", None, None,
+                    links.into_iter().map(|(id, title, url)| crate::design::mobile::ListRow::new(id).title(title).chevron()
+                        .on_click(move |_, _, cx| { crate::urls::open(cx, url); })).collect()))
+                .into_any_element();
+        }
         div().w_full().flex().flex_col().gap(px(crate::design::geo().section_gap))
             .child(group("group-privacy", None, [
                 Some(row(tr("自动下载网络图片", "Download web images"), desc(tr("关闭后不联网，网络图片显示为占位，点击单独加载。", "When off the app stays offline; web images show a placeholder you can click to load.")),
@@ -958,18 +1040,56 @@ impl SettingsView {
             ].into_iter().flatten().collect()))
             // 网络代理: every request Quiet makes on its own goes through it (moved here from 同步, 2026-12-08)
             .when(!cfg!(target_family = "wasm") && !cfg!(target_os = "ios"), |d| d.child(self.proxy_group(cx)))
+            .child(group("privacy-links", None,
+                links.into_iter().map(|(id, title, url)| row(title, None, button(id, tr("打开", "Open"))
+                    .on_click(move |_, _, cx| { crate::urls::open(cx, url); })).into_any_element()).collect()))
             .into_any_element()
     }
 
     /// 编辑: how typing behaves, what ⌘N makes, quick notes and the snapshots kept (split off 通用,
     /// 2026-12-04).
-    fn editing_page(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn editing_page(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = prefs();
         let new_key = crate::shortcuts::hint("workspace::NewDoc", "⌘N");
         let vim_key = crate::shortcuts::hint("workspace::ToggleVim", "⌘ + Shift + J");
         let g = crate::design::geo();
         // A phone has no keys for Vim or ⌘N, and no quick-note window: its page is the typing itself.
         let ios = cfg!(mobile);
+        if self.settings_phone.get() {
+            let limit = HISTORY_LIMIT.load(std::sync::atomic::Ordering::Relaxed);
+            let history = crate::design::mobile::ListRow::new("pref-history").passive()
+                .title(tr("版本历史", "Version history"))
+                .child(crate::design::mobile::Stepper::new("history", limit.to_string())
+                    .can_minus(limit > 1).can_plus(limit < 30)
+                    .on_minus(cx.listener(|w, _, _, cx| w.change_history_limit(-1, cx)))
+                    .on_plus(cx.listener(|w, _, _, cx| w.change_history_limit(1, cx))));
+            return div().w_full().flex().flex_col().gap(px(20.))
+                .child(phone_group("group-editing", None,
+                    Some(tr("在正文开头按退格键时回到标题；输入时在汉字与英文字母、数字之间自动加空格，代码、链接和公式里不加。",
+                        "Backspace at the start of the body returns to the title; spaces are added automatically between Chinese and Latin letters or digits except in code, links and formulas.")),
+                    vec![
+                        self.phone_switch_row("pref-backspace-title", tr("退格键回到标题", "Backspace returns to title"), None, p.backspace_to_title,
+                            |w, _, _, cx| w.set_pref(|p| p.backspace_to_title = !p.backspace_to_title, cx), cx),
+                        self.phone_switch_row("pref-cjk-spacing", tr("中英文之间自动加空格", "Space between Chinese and English"), None, p.cjk_spacing,
+                            |w, _, _, cx| w.set_pref(|p| p.cjk_spacing = !p.cjk_spacing, cx), cx),
+                        self.phone_switch_row("pref-md-shortcuts", tr("Markdown 快捷输入", "Markdown shortcuts"), None, p.md_shortcuts,
+                            |w, _, _, cx| w.set_pref(|p| p.md_shortcuts = !p.md_shortcuts, cx), cx),
+                        self.phone_switch_row("pref-auto-pair", tr("自动配对括号和引号", "Auto-pair brackets and quotes"), None, p.auto_pair,
+                            |w, _, _, cx| w.set_pref(|p| p.auto_pair = !p.auto_pair, cx), cx),
+                        self.phone_switch_row("pref-smart-punct", tr("智能标点", "Smart punctuation"), None, p.smart_punct,
+                            |w, _, _, cx| w.set_pref(|p| p.smart_punct = !p.smart_punct, cx), cx),
+                        self.phone_switch_row("pref-calc", tr("输入算式得出结果", "Work out sums"), None, p.calc,
+                            |w, _, _, cx| w.set_pref(|p| p.calc = !p.calc, cx), cx),
+                    ]))
+                .child(phone_group("group-code", Some(tr("代码块", "Code blocks")), None, vec![
+                    self.phone_switch_row("pref-code-wrap", tr("代码块自动换行", "Wrap code blocks"), None, p.code_wrap,
+                        |w, _, _, cx| w.set_pref(|p| p.code_wrap = !p.code_wrap, cx), cx),
+                ]))
+                // the range would be cut short beside the stepper: it goes under the group
+                .child(phone_group("group-history", None, Some(tr("每篇文档保留的历史版本数（1–30 份）", "Snapshots kept for each document (1–30)")), vec![history]))
+                .child(self.spelling_group(window, cx))
+                .into_any_element();
+        }
         let cjk = if ios { tr("输入时在汉字和英文字母、数字之间自动加一个空格，代码、链接和公式里不加。", "While typing, adds a space between Chinese characters and Latin letters or digits, except in code, links and formulas.") }
             else { tr("输入时在汉字和英文字母、数字之间自动加一个空格，代码、链接和公式里不加。已有的文字可用「编辑 › 整理本文空格」。", "While typing, adds a space between Chinese characters and Latin letters or digits, except in code, links and formulas. For existing text use Edit › Add Spaces Between Chinese and English.") };
         div().w_full().flex().flex_col().gap(px(g.section_gap))
@@ -1035,6 +1155,24 @@ impl SettingsView {
                     switch("pref-paragraph-focus", p.paragraph_focus).on_click(|_, window, cx| crate::typewriter::set_paragraph_focus(!paragraph_focus(), false, window, cx))).into_any_element(),
             ]))
             .child(group("group-images", Some(tr("图片", "Pictures")), vec![
+                #[cfg(not(any(mobile, target_family = "wasm")))]
+                row(tr("自动上传图片", "Upload images automatically"), desc(tr("默认保存在本地。开启后，新粘贴的截图和拖入的图片会交给本机的 PicGo 或 PicList 上传。", "Images stay local by default. Turn on to upload new pasted screenshots and dropped images via PicGo or PicList on this computer.")),
+                    switch("pref-picgo", p.picgo_auto).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.picgo_auto = !p.picgo_auto, cx)))).into_any_element(),
+                #[cfg(not(any(mobile, target_family = "wasm")))]
+                row(tr("图床接口", "Upload URL"), desc(tr("仅限本机，留空使用默认地址。", "Loopback only. Leave blank for the default.")),
+                    Field::new("picgo-url").sized(FieldSize::Sm).w(px(252.)).child(div().flex_1().min_w_0().child(self.picgo_field.clone()))).into_any_element(),
+                #[cfg(not(any(mobile, target_family = "wasm")))]
+                row("PicGo / PicList", desc(tr("仅检测连接，不上传图片。", "Checks the connection without uploading an image.")),
+                    Button::outline("picgo-check").sized(ButtonSize::Sm).label(tr("检测连接", "Check connection")).on_click(cx.listener(|_, _, _, cx| {
+                        let raw = prefs().picgo_endpoint;
+                        cx.spawn(async move |this, cx| {
+                            let ok = cx.background_spawn(async move { crate::editor::picgo::reachable(&raw) }).await;
+                            let _ = this.update(cx, |w, cx| {
+                                if ok { w.show_toast_kind(ui::ToastKind::Success, tr("图床服务已连接", "Image server connected"), cx) }
+                                else { w.show_toast_kind(ui::ToastKind::Error, tr("请检查图床的本机接口地址", "Check the local image server URL"), cx) }
+                            });
+                        }).detach();
+                    }))).into_any_element(),
                 row(tr("插入图片的默认宽度", "Width of new pictures"), desc(tr("拖入、粘贴或选取的图片插入时的宽度。之后仍可拖动图片边缘调整；把图片拖到另一张图片的左右两侧，可以并排放在一行。", "How wide a dropped, pasted or picked picture comes in. You can still drag its edges later; drag a picture to the left or right of another to put them side by side.")), {
                     // the toolbar's steps (#639, #640); "fit" and "half" are 100% and 50% as they were
                     let sel = match p.image_width.as_str() { "25" => 1, "half" | "50" => 2, "75" => 3, "fit" | "100" => 4, _ => 0 };
@@ -1044,6 +1182,10 @@ impl SettingsView {
                 row(tr("插入图片的对齐方式", "Alignment of new pictures"), desc(tr("拖入、粘贴或选取的图片插入时的位置。之后仍可在图片工具条上改。", "Where a dropped, pasted or picked picture sits. You can still change it from the picture's toolbar.")),
                     segmented("pref-image-align", &[tr("居中", "Center"), tr("靠左", "Left")], usize::from(p.image_align == "left"),
                         |w, i, cx| w.set_pref(|p| p.image_align = if i == 1 { "left".into() } else { String::new() }, cx), cx)).into_any_element(),
+                // #833: each top-level folder keeps it (merged meta), set on all at once
+                row(tr("图片存放位置", "Where pictures are kept"), desc(tr("新插入的图片和附件放在文档旁的「文档名.assets」文件夹里，随文档移动、复制和删除；或统一放在顶层文件夹的 .assets 里。已有的图片不搬动。", "New pictures and attachments go in a “name.assets” folder beside their document, and move, copy and get deleted with it; or all in the top-level folder’s .assets. Pictures already there stay where they are.")),
+                    segmented("pref-assets-beside", &[tr("跟随文档", "With the document"), tr("顶层文件夹", "Top-level folder")], usize::from(!self.store.assets_beside()),
+                        |w, i, cx| { if let Err(e) = w.store.set_assets_beside(i == 0) { log::warn!("图片存放位置: {e}"); } cx.notify(); }, cx)).into_any_element(),
             ]))
             .child(group("group-comments", Some(tr("评论", "Comments")), vec![
                 row(tr("评论栏", "Comments pane"), desc(tr("需要时打开：文档不再自动展开评论栏，点顶栏的评论按钮打开；鼠标停在评论的文字上可以快速查看。", "When needed: documents don’t open the pane on their own; the Comments button in the top bar opens it. Rest the pointer on commented text for a quick look.")),
@@ -1051,7 +1193,7 @@ impl SettingsView {
                         |w, i, cx| w.set_pref(|p| p.comment_pane = if i == 1 { "demand".into() } else { String::new() }, cx), cx)).into_any_element(),
             ]))
             .child(group("group-history", Some(tr("版本历史", "Version history")), self.history_rows(cx)))
-            .child(self.spelling_group(cx))
+            .child(self.spelling_group(window, cx))
             .into_any_element()
     }
 
@@ -1098,22 +1240,94 @@ impl SettingsView {
             None => tr("内置主题", "Built in").into(),
         };
         let (edit_id, dup_id, rm_id, open_id) = (sel_id.clone(), sel_id.clone(), sel_id.clone(), sel_id);
-        let anchor = self.theme_anchor.clone();
-        let picker = popup_button("theme-picker", sel_name, self.theme_menu.is_some())
-            .child(canvas(move |b, _, _| anchor.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
-            .relative()
-            .on_click(cx.listener(move |w, _, _, cx| {
+        let phone = self.settings_phone.get();
+        let shown = { let list = themes::themes(); list.iter().find(|t| t.id == current).or_else(|| list.first()).map(|t| sample_page(t, PAGE_S)) };
+        let sample = div().w_full().h(px(if phone { 380. } else { 640. })).children(shown);
+        if phone {
+            let appearance_sel = match prefs().appearance.as_str() { "light" => 1, "dark" => 2, _ => 0 };
+            let motion_sel = usize::from(prefs().motion == "high");
+            let ui_font_sel = match prefs().ui_font.as_str() { "small" => 0, "large" => 2, _ => 1 };
+            let body_pt = themes::active().num("page.size");
+            let doc_pt = themes::doc_size_pt(&prefs().doc_size, body_pt);
+            let doc_preset = themes::DOC_PRESETS.iter().position(|n| themes::doc_size_pt(n, body_pt) == doc_pt);
+            let doc_custom = DOC_CUSTOM.with(|c| c.get()) || doc_preset.is_none();
+            let doc_sel = if doc_custom { 4 } else { doc_preset.unwrap_or(1) };
+            let title_sel = title_mode_of(&prefs().title_size) as usize;
+            let font_list_row = |target: FontTarget, title: &'static str, cx: &mut Context<Self>| {
+                let family = target.current();
+                let label: SharedString = if family.is_empty() { target.reset_label().into() }
+                    else { crate::font_downloads::by_family(&family).map_or_else(|| family.clone(), |e| e.name().to_string()).into() };
+                self.phone_value_row(SharedString::from(format!("{}-font-picker", target.key())), title, None, label,
+                    move |w, _, window, cx| w.toggle_font_menu(target, window, cx), cx)
+            };
+            let labels = vec![tr("小", "Small"), tr("标准", "Default"), tr("大", "Large"), tr("特大", "Extra large"), tr("自定义", "Custom")];
+            let shown_val: SharedString = if doc_custom { format!("{doc_pt} pt").into() } else { labels[doc_sel].into() };
+            let labels_owned: Vec<SharedString> = labels.into_iter().map(Into::into).collect();
+            let on_doc_size: Rc<dyn Fn(&mut SettingsView, usize, &mut Context<SettingsView>)> = Rc::new(move |w, i, cx| {
+                DOC_CUSTOM.with(|c| c.set(i == 4));
+                w.set_pref(|p| p.doc_size = if i == 4 { format!("{doc_pt}") } else { themes::DOC_PRESETS[i].into() }, cx)
+            });
+            let doc_size_row = self.phone_value_row("doc-size", tr("正文字号", "Text size"), None, shown_val, move |w, _, _, cx| {
+                w.lang_menu = None; w.theme_menu = None;
+                w.pref_menu = Some(PrefMenu { id: "doc-size".into(), labels: labels_owned.clone(), actions: None, selected: doc_sel, focused: doc_sel, on: on_doc_size.clone() });
+                cx.notify();
+            }, cx);
+            let step = move |d: f32| move |_: &mut SettingsView, _: &ClickEvent, _: &mut Window, cx: &mut Context<SettingsView>| {
+                let next = (doc_pt + d).clamp(themes::DOC_MIN, themes::DOC_MAX);
+                if next != doc_pt { cx.emit(SettingsAsk::DocSize(format!("{next}"))) }
+            };
+            let theme_row = self.phone_value_row("theme-picker", tr("文档主题", "Document theme"), None, sel_name, move |w, _, _, cx| {
                 if w.theme_menu.is_none() && !themes::all_loaded() {
                     themes::load(&prefs().theme_id(), true, || cx.text_system().all_font_names());
                 }
                 w.theme_menu = if w.theme_menu.is_some() { None } else { Some(open_id.clone()) };
                 cx.notify();
-            }));
+            }, cx);
+            let mut doc_rows: Vec<AnyElement> = vec![
+                font_list_row(FontTarget::Doc, tr("文档字体", "Document font"), cx).ends(true, false).into_any_element(),
+                font_list_row(FontTarget::Code, tr("代码字体", "Code font"), cx).into_any_element(),
+                font_list_row(FontTarget::Fallback, tr("第二字体", "Fallback font"), cx).into_any_element(),
+                doc_size_row.into_any_element(),
+            ];
+            if doc_custom {
+                doc_rows.push(crate::design::mobile::ListRow::new("doc-size-stepper").passive()
+                    .title(tr("自定义字号", "Custom size"))
+                    .child(crate::design::mobile::Stepper::new("doc-size", format!("{doc_pt} pt"))
+                        .can_minus(doc_pt > themes::DOC_MIN).can_plus(doc_pt < themes::DOC_MAX)
+                        .on_minus(cx.listener(step(-1.)))
+                        .on_plus(cx.listener(step(1.)))).into_any_element());
+            }
+            doc_rows.push(self.phone_choice_row("title-size", tr("标题", "Title"), None, vec![tr("标准", "Default"), tr("小", "Small"), tr("隐藏", "Hidden")], title_sel,
+                |w, i, cx| w.set_pref(|p| p.title_size = ["", "small", "hidden"][i].into(), cx), cx).into_any_element());
+            doc_rows.push(self.phone_switch_row("pref-doc-info", tr("文档信息", "Document info"),
+                desc(tr("显示创建时间和最近修改时间", "Shows created and modified dates")), prefs().doc_info,
+                |w, _, _, cx| w.set_pref(|p| p.doc_info = !p.doc_info, cx), cx).into_any_element());
+            doc_rows.push(theme_row.into_any_element());
+            doc_rows.push(sample.into_any_element());
+            return div().w_full().flex().flex_col().gap(px(20.))
+                .child(phone_group("group-appearance", None,
+                    Some(tr("克制：切换即时，只有拖拽带动画。丰富：展开收起和选中也带动画。", "Low: switching is instant, only dragging animates. High: folding and selection animate too.")),
+                    vec![
+                        self.phone_choice_row("appearance", tr("外观", "Appearance"), None, vec![tr("跟随系统", "System"), tr("浅色", "Light"), tr("深色", "Dark")], appearance_sel,
+                            |w, i, cx| w.set_pref(|p| p.appearance = ["", "light", "dark"][i].into(), cx), cx),
+                        self.phone_choice_row("motion", tr("动画", "Animation"), None, vec![tr("克制", "Low"), tr("丰富", "High")], motion_sel,
+                            |w, i, cx| w.set_pref(|p| p.motion = ["", "high"][i].into(), cx), cx),
+                    ]))
+                .child(phone_group("group-interface", Some(tr("界面", "Interface")), None, vec![
+                    font_list_row(FontTarget::Ui, tr("界面字体", "Interface font"), cx),
+                    self.phone_choice_row("ui-font", tr("界面字号", "Interface size"), None, vec![tr("小", "Small"), tr("标准", "Default"), tr("大", "Large")], ui_font_sel,
+                        |w, i, cx| w.set_pref(|p| p.ui_font = ["small", "", "large"][i].into(), cx), cx),
+                ]))
+                .child(phone_group_mixed("group-document", Some(tr("文档", "Document")),
+                    Some(tr("隐藏标题后只在光标移到标题时显示，标题和文件名不受影响。", "When hidden, the title shows only while editing it; the title and file name stay.")),
+                    doc_rows))
+                .children(errors.into_iter().chain(warnings.into_iter().take(8).map(|w| format!("{}：{w}", tr("未生效", "Ignored")))).map(|e| div().px(px(4.)).text_size(px(theme::ui_font_small())).line_height(px(theme::ui_font_small() + 6.)).text_color(Theme::danger()).child(e)))
+                .into_any_element();
+        }
+        let picker = self.theme_select(&current, sel_name, open_id, cx);
         // One group, top to bottom: the choice, how it looks, its stylesheet.
         // The preview is a page of the theme on a quiet band, like a sheet on a desk.
         // The page itself, the group's last row: no frame around it.
-        let shown = { let list = themes::themes(); list.iter().find(|t| t.id == current).or_else(|| list.first()).map(|t| sample_page(t, PAGE_S)) };
-        let sample = div().w_full().h(px(640.)).children(shown);
         div().w_full().flex().flex_col().gap(px(crate::design::geo().section_gap))
             .child(div().w_full().flex().flex_col().gap(px(crate::design::geo().section_gap))
                 .child(group("group-appearance", None, [
@@ -1239,6 +1453,8 @@ impl SettingsView {
                                 .child(div().w(px(56.)).flex().items_center().justify_center().text_size(px(theme::ui_font())).text_color(Theme::text()).child(format!("{g} pt")))
                                 .child(button("para-gap-plus", "+").on_click(cx.listener(step(2.))))))
                     }).into_any_element(),
+                    row(tr("首行缩进", "First-line indent"), desc(tr("正文首行缩进两个字。只影响显示和打印，保留原文。", "Indent the first line of body paragraphs by two ems on screen and in print. The text stays unchanged.")),
+                        switch("pref-first-line-indent", prefs().first_line_indent).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.first_line_indent = !p.first_line_indent, cx)))).into_any_element(),
                     // 默认页宽 (#585, #604): what a document takes until its 「…」 › 页宽 picks one.
                     row(tr("默认页宽", "Default page width"), desc(tr("文档的正文宽度。在单篇文档的「…」菜单里选过页宽的，按它自己的。", "How wide a note's text runs. A note given its own width in its ··· menu keeps it.")), {
                         let sel = page_width_of(&prefs().page_width) as usize;
@@ -1291,31 +1507,18 @@ impl SettingsView {
         cx.refresh_windows();
     }
 
-    /// A synced folder's ⋯ › 镜像到 Git 仓库… (unused in QingYu).
-    pub(crate) fn open_mirror(&mut self, _key: &str, _cx: &mut Context<Self>) {}
-
     /// 通用 › 快速笔记: where 新建笔记窗口 and the global shortcut put a note, and how it is named.
     fn quick_notes(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut rows = vec![];
-        // 快速笔记保存到 (2.8): a choice once there is one to make.
-        let open: Vec<(String, String)> = self.store.top_folders().into_iter().filter(|r| r.3.is_none()).map(|r| (r.0, r.1)).collect();
-        if open.len() > 1 {
-            let at = self.store.quick_note_folder().and_then(|k| open.iter().position(|r| r.0 == k)).unwrap_or(0);
-            let keys: Vec<String> = open.iter().map(|r| r.0.clone()).collect();
-            rows.push(row(tr("快速笔记保存到", "Quick notes go to"), desc(tr("「新建笔记窗口」和全局快捷键记下的笔记放在这个文件夹里。", "Notes from New Note Window and the global shortcut are saved in this folder.")),
-                self.select("quick-note-folder", open.into_iter().map(|r| r.1).collect(), at, move |w, i, cx| { let k = keys[i].clone(); w.set_pref(|p| p.quick_note_folder = k, cx) }, cx)).into_any_element());
-        }
-        let field = |id: &'static str, f: &Entity<TextField>| Field::new(id).sized(FieldSize::Sm).w(px(200.)).child(div().flex_1().min_w_0().child(f.clone()));
+        let field = |id: &'static str, f: &Entity<crate::design::Input>| Field::new(id).sized(FieldSize::Sm).w(px(200.)).child(div().flex_1().min_w_0().child(f.clone()));
         let drop_empty = prefs().quick_note_drop_empty;
-        rows.extend([
+        vec![
             row(tr("子文件夹", "Subfolder"), desc(tr("放在快速笔记文件夹里的哪个文件夹，用 / 分隔，没有就新建。也可以用下面的日期代码。", "Where in the quick notes folder they go, separated by /; missing folders are made. The date codes below work here too.")),
                 field("quick-note-path", &self.quick_path_field)).into_any_element(),
             row(tr("名称格式", "Name format"), desc(tr("新快速笔记的标题：YYYY 年、MM 月、DD 日、HH 时、mm 分、ss 秒，方括号里的文字原样保留。留空则不命名。", "The title a new quick note gets: YYYY year, MM month, DD day, HH hour, mm minute, ss second; text in [brackets] stays as written. Empty: untitled.")),
                 field("quick-note-name", &self.quick_name_field)).into_any_element(),
             row(tr("关闭时删除空白笔记", "Remove empty notes on close"), desc(tr("什么都没写就关掉的快速笔记移到回收站。", "A quick note closed with nothing written in it goes to the Trash.")),
                 switch("pref-quick-drop-empty", drop_empty).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.quick_note_drop_empty = !p.quick_note_drop_empty, cx)))).into_any_element(),
-        ]);
-        rows
+        ]
     }
 
     /// 通用 › 版本历史: whether this computer keeps versions of each document (#611), how many, and clearing them.

@@ -83,7 +83,7 @@
 - **快速笔记**：在 macOS 上，全局快捷键（默认 `⌥ Space`）在任何应用上方打开一个小笔记窗口。
 - **外观**：内置 Craft、飞书、Notion、Obsidian 四种风格，每种都有由它的配色推算出的深色效果，也可以用 CSS 自己写（见 [docs/THEMES.md](docs/THEMES.md)）。界面字体和文档字体都能选。
 - **快捷键**：按 `⌘ /` 查看全部快捷键，每一个都能改，也能清除。在 Windows 和 Linux 上，Ctrl 代替 ⌘，Alt 代替 ⌥。
-- **命令行和 Agent**：随应用附带的命令行工具 `qingyu` 让 Claude Code、Codex 等 AI Agent 读写你的文档库，和你用的是同一个引擎。「设置 › Agent」给出一句话发给 Agent，它会自己装好；macOS 上一键安装命令行工具。详见[英文 README](README.md#work-with-agents)。
+- **命令行和 Agent**：随应用附带的命令行工具 `qingyu` 让 Claude Code、Codex 等 AI Agent 读写你的文档库，和你用的是同一个引擎。「设置 › Agent」给出一句话发给 Agent，它会自己装好；macOS 上一键安装命令行工具，用 Homebrew 安装的已经自带。详见[英文 README](README.md#work-with-agents)。
 - **语言**：英文、简体中文、繁体中文、日文、韩文、西班牙文、法文、阿拉伯文和土耳其文。阿拉伯文正确连写，从右往左排。
 - **清理**：「设置 › 存储与同步」里每个文件夹的 ⋯ 菜单能找出已经没有笔记在用的图片和文件，确认后才移出。
 - **更新**：新版本在应用内安装，安装前会校验签名。自动检查可以关闭。
@@ -122,7 +122,11 @@
 | **Linux**（x86_64，实验性） | [QingYu-x86_64.AppImage](https://qynotes.com/#download) | glibc 2.35 及以上（Ubuntu 22.04 及更新） |
 | **macOS**（Intel） | [QingYu-macos-x86_64.dmg](https://qynotes.com/#download) | macOS 13 及以上 |
 
-- **macOS**：打开 `.dmg`，把轻羽拖到旁边的「应用程序」快捷方式上，再从「应用程序」打开。应用和磁盘映像都已签名并通过 Apple 公证。Releases 页面上的 `.zip` 是同一个应用，供应用内更新下载。也可以用 `brew install --cask quiet-md` 安装应用，然后在「设置 › Agent」安装 `qingyu` 命令。
+- **macOS**：推荐用 Homebrew 安装，它会自动解除首次打开的拦截，并把 `qingyu` 加入 PATH：
+  ```sh
+  brew install --cask appdev/tap/qingyu
+  ```
+  之后用 `brew upgrade --cask qingyu` 升级，或交给应用内更新；卸载用 `brew uninstall --cask qingyu`。手动安装时，下载对应芯片的 `.dmg`，打开后把应用拖到旁边的「应用程序」快捷方式上。应用暂未经过 Apple 公证，第一次打开如果被系统拦截，在终端运行一次 `xattr -dr com.apple.quarantine /Applications/Quiet.app` 即可；之后通过应用内更新安装的版本不需要再处理。Releases 页面上的 `.zip` 是同一个应用，供应用内更新下载。
 - **Windows**：运行安装程序，默认只装到当前用户目录，卸载不会删除笔记。如果首次运行出现 SmartScreen 提示，点「更多信息 → 仍要运行」即可。
 - **Linux**（实验性）：`chmod +x QingYu-*.AppImage` 后直接运行；没有 FUSE 时加 `--appimage-extract-and-run`。AppImage 从 0.1.10 起支持应用内更新；更早的 Linux 版本需先手动安装本版。目前只在 Omarchy（Wayland）上做过交互测试，详见 [Linux 说明](CONTRIBUTING.md#linux-experimental)。
 

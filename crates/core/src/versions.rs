@@ -266,11 +266,6 @@ pub fn restore_from_trash(quiet_dir: &Path, id: &str) {
     move_dir(&trash_dir(quiet_dir).join(id), &history_dir(quiet_dir).join(id));
 }
 
-/// Document `old`'s history as `new`'s: it took a new id (`Store::rekey`).
-pub fn rename(quiet_dir: &Path, old: &str, new: &str) {
-    move_dir(&history_dir(quiet_dir).join(old), &history_dir(quiet_dir).join(new));
-}
-
 pub fn purge(quiet_dir: &Path, id: &str) {
     let dir = trash_dir(quiet_dir).join(id);
     let Ok(entries) = crate::vfs::read_dir(&dir) else { return };

@@ -115,7 +115,7 @@ The 29 project-drawn icons in this folder (MIT; `chevrons-down-up`, a top-level 
 
 ## `assets/editor-icons/`: 177 icons
 
-29 are Nucleo UI Outline 18 icons, the block types (the block handle, the slash menu and 转换为), the colour pickers' `palette`, 评论's `comment` (taken 2026-12-06) and the table right-click menu's 上方/下方插入行 and 左侧/右侧插入列 (taken 2026-12-07; a table's own insert points show a round "+" drawn in code, and the blue `column-add` pin stays on 分栏's edges), taken unchanged from `nucleo-ui-outline-18` 1.5.0 on 2026-11-25 and counted against the same licence as `assets/icons/`; with them go the project-drawn `callout`, `divider`, `board` and `doc-table`, drawn to the rules above. 58 come from [Lucide](https://lucide.dev) (ISC, see `assets/editor-icons/LICENSE-lucide`): 52 unchanged and 6 adapted or taken from an earlier Lucide version. The other 89 were drawn by the project and are distributed under MIT; most of the older ones keep Lucide's 24 px grid and 2 px stroke. Lucide checked 2026-11-24 against the shapes in `lucide-react` (several versions up to 1.70).
+30 are Nucleo UI Outline 18 icons, the block types (the block handle, the slash menu and 转换为), the colour pickers' `palette`, 评论's `comment` (taken 2026-12-06), 格式刷's `paint-roller` (taken 2026-12-20) and the table right-click menu's 上方/下方插入行 and 左侧/右侧插入列 (taken 2026-12-07; a table's own insert points show a round "+" drawn in code, and the blue `column-add` pin stays on 分栏's edges), taken unchanged from `nucleo-ui-outline-18` 1.5.0 on 2026-11-25 and counted against the same licence as `assets/icons/`; with them go the project-drawn `callout`, `divider`, `board` and `doc-table`, drawn to the rules above. 58 come from [Lucide](https://lucide.dev) (ISC, see `assets/editor-icons/LICENSE-lucide`): 52 unchanged and 6 adapted or taken from an earlier Lucide version. The other 89 were drawn by the project and are distributed under MIT; most of the older ones keep Lucide's 24 px grid and 2 px stroke. Lucide checked 2026-11-24 against the shapes in `lucide-react` (several versions up to 1.70).
 
 | File | Nucleo UI Outline 18 icon |
 |---|---|
@@ -138,6 +138,7 @@ The 29 project-drawn icons in this folder (MIT; `chevrons-down-up`, a top-level 
 | `list.svg` | BulletList |
 | `list-ordered.svg` | OrderedList |
 | `list-tree.svg` | ListTree |
+| `paint-roller.svg` | PaintRoller (the selection toolbar's 格式刷) |
 | `palette.svg` | Palette2 (the colour pickers; the same file as `assets/icons/palette.svg`) |
 | `paperclip.svg` | Paperclip |
 | `quote.svg` | Quote |
@@ -149,7 +150,7 @@ The 29 project-drawn icons in this folder (MIT; `chevrons-down-up`, a top-level 
 | `todo.svg` | CheckboxChecked |
 | `type.svg` | Text |
 
-29 files, each a different Nucleo icon, 19 of them found nowhere else in the project (AlarmClock, BracketsCurly, Button, CheckboxChecked, GridLayoutCols, Heading4, Heading5, Heading6, Link, ListTree, MsgContent, Paperclip, Stopwatch, Table, TableColNewLeft, TableColNewRight, TableRowNewBottom, TableRowNewTop, Text); the other ten (Palette2, FileContent, Heading1–3, Image, BulletList, OrderedList, Quote, MathFunction) are already in `assets/icons/`. With them the project uses 96 distinct Nucleo icons of the 100 its licence allows.
+30 files, each a different Nucleo icon, 20 of them found nowhere else in the project (AlarmClock, BracketsCurly, Button, CheckboxChecked, GridLayoutCols, Heading4, Heading5, Heading6, Link, ListTree, MsgContent, PaintRoller, Paperclip, Stopwatch, Table, TableColNewLeft, TableColNewRight, TableRowNewBottom, TableRowNewTop, Text); the other ten (Palette2, FileContent, Heading1–3, Image, BulletList, OrderedList, Quote, MathFunction) are already in `assets/icons/`. With them the project uses 97 distinct Nucleo icons (PaperPlane, the agent panel's 问 Codex, went with the button) of the 100 its licence allows.
 
 | File | Lucide icon |
 |---|---|

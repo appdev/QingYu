@@ -8,10 +8,9 @@
 //! mode (`Editor::set_preview`) and `flush` refuses while a preview is up.
 
 use crate::editor::core::Core;
-use crate::input::TextField;
+use crate::design::Input;
 use crate::ui::format_date;
 use fdl_core::versions::Version;
-use fdl_core::remote::cloud::api::FileVersion;
 use gpui::*;
 use std::collections::HashMap;
 
@@ -41,22 +40,6 @@ pub struct HistoryView {
     pub delta: HashMap<String, (usize, usize)>,
     pub error: Option<String>,
     pub list_scroll: ScrollHandle,
-    /// The file's versions in the cloud (cloud sync), newest first, once read; `cloud_from`: its
-    /// top-level folder and path there, while it syncs.
-    pub cloud: Vec<FileVersion>,
-    pub cloud_from: Option<(String, String)>,
-}
-
-/// What a cloud version is called in `selected` (local snapshots go by their file name).
-pub(crate) const CLOUD: &str = "cloud:";
-
-pub(crate) fn cloud_sha(name: &str) -> Option<&str> { name.strip_prefix(CLOUD) }
-
-/// A row of the drawer: a snapshot kept here, or a version in the cloud.
-pub(crate) enum Row<'a> { Local(&'a Version), Cloud(&'a FileVersion) }
-impl Row<'_> {
-    pub(crate) fn ms(&self) -> u64 { match self { Row::Local(v) => v.ms, Row::Cloud(v) => v.time } }
-    pub(crate) fn name(&self) -> String { match self { Row::Local(v) => v.name.clone(), Row::Cloud(v) => format!("{CLOUD}{}", v.sha.as_deref().unwrap_or_default()) } }
 }
 
 /// The editor state before the preview began — document, caret, selection and
@@ -69,7 +52,7 @@ pub struct Preview {
 
 pub struct VersionRename {
     pub name: String,
-    pub field: Entity<TextField>,
+    pub field: Entity<Input>,
     pub(crate) _subs: Vec<Subscription>,
 }
 

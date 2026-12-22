@@ -22,8 +22,6 @@
 pub mod board;
 pub mod convert;
 pub mod doc;
-#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
-pub mod feishu;
 pub mod library;
 pub mod render;
 pub mod session;

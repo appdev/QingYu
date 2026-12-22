@@ -120,7 +120,11 @@
 | **Linux**（x86_64，實驗性） | [QingYu-x86_64.AppImage](https://qynotes.com/#download) | glibc 2.35 以上版本（Ubuntu 22.04 及更新版本） |
 | **macOS**（Intel） | [QingYu-macos-x86_64.dmg](https://qynotes.com/#download) | macOS 13 以上版本 |
 
-- **macOS**：打開 `.dmg`，將輕羽拖到旁邊的「應用程式」捷徑上，再從「應用程式」打開。應用程式與磁碟映像都已完成 Apple 簽章與公證。Releases 頁面上的 `.zip` 是同一個應用程式，供應用程式內更新下載。也可以用 Homebrew 安裝：`brew install --cask quiet-md`（同時把 `quiet` 放進 PATH）。
+- **macOS**：建議用 Homebrew 安裝，它會自動解除第一次開啟時的攔截，並把 `qingyu` 加入 PATH：
+  ```sh
+  brew install --cask appdev/tap/qingyu
+  ```
+  之後用 `brew upgrade --cask qingyu` 升級，或交給 App 內更新；解除安裝用 `brew uninstall --cask qingyu`。手動安裝時，下載對應晶片的 `.dmg`，開啟後把 App 拖到旁邊的「應用程式」捷徑上。App 尚未經過 Apple 公證，第一次開啟如果被系統攔截，在終端機執行一次 `xattr -dr com.apple.quarantine /Applications/Quiet.app` 即可；之後透過 App 內更新安裝的版本不需要再處理。Releases 頁面上的 `.zip` 是同一個 App，供 App 內更新下載。
 - **Windows**：執行安裝程式，預設僅為目前使用者安裝，解除安裝時絕不會刪除你的筆記。若首次啟動出現 SmartScreen 提示，請點選**其他資訊 → 仍要執行**。
 - **Linux**（實驗性）：執行 `chmod +x QingYu-*.AppImage` 後即可啟動，若系統未安裝 FUSE 則加上 `--appimage-extract-and-run` 參數。AppImage 0.1.10 以上版本支援應用程式內更新，較舊的 Linux 版本需手動重新安裝一次，目前已在 Wayland 環境下的 Omarchy 完成互動實測，詳情請參閱 [Linux 說明](../../CONTRIBUTING.md#linux-experimental)。
 

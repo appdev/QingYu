@@ -46,7 +46,6 @@ pub(crate) fn settings_files() -> BTreeMap<String, String> {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Window {
     #[serde(default)] pub(crate) expanded: Vec<String>,
-    #[serde(default)] pub(crate) folded_tops: Vec<String>,
     #[serde(default)] pub(crate) folded: [bool; 3],
     #[serde(default = "yes")] pub(crate) sidebar_open: bool,
     /// "doc" with `current`, "folder" with `folder`, "settings" (on `page`) or "trash" over `from`

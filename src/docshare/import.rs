@@ -100,7 +100,6 @@ impl Workspace {
                     let result = w.store.install_share(download, folder.as_deref(), expected.as_ref(), detached)?;
                     w.entries.set(w.store.list());
                     w.sort(cx);
-                    w.store.saved(&result);
                     crate::qingyu::QingYu::saved(cx);
                     if expected.is_some() && let Ok(doc) = w.store.load(&result) { w.adopt_external(&result, doc, cx); }
                     w.try_open(&result, window, cx);
@@ -169,6 +168,6 @@ impl Workspace {
             _ => Button::primary("import-confirm").label(tr("确认更新", "Update")),
         };
         let footer = footer.child(action.on_click(cx.listener(|w, _, window, cx| w.choose_share_import(Choice::Install, window, cx))));
-        Some(deferred(scrim().child(card.footer(footer))).with_priority(4).into_any_element())
+        Some(deferred(scrim().child(card.footer(footer))).with_priority(crate::design::layer::LIFT).into_any_element())
     }
 }

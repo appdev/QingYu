@@ -289,11 +289,15 @@ pub fn quick_look(p: &Path) {
     });
 }
 
-/// A new attachment for `p`, copied into `assets/files/<uuid>/<name>`.
-fn file_block_from_path(p: &Path) -> Option<Block> {
+/// A new attachment for `p`, copied into `<assets>/files/<uuid>/<name>` (`Editor::files_dir`).
+fn file_block_from_path(assets: &Path, p: &Path) -> Option<Block> {
     let name = p.file_name()?.to_string_lossy().to_string();
     let size = fdl_core::vfs::metadata(p).ok().filter(|m| m.fs_is_file())?.len();
-    let dir = Store::assets_dir().join("files").join(uuid::Uuid::new_v4().to_string());
+    if super::html_preview::html_path(p) {
+        let s = fdl_core::vfs::read_to_string(p).ok()?;
+        return Some(Block::new(BlockKind::Html(HtmlBlock { name, source: s.into(), view: HtmlView::Preview }), RichText::default()))
+    }
+    let dir = assets.join("files").join(uuid::Uuid::new_v4().to_string());
     fdl_core::vfs::create_dir_all(&dir).ok()?;
     let dest = dir.join(&name);
     fdl_core::vfs::copy(p, &dest).ok()?;
@@ -344,7 +348,7 @@ impl R<'_> {
         let active = !self.ghost && ed.active_file(self.focused) == Some(id);
         let selected = active
             || self.selected.contains(&id)
-            || !self.ghost && !ed.core.sel.is_collapsed() && !ed.core.in_block_mode() && ed.core.atomic_selected(id, &self.units);
+            || !self.ghost && !ed.core.sel.is_collapsed() && !ed.core.in_block_mode() && ed.core.atomic_selected_by(id, || self.units());
         let hovered = !self.ghost && !selected && ed.handle_block() == Some(id);
         // `hovered` covers the pointer over the block and its open handle
         // menu; only the menu gets the accent-tinted ring (as code blocks do).
@@ -991,7 +995,8 @@ impl Editor {
     pub(super) fn import_files(&mut self, paths: Vec<PathBuf>, target: Option<(BlockId, DropPlace)>, window: &mut Window, cx: &mut Context<Self>) {
         // A Markdown file keeps no attachments (dropped images still come in as images).
         if self.markdown { return; }
-        let task = cx.background_executor().spawn(async move { paths.iter().map(|p| file_block_from_path(p)).collect::<Vec<_>>() });
+        let assets = self.files_dir(cx);
+        let task = cx.background_executor().spawn(async move { paths.iter().map(|p| file_block_from_path(&assets, p)).collect::<Vec<_>>() });
         cx.spawn_in(window, async move |this, cx| {
             let blocks = task.await;
             let _ = this.update_in(cx, |e, window, cx| {

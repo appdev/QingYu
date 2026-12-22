@@ -36,12 +36,24 @@ pub struct Changes {
 
 /// Every external change, once for the app, after the windows took it in. The hook for what
 /// follows a change made outside.
-pub fn on_external_change(_cx: &mut App, changes: &Changes) {
+pub fn on_external_change(cx: &mut App, changes: &Changes, root: Option<&std::path::Path>, saved: fn(&App)) {
     #[cfg(feature = "devtools")]
     eprintln!("disk-poll: folders {:?}, open files {:?}, paths {:?}", changes.folders.iter().map(|f| (&f.key, f.wrote_here)).collect::<Vec<_>>(), changes.open_files, changes.paths.as_ref().map(Vec::len));
-    #[cfg(not(feature = "devtools"))]
-    let _ = changes;
+    if !sync_echo_active() && root.is_some_and(|r| external(r, changes)) { saved(cx); }
 }
+
+pub(crate) fn shared_path(root: &std::path::Path, path: &std::path::Path) -> bool {
+    path.strip_prefix(root).is_ok_and(|p| fdl_core::library_files::synced(&p.to_string_lossy().replace('\\', "/")))
+}
+
+fn external(root: &std::path::Path, changes: &Changes) -> bool {
+    // A relist also advances Store::writes. A named external edit still counts.
+    if changes.folders.iter().any(|f| f.path == root && !f.wrote_here) || changes.open_files.iter().any(|p| p.starts_with(root)) { return true }
+    let Some(paths) = changes.paths.as_ref().filter(|p| !p.is_empty()) else { return false };
+    paths.iter().any(|p| shared_path(root, p)) || fdl_core::vfs::canonicalize(root).is_ok_and(|real| real != root && paths.iter().any(|p| shared_path(&real, p)))
+}
+
+fn sync_echo_active() -> bool { SYNC_ECHO_UNTIL.get().is_some_and(|until| web_time::Instant::now() < until) }
 
 thread_local! { pub(crate) static RUNNING: Cell<bool> = const { Cell::new(false) }; }
 
@@ -56,4 +68,23 @@ thread_local! {
 #[cfg(not(target_family = "wasm"))]
 pub fn suppress_sync_echo() {
     SYNC_ECHO_UNTIL.with(|t| t.set(Some(web_time::Instant::now() + std::time::Duration::from_secs(2))));
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn external_writes_are_scoped_to_the_binding() {
+    let path = PathBuf::from("notes");
+    let mut changes = Changes { folders: vec![ChangedFolder { key: "k".into(), path: path.clone(), wrote_here: false }], ..Default::default() };
+    assert!(external(&path, &changes));
+    assert!(!external(&PathBuf::from("other"), &changes));
+    changes.folders[0].wrote_here = true;
+    assert!(!external(&path, &changes));
+    changes.paths = Some(vec![path.join("external.md")]);
+    assert!(external(&path, &changes));
+    assert!(shared_path(&path, &path.join(".quiet/meta/dev/01.json")));
+    assert!(shared_path(&path, &path.join("table.sqlite")));
+    assert!(!shared_path(&path, &path.join(".quiet/local/state.json")));
+    suppress_sync_echo();
+    assert!(sync_echo_active());
+    SYNC_ECHO_UNTIL.set(None);
 }

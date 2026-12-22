@@ -55,7 +55,7 @@ pub fn create(path: &Path, base: &Base) -> Result<()> {
 }
 
 /// SQLite writes the file itself, past `vfs`: told to `writers` here, so an agent's table edit is noted like its pages.
-#[allow(dead_code)]
+#[cfg(not(target_family = "wasm"))]
 fn wrote(path: &Path) { crate::journal::saw(crate::journal::Op::Write(path.to_path_buf())) }
 
 /// Write what `dirty` says changed, in one transaction. Nothing changed:
@@ -120,7 +120,7 @@ fn write_back(conn: &mut Connection, path: &Path) -> Result<()> {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn write_back(_conn: &mut Connection, _path: &Path) -> Result<()> { Ok(()) }
+fn write_back(_conn: &mut Connection, path: &Path) -> Result<()> { wrote(path); Ok(()) }
 
 /// `name` as an SQL identifier.
 fn q(name: &str) -> String { format!("\"{}\"", name.replace('"', "\"\"")) }

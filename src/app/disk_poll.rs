@@ -1,10 +1,10 @@
 //! The window's side of `disk_poll` (its `impl Workspace`): moved here from src/disk_poll.rs,
 //! which keeps the feature's own types and logic.
-use crate::app::Workspace;
+
 use crate::disk_watch::{Target, Watch};
 use crate::shared_store::SharedStore;
 use crate::store::FolderShape;
-use gpui::{App, AsyncApp, EntityId, WindowHandle};
+use gpui::{App, AsyncApp, EntityId};
 use std::{collections::HashMap, path::PathBuf, time::Duration};
 use crate::disk_poll::{ChangedFolder, Changes, RUNNING, on_external_change};
 
@@ -14,10 +14,10 @@ pub fn start(cx: &mut App) {
     cx.spawn(async |cx: &mut AsyncApp| { run(cx).await; RUNNING.set(false); }).detach();
 }
 
-fn windows(cx: &App) -> Vec<WindowHandle<Workspace>> { cx.windows().into_iter().filter_map(|w| w.downcast::<Workspace>()).collect() }
+fn windows(cx: &App) -> Vec<crate::app::Win> { crate::app::workspaces(cx).into_iter().collect() }
 
 /// Every open top-level folder, and each window's open document's own folder (it may be outside them).
-fn targets(cx: &mut App, windows: &[WindowHandle<Workspace>]) -> Vec<Target> {
+fn targets(cx: &mut App, windows: &[crate::app::Win]) -> Vec<Target> {
     let mut t: Vec<Target> = cx.global::<SharedStore>().top_keys_dirs().into_iter().map(|(_, path)| Target { path, deep: true }).collect();
     for w in windows {
         let Ok(file) = w.read_with(cx, |w, _| w.current.as_ref().and_then(|id| w.store.file_path(id))) else { continue };
@@ -88,12 +88,17 @@ async fn run(cx: &mut AsyncApp) {
                 Some((path, meta.modified().ok()?, meta.len()))
             }).await;
             let seen = last_files.entry(w.entity_id()).or_default();
-            if file == *seen { continue }
+            // Markdown comments can change without touching the open file.
+            if file == *seen && (now == last || !cx.update(|cx| {
+                let w = w.read(cx);
+                w.current.as_ref().is_some_and(|id| w.store.is_markdown(id))
+            })) { continue }
+            let file_changed = file != *seen;
             let settled = cx.update(|cx| w.update(cx, |w, cx| { let _s = crate::devtools::span("refresh-external"); w.refresh_external(None, cx) }));
             #[cfg(feature = "devtools")]
             eprintln!("disk-poll: window {:?} looked at {:?}, settled {settled}", w.entity_id(), file.as_ref().map(|f| &f.0));
             // the same document changed (not another one opened since)
-            if let (Some((p, ..)), Some((q, ..))) = (&file, &*seen) && p == q && !open_files.contains(p) { open_files.push(p.clone()); }
+            if file_changed && let (Some((p, ..)), Some((q, ..))) = (&file, &*seen) && p == q && !open_files.contains(p) { open_files.push(p.clone()); }
             *seen = if settled { file } else { None };
             soon |= !settled;
         }
@@ -121,10 +126,19 @@ async fn run(cx: &mut AsyncApp) {
             } else { soon = true }
         }
         if settled_writes { last_writes = writes(cx); }
-        // a 文件夹表 follows its pages' contents too, which change no folder's shape
-        cx.update(|cx| crate::table::follow_folders(cx, &mut paths));
-        if changes.folders.is_empty() && changes.open_files.is_empty() { continue }
         changes.paths = paths.replace(vec![]);
-        cx.update(|cx| on_external_change(cx, &changes));
+        cx.update(|cx| {
+            #[cfg(not(target_family = "wasm"))]
+            {
+                use crate::qingyu::{QingYu, SyncPhase};
+                let view = QingYu::view(cx);
+                let root = view.folder.as_ref().filter(|_| view.sync != SyncPhase::Syncing).map(|f| f.path.clone());
+                on_external_change(cx, &changes, root.as_deref(), QingYu::saved);
+            }
+            #[cfg(target_family = "wasm")]
+            on_external_change(cx, &changes, None, |_| {});
+            // A 文件夹表 consumes the paths it followed, after sync has seen them.
+            crate::table::follow_folders(cx, &mut changes.paths);
+        });
     }
 }

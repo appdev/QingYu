@@ -37,7 +37,6 @@ mod changelog;
 mod guides;
 mod clipboard;
 mod hotpatch;
-mod cloud;
 #[cfg(any(not(target_family = "wasm"), feature = "web-library"))]
 mod qingyu;
 #[cfg(feature = "devtools")]
@@ -99,6 +98,8 @@ mod native_header;
 #[path = "native_header_fallback.rs"]
 mod native_header;
 mod mermaid;
+#[cfg(test)]
+mod installer_tests;
 mod on_top;
 mod focus;
 mod regions;
@@ -211,14 +212,22 @@ use gpui::*;
 fn set_app_icon() {
     use objc::{class, msg_send, sel, sel_impl};
     use objc::runtime::Object;
+    // scripts/hot.sh's instance: dx bundles no icon file (its Info.plist names one all the same), so it
+    // takes the preview's, with the dev ribbon, from the binary; only a hot build carries it.
+    #[cfg(feature = "hotpatch")]
+    let png: &[u8] = include_bytes!("../assets/branding/app-icon-dev.png");
+    #[cfg(not(feature = "hotpatch"))]
     let Some(png) = crate::assets::get("branding/app-icon.png") else { return };
     unsafe {
         // A bundle with its own icon keeps it (the preview's has a dev ribbon);
         // only a bare binary (`cargo run`) borrows the app icon.
-        let bundle: *mut Object = msg_send![class!(NSBundle), mainBundle];
-        let key: *mut Object = msg_send![class!(NSString), stringWithUTF8String: c"CFBundleIconFile".as_ptr()];
-        let own: *mut Object = msg_send![bundle, objectForInfoDictionaryKey: key];
-        if !own.is_null() { return }
+        #[cfg(not(feature = "hotpatch"))]
+        {
+            let bundle: *mut Object = msg_send![class!(NSBundle), mainBundle];
+            let key: *mut Object = msg_send![class!(NSString), stringWithUTF8String: c"CFBundleIconFile".as_ptr()];
+            let own: *mut Object = msg_send![bundle, objectForInfoDictionaryKey: key];
+            if !own.is_null() { return }
+        }
         let data: *mut Object = msg_send![class!(NSData), dataWithBytes:png.as_ptr() length:png.len()];
         let image: *mut Object = msg_send![class!(NSImage), alloc];
         let image: *mut Object = msg_send![image, initWithData:data];
@@ -273,11 +282,11 @@ pub(crate) fn open_main_window(scripted: bool, at: Option<Bounds<Pixels>>, cx: &
     // Opened for a link that asks to stay behind (`quiet open`): no keyboard, not in front on Windows.
     if local_files::opening_behind() { options.focus = false }
     let options = devtools::parked(options, cx);
-    let open = cx.open_window(options, |window, cx| {
+    let open = app::open_workspace(options, |window, cx| {
         devtools::start(window, cx);
         selftest::start(window, cx);
         cx.new(|cx| app::Workspace::new(window, cx))
-    });
+    }, cx);
     cx.spawn(async move |_| { open.await.expect("open window"); }).detach();
 }
 
@@ -296,25 +305,25 @@ pub(crate) fn open_main_window_for_files(scripted: bool, cx: &mut App) {
 /// Everything that needs the library, then the main window.
 /// `opening` hands over the top-level folders: the desktop's waits for its thread.
 fn start(existed: bool, scripted: bool, opening: impl FnOnce() -> (fdl_core::top_folders::TopFolders, Option<String>), incoming: local_files::Incoming, cx: &mut App) {
+    use fdl_core::perf;
+    perf::mark("start");
     changelog::startup(existed);
-    shortcuts::init(cx);
+    perf::timed("shortcuts", || shortcuts::init(cx));
     // No top-level folder is fatal: one that can't be opened shows as such in the sidebar.
-    let (tops, access_warning) = opening();
-    cx.set_global(shared_store::SharedStore::with_top_folders(tops));
+    let (tops, access_warning) = perf::timed("opening.wait", opening);
+    perf::timed("store", || cx.set_global(shared_store::SharedStore::with_top_folders(tops)));
     let mut moved = vec![];
     cx.global::<shared_store::SharedStore>().each(|s| moved.extend(s.migrated.take()));
     for r in moved { changelog::migrated(&r); }
     // The top-level folder in front brings its own look (W21).
-    app::settings::top_switched(cx);
+    perf::timed("top_switched", || app::settings::top_switched(cx));
     // The web build has no global shortcut to register; a scripted run takes ⌘⇧N but registers none.
-    if !cfg!(target_family = "wasm") { app::quick_note::install(cx, !scripted); }
-    app::set_menus(cx);
+    if !cfg!(target_family = "wasm") { perf::timed("quick_note", || app::quick_note::install(cx, !scripted)); }
+    perf::timed("menus", || app::set_menus(cx));
     app::update::host();
-    update::init(cx);
-    app::update::host();
-    crate::shell::set_asker(|w, ask, cx| { if let Some(h) = w.downcast::<app::Workspace>() { let _ = h.update(cx, |ws, window, cx| ws.ask(&ask, window, cx)); } });
+    perf::timed("update.init", || update::init(cx));
+    crate::shell::set_asker(|w, ask, cx| { if let Some(h) = app::Win::of(w, cx) { let _ = h.update(cx, |ws, window, cx| ws.ask(&ask, window, cx)); } });
     app::Workspace::host_views();
-    cloud::init(cx);
     // Update checks and other requests share the proxy from Network & Privacy.
     #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
     {
@@ -322,22 +331,22 @@ fn start(existed: bool, scripted: bool, opening: impl FnOnce() -> (fdl_core::top
         cx.background_spawn(async { fdl_core::remote::proxy::route() }).detach();
     }
     #[cfg(any(not(target_family = "wasm"), feature = "web-library"))]
-    qingyu::init(cx);
-    usage::init(cx);
+    perf::timed("qingyu.init", || qingyu::init(cx));
+    perf::timed("usage.init", || usage::init(cx));
     devtools::before_windows();
     // Started to open Markdown files: they may all be outside the library, each in a window of its own (#523).
-    if incoming.only_markdown() { open_main_window_for_files(scripted, cx) } else { open_main_window(scripted, None, cx) }
+    if incoming.only_markdown() { perf::timed("window.open", || open_main_window_for_files(scripted, cx)) } else { perf::timed("window.open", || open_main_window(scripted, None, cx)) }
     // A synced library (or one used elsewhere) moves to real folders only once the user agrees.
     if let store::MigrationState::NeedsConsent(r) = store::Store::migration_state(&store::Store::active_dir()) && crate::prefs::migrate_ask_due()
-        && let Some(ws) = cx.windows().into_iter().find_map(|w| w.downcast::<app::Workspace>()) {
+        && let Some(ws) = cx.windows().into_iter().find_map(|w| crate::app::Win::of(w, cx)) {
         let _ = ws.update(cx, |w, _, cx| { w.confirm = Some(app::Confirm::Migrate(r)); cx.notify(); });
     }
     if let Some(warn) = access_warning
-        && let Some(ws) = cx.windows().into_iter().find_map(|w| w.downcast::<app::Workspace>()) {
+        && let Some(ws) = cx.windows().into_iter().find_map(|w| crate::app::Win::of(w, cx)) {
         let _ = ws.update(cx, |w, _, cx| w.show_toast_kind(ui::ToastKind::Error, &warn, cx));
     }
-    incoming.deliver(cx);
-    app::session::top_folders::follow_folder_list(cx);
+    perf::timed("incoming", || incoming.deliver(cx));
+    perf::mark("started");
 }
 
 /// Fonts, keys, preferences and theme: the same for the desktop and the web build.
@@ -345,12 +354,16 @@ pub(crate) fn init_app(cx: &mut App) {
     // The editor and fields hide the pointer themselves while typing
     // (`pointer_hidden`); GPUI would also hide it for shortcuts.
     cx.set_cursor_hide_mode(CursorHideMode::Never);
+    // GPUI Kit's globals and keys before ours (theirs live in their own key contexts)
+    use fdl_core::perf;
+    perf::timed("kit", || design::kit::init(cx));
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     editor::emoji::load_font(cx);
-    rich_text::math::load_fonts(cx);
-    font_downloads::init(cx);
-    board::fonts::load(cx);
+    perf::timed("fonts.math", || rich_text::math::load_fonts(cx));
+    perf::timed("fonts.downloads", || font_downloads::init(cx));
+    perf::timed("fonts.board", || board::fonts::load(cx));
     editor::image::init_pictures(cx);
+    let keys = perf::span("keys");
     input::bind_keys(cx);
     editor::keymap::bind_keys(cx);
     editor::image::bind_keys(cx);
@@ -361,15 +374,16 @@ pub(crate) fn init_app(cx: &mut App) {
     board::bind_keys(cx);
     board::bind_late_keys(cx);
     regions::bind_keys(cx);
-    crate::prefs::load();
+    drop(keys);
+    perf::timed("prefs", crate::prefs::load);
     settings::apply_appearance(&crate::prefs::prefs().appearance);
     settings::sync_dark(cx);
-    themes::load(&crate::prefs::prefs().theme_id(), false, || cx.text_system().all_font_names());
-    emoji_style::init(cx);
-    settings::check_fonts(cx);
+    perf::timed("theme", || themes::load(&crate::prefs::prefs().theme_id(), false, || cx.text_system().all_font_names()));
+    perf::timed("emoji_style", || emoji_style::init(cx));
+    perf::timed("check_fonts", || settings::check_fonts(cx));
     cx.observe_global::<font_downloads::Changed>(app::settings::font_changed).detach();
     cx.observe_global::<crate::prefs::Changed>(app::settings::prefs_changed).detach();
-    shell::set_asker(|h, ask, cx| if let Some(h) = h.downcast::<app::Workspace>() { let _ = h.update(cx, |w, window, cx| w.ask(&ask, window, cx)); });
+    shell::set_asker(|h, ask, cx| if let Some(h) = crate::app::Win::of(h, cx) { let _ = h.update(cx, |w, window, cx| w.ask(&ask, window, cx)); });
 }
 
 #[cfg(target_os = "ios")]
@@ -391,6 +405,7 @@ fn main() { web::main() }
 
 #[cfg(not(target_family = "wasm"))]
 fn main() {
+    fdl_core::perf::mark("main");
     settings::install();
     // The restart into an update's helper (Windows), started by the copy that quits.
     #[cfg(windows)]
@@ -400,13 +415,16 @@ fn main() {
         println!("{}", env!("CARGO_PKG_VERSION"));
         return;
     }
+    // 打印 and 下载为 › PDF's helper on Linux (printing/webkit.rs), started by the app.
+    #[cfg(target_os = "linux")]
+    if std::env::args().nth(1).is_some_and(|a| a == printing::webkit::FLAG) { std::process::exit(printing::webkit::helper_main(&std::env::args().skip(2).collect::<Vec<_>>())) }
     // `--self-test`: runs the built-in release checks in launches of its own.
     if let Some(code) = selftest::command() { std::process::exit(code) }
-    logging::init();
+    fdl_core::perf::timed("logging", logging::init);
     // A structured record of a panic too (and the handlers for crashes that are not panics).
     hotpatch::start();
     // the design system's 组件库 panel alone: no library, no main window (src/gallery)
-    if gallery::wanted() { return gallery::run(); }
+    if gallery::wanted() { devtools::set_driver(app::devtools::start); return gallery::run(); }
     // `quiet render`: one document drawn into a PNG, nothing on screen, then quit (src/render.rs)
     if let Some(r) = render::wanted() { return render::run(r); }
     let scripted = devtools::scripted();
@@ -445,7 +463,8 @@ fn main() {
     let seed = (fixed || !existed) && (!scripted || selftest::active() || (cfg!(feature = "devtools") && std::env::var_os("FDL_SEED").is_some()));
     let first = !existed && !scripted && !fixed;
     let guide_language = guides::language(crate::prefs::prefs().lang());
-    let opening = std::thread::spawn(move || {
+    fdl_core::perf::mark("opening");
+    let opening = std::thread::Builder::new().name("opening".into()).spawn(move || {
         let mut access_warning: Option<String> = None;
         let root_ok = if !scripted {
             match fdl_core::remote::qingyu::probe_startup_access(&root) {
@@ -461,15 +480,15 @@ fn main() {
         } else {
             true
         };
-        if seed && root_ok && let Err(err) = guides::initialize(&root, guide_language) {
+        if seed && root_ok && let Err(err) = fdl_core::perf::timed("opening.guides", || guides::initialize(&root, guide_language)) {
             logging::fatal(&format!("无法初始化文档库 / Could not set up the library at {}", root.display()), &err);
         }
-        let mut tops = if local_folders::single_workspace() { fdl_core::top_folders::TopFolders::load_workspace() } else { fdl_core::top_folders::TopFolders::load() };
-        // First launch's library is a top-level folder even beside a list older builds left.
-        if first && root_ok { let _ = tops.add(&root); }
+        let mut tops = fdl_core::perf::timed("opening.tops", fdl_core::top_folders::TopFolders::load_workspace);
+        // First launch's library is the workspace even beside a list older builds left.
+        if first && root_ok { let _ = tops.switch_workspace(&root); }
         (tops, access_warning)
-    });
-    let app = platform_application().with_assets(assets::Assets);
+    }).expect("start the library's thread");
+    let app = fdl_core::perf::timed("gpui.app", || platform_application().with_assets(assets::Assets));
     let urls = incoming.clone();
     app.on_open_urls(move |u| urls.push_urls(u));
     // macOS keeps running after ⌘W closes the last window (quick notes stay
@@ -482,9 +501,10 @@ fn main() {
         }).detach();
     });
     let launch = move |cx: &mut App| {
+        fdl_core::perf::mark("launch");
         #[cfg(target_os = "macos")]
-        set_app_icon();
-        init_app(cx);
+        fdl_core::perf::timed("app_icon", set_app_icon);
+        fdl_core::perf::timed("init_app", || init_app(cx));
         hotpatch::watch(cx);
         // `qingyu window`: the CLI's own channel to the windows
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]

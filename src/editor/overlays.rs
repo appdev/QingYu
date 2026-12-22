@@ -24,20 +24,20 @@ const TABLE_HANDLE_DX: f32 = 44.5;
 const TABLE_HANDLE_DY: f32 = 16.5 + 13.;
 /// The selection toolbar's items, left to right; `Rule` the line between two groups.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) enum Tool { Turn, Align, Bold, Strike, Italic, Underline, Link, Code, Equation, Color, Comment, More, Rule }
+pub(super) enum Tool { Turn, Align, Bold, Strike, Italic, Underline, Link, Code, Equation, Color, Brush, Comment, More, Rule }
 
 /// Which go into 更多 where the pane is too narrow for the bar (#697), first to last: those least
 /// reached for and with a key of their own first. T▾, A▾ and 更多 stay on it.
-const TOOL_FOLDS: [Tool; 9] = [Tool::Equation, Tool::Code, Tool::Link, Tool::Underline, Tool::Strike, Tool::Align, Tool::Comment, Tool::Italic, Tool::Bold];
+const TOOL_FOLDS: [Tool; 10] = [Tool::Brush, Tool::Equation, Tool::Code, Tool::Link, Tool::Underline, Tool::Strike, Tool::Align, Tool::Comment, Tool::Italic, Tool::Bold];
 
 /// The selection toolbar's items (design::toolbar) with their widths, and those folded into 更多 so it
-/// is at most `room` wide: T▾, |, ≡▾, |, six marks and 转为公式, A▾, |, 评论, 更多; Markdown documents drop ≡▾
+/// is at most `room` wide: T▾, |, ≡▾, |, six marks and 转为公式, A▾, 格式刷, |, 评论, 更多; Markdown documents drop ≡▾
 /// and A▾ (and the rule after ≡▾).
 fn toolbar_items(md: bool, room: f32) -> (Vec<(Tool, f32)>, Vec<Tool>) {
     use crate::design::toolbar::w;
     use Tool::*;
     let all = [(Turn, w::DROPDOWN), (Rule, w::SEPARATOR), (Align, w::DROPDOWN), (Rule, w::SEPARATOR), (Bold, w::TOGGLE), (Strike, w::TOGGLE), (Italic, w::TOGGLE),
-        (Underline, w::TOGGLE), (Link, w::TOGGLE), (Code, w::TOGGLE), (Equation, w::TOGGLE), (Color, w::SPLIT), (Rule, w::SEPARATOR), (Comment, w::TOGGLE), (More, w::BUTTON)];
+        (Underline, w::TOGGLE), (Link, w::TOGGLE), (Code, w::TOGGLE), (Equation, w::TOGGLE), (Color, w::SPLIT), (Brush, w::TOGGLE), (Rule, w::SEPARATOR), (Comment, w::TOGGLE), (More, w::BUTTON)];
     let has = |t: Tool| !md || !matches!(t, Align | Color);
     let mut folded: Vec<Tool> = vec![];
     loop {
@@ -84,7 +84,7 @@ pub(super) fn at(rel: Point<Pixels>, corner: Anchor, el: impl IntoElement) -> An
                     .snap_to_window_with_margin(crate::design::menu::margin())
                     .child(el),
             )
-            .with_priority(1),
+            .with_priority(crate::design::layer::DOC),
         )
         .into_any_element()
 }
@@ -96,7 +96,7 @@ pub(super) fn at_beside(menu: Bounds<Pixels>, gap: f32, el: impl IntoElement) ->
         .absolute()
         .top_0()
         .left_0()
-        .child(deferred(crate::design::beside(menu, gap, false).position_mode(AnchoredPositionMode::Local).child(el)).with_priority(1))
+        .child(deferred(crate::design::beside(menu, gap, false).position_mode(AnchoredPositionMode::Local).child(el)).with_priority(crate::design::layer::DOC))
         .into_any_element()
 }
 
@@ -124,10 +124,12 @@ pub fn kind_icon(k: &BlockKind) -> &'static str {
         BlockKind::Grid | BlockKind::Column { .. } => "columns-2",
         BlockKind::Raw { .. } => "file-text",
         BlockKind::SubPageList => "list-tree",
+        BlockKind::Html(_) => "code",
         BlockKind::Countdown(_) => "timer",
         BlockKind::Board(_) => "board",
         BlockKind::DataTable(_) => "doc-table",
         BlockKind::File(_) => "paperclip",
+        BlockKind::Embed { .. } => "file-text",
     }
 }
 
@@ -135,7 +137,7 @@ pub fn kind_icon(k: &BlockKind) -> &'static str {
 pub fn kind_color(k: &BlockKind) -> Hsla {
     theme::c(match k {
         BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. } | BlockKind::Grid | BlockKind::Column { .. } => menus::INDIGO,
-        BlockKind::Code { .. } => menus::GREEN,
+        BlockKind::Code { .. } | BlockKind::Html(_) => menus::GREEN,
         BlockKind::Divider | BlockKind::Callout { .. } => menus::ORANGE,
         BlockKind::Image { .. } => menus::YELLOW,
         BlockKind::Table(_) | BlockKind::DataTable(_) => menus::TEAL,
@@ -398,6 +400,7 @@ impl Editor {
         self.probes.borrow_mut().clear();
         self.callout_zone.borrow_mut().clear();
         let mut out = vec![];
+        out.extend(self.html_toolbar(cx));
         if self.read_only {
             // Only the right-click menu's 复制 / 全选.
             match self.menu.clone() {
@@ -431,6 +434,7 @@ impl Editor {
         out.extend(self.slash_menu(window, cx));
         out.extend(self.mention_panel(window, cx));
         out.extend(self.callout_bar(cx));
+        out.extend(self.brush_pointer(window));
         if let Some(t) = self.toolbar(window, cx) {
             out.push(t);
         }
@@ -463,7 +467,7 @@ impl Editor {
             Some(Menu::Block { block, .. }) | Some(Menu::Add { block, .. }) => Some(*block).filter(|id| !self.touch.on || self.handle_fits(*id)),
             // No hover on a touch screen: the block a tap was in.
             _ if self.touch.on => self.touch.handle.filter(|id| !self.typing && self.handle_fits(*id)),
-            _ => self.hover.filter(|_| !self.hover_clipped && !self.typing),
+            _ => self.html_hover.or_else(|| self.hover.filter(|_| !self.typing)).filter(|_| !self.hover_clipped),
         }
     }
 
@@ -877,6 +881,17 @@ impl Editor {
             m = m.child(row("bm-color", "palette", crate::l10n::text("颜色"), true, sub == Some(BlockSub::Color)).on_mouse_move(set_sub(Some(BlockSub::Color))).on_mouse_down(MouseButton::Left, super::touch::tap_sub(cx, BlockSub::Color)));
         }
         let adding = matches!(sub, Some(BlockSub::Add(_)));
+        #[cfg(not(any(mobile, target_family = "wasm")))]
+        if super::picgo::local_source(&kind).is_some() {
+            m = m.child(row("bm-picgo", "export", crate::l10n::tr("上传到图床", "Upload Image"), false, false)
+                .on_mouse_move(set_sub(None)).on_mouse_down(MouseButton::Left, cx.listener(move |e, _, window, cx| {
+                    cx.stop_propagation();
+                    e.menu = None;
+                    e.core.clear_block_sel();
+                    e.upload_pictures(Some(block), window, cx);
+                    cx.notify();
+                })));
+        }
         m = m
             .child(separator_h().on_mouse_move(set_sub(None)))
             .child(row("bm-cut", "scissors", crate::l10n::text("剪切"), false, false).on_mouse_move(set_sub(None)).on_mouse_down(MouseButton::Left, act(BlockAct::Cut)))
@@ -966,6 +981,8 @@ impl Editor {
         // 剪切 / 复制 / 评论 / 删除 (and an attachment's 下载 on the web, a JSON or plain code block's
         // 格式化 JSON / 压缩 JSON) sit between two separators.
         let rows = 4. + if menu_downloads(&b.kind) { 1. } else { 0. } + if menu_json(&b.kind) { 2. } else { 0. };
+        #[cfg(not(any(mobile, target_family = "wasm")))]
+        let rows = rows + if super::picgo::local_source(&b.kind).is_some() { 1. } else { 0. };
         let tail = SEP_H + ROW_H * rows + SEP_H;
         if matches!(b.kind, BlockKind::Table(_)) {
             return PAD + ROW_H + tail + ROW_H * 3. + SEP_H;
@@ -1411,19 +1428,26 @@ impl Editor {
             .pb(px(8.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child({
-                // A long source scrolls (#516): it was cut off at 500 with no way to its end.
+                // A long source scrolls (#516): it was cut off at 500 with no way to its end. The box
+                // doesn't scroll itself, a box inside it does (#814): the focus halo is a child of the box,
+                // and as a child of the scrolling one it made a one-line source overflow by 24pt and scroll
+                // up out of sight as it was typed, its corners showing as grey patches.
                 let h = crate::design::scroll::handle("equation-input");
-                Textarea::new("equation-input")
+                let g = crate::design::geo();
+                Textarea::new("equation-input-box")
                     .focused(focused)
-                    .max_h(px(500.))
-                    .overflow_y_scroll()
-                    .track_scroll(&h)
                     .relative()
                     .flex()
-                    // the field keeps its own height (stretched to the box, it had nothing to scroll)
-                    .items_start()
-                    .child(self.eq_field.clone())
-                    .child(crate::design::scroll::bar("equation-input", &h, crate::design::geo().area_r))
+                    .child(div().id("equation-input")
+                        .flex_1()
+                        .max_h(px(500. - 2. * g.area_py - 2.))
+                        .overflow_y_scroll()
+                        .track_scroll(&h)
+                        .flex()
+                        // the field keeps its own height (stretched to the box, it had nothing to scroll)
+                        .items_start()
+                        .child(self.eq_field.clone()))
+                    .child(crate::design::scroll::bar("equation-input", &h, g.area_r))
             })
             .child(
                 div()
@@ -1504,7 +1528,7 @@ impl Editor {
             _ => return None,
         };
         let sel = self.core.sel;
-        if self.core.cell_sel.is_some() || self.toolbar_hidden || matches!(self.menu, Some(Menu::Equation { .. })) || self.dragging || sel.is_collapsed() || self.core.in_block_mode() || self.slash.is_some() {
+        if self.core.cell_sel.is_some() || self.toolbar_hidden || self.painter.as_ref().is_some_and(|p| p.painted) || matches!(self.menu, Some(Menu::Equation { .. })) || self.dragging || sel.is_collapsed() || self.core.in_block_mode() || self.slash.is_some() {
             return None;
         }
         if !self.toolbar_focused(window, cx) {
@@ -1632,7 +1656,21 @@ impl Editor {
                     ),
             ))
             .when(on(Tool::Color), |d| d.child(self.color_split("tb-color", matches!(dropdown, Some(Menu::Color)), cx)))
-            .when(items.iter().any(|i| matches!(i.0, Tool::Bold | Tool::Strike | Tool::Italic | Tool::Underline | Tool::Link | Tool::Code | Tool::Equation | Tool::Color)), |d| d.child(sep()))
+            .when(on(Tool::Brush), |d| d.child(
+                // 格式刷: pressed while the brush is in hand; a double click keeps it
+                Toggle::tool("tb-brush")
+                    .editor_icon("paint-roller")
+                    .pressed(self.painter.is_some())
+                    .tip_above(crate::l10n::text("格式刷"), Some(crate::shortcuts::hint("editor::CopyFormat", "⌘ + Control + Shift + C")))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|e, ev: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            e.brush_button(ev.click_count, window, cx);
+                        }),
+                    ),
+            ))
+            .when(items.iter().any(|i| matches!(i.0, Tool::Bold | Tool::Strike | Tool::Italic | Tool::Underline | Tool::Link | Tool::Code | Tool::Equation | Tool::Color | Tool::Brush)), |d| d.child(sep()))
             .child(
                 Button::ghost("tb-more")
                     .sized(ButtonSize::Sm)
@@ -2204,13 +2242,13 @@ mod tests {
         };
         // room for all of it: as it always was
         let (all, none, full) = at(false, 2000.);
-        assert_eq!(all, [Turn, Rule, Align, Rule, Bold, Strike, Italic, Underline, Link, Code, Equation, Color, Rule, Comment, More]);
+        assert_eq!(all, [Turn, Rule, Align, Rule, Bold, Strike, Italic, Underline, Link, Code, Equation, Color, Brush, Rule, Comment, More]);
         assert!(none.is_empty());
         assert_eq!(at(false, full).0, all, "just enough");
-        assert_eq!(at(false, full - 1.).1, [Equation], "one point short: one goes");
+        assert_eq!(at(false, full - 1.).1, [Brush], "one point short: one goes");
         // the narrowest window, the sidebar closed
         let (v, folded, w) = at(false, 480. - 16.);
-        assert_eq!(folded, [Link, Code, Equation], "in the bar's order");
+        assert_eq!(folded, [Link, Code, Equation, Brush], "in the bar's order");
         assert!(w <= 464. && v.contains(&Bold));
         // every width down to the least: it fits, nothing is lost, no rule at an end or beside another
         for md in [false, true] {

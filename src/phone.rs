@@ -356,6 +356,10 @@ pub(crate) fn row_aux(e: &Entry, n: usize) -> String {
     else { crate::ui::format_visit(if e.meta.modified > 0 { e.meta.modified } else { e.meta.created }) }
 }
 
+/// Horizontal padding on a phone's list rows (`row`) and top bar (`bar`), kept equal on both sides.
+pub(crate) const ROW_PAD_X: f32 = 16.;
+pub(crate) const BAR_PAD_X: f32 = crate::sidebar::TOUCH_BUTTON_X;
+
 impl Phone {
     /// A list row carried away: its place an empty row, as on a folder page's list. `aim`: what a
     /// carried card aims at (and flies back to).
@@ -371,10 +375,10 @@ impl Phone {
         let folder = e.meta.folder.is_some() && e.note.is_none();
         let x = self.swiped(&e.id, false);
         // Pulled, the row gives up its right end to the actions, its date or count moving left with it.
-        let face = div().id(SharedString::from(format!("phone-row-{}", e.id))).relative().mr(px(x)).h(px(row_h())).pl(px(16.)).flex().items_center()
+        let face = div().id(SharedString::from(format!("phone-row-{}", e.id))).relative().mr(px(x)).h(px(row_h())).pl(px(ROW_PAD_X)).flex().items_center()
             .bg(if over { Theme::sidebar_drop() } else { Theme::bg_body() }).active(|s| s.bg(Theme::fill_hover()))
             .child(crate::folder_page::entry_icon(e))
-            .child(div().flex_1().min_w_0().h_full().pr(px(12.)).flex().items_center().when(!last, |d| d.border_b_1().border_color(list_line()))
+            .child(div().flex_1().min_w_0().h_full().pr(px(ROW_PAD_X)).flex().items_center().when(!last, |d| d.border_b_1().border_color(list_line()))
                 .child(div().flex_1().min_w_0().text_size(px(text(17.))).line_height(px(text(22.))).text_color(Theme::text()).truncate().child(ui_text(display_title(&e.title))))
                 .when(e.meta.pinned, |d| d.child(icon("pin-filled", 14., Theme::pinned()).ml(px(8.)).flex_none()))
                 .child(div().ml(px(8.)).flex_none().text_size(px(text(13.))).line_height(px(text(18.))).text_color(Theme::text_placeholder()).child(aux))
@@ -447,7 +451,7 @@ pub(crate) fn cards(entries: &[Entry], y: f32, view_h: f32, vw: f32, mut card: i
 /// The bar: `lead` at the left, the title centred once the large one has scrolled
 /// under it (`shown` 0 to 1), `trail` at the right.
 pub(crate) fn bar(lead: AnyElement, title: String, shown: f32, trail: Vec<AnyElement>, vw: f32) -> Div {
-    div().relative().h(px(BAR_H)).flex_none().flex().items_center().pl(px(crate::sidebar::TOUCH_BUTTON_X)).pr(px(crate::ui::header_right_inset()))
+    div().relative().h(px(BAR_H)).flex_none().flex().items_center().pl(px(BAR_PAD_X)).pr(px(BAR_PAD_X))
         .child(div().absolute().top_0().bottom_0().left(px(96.)).w(px(vw - 192.)).flex().items_center().justify_center().opacity(shown)
             .child(div().truncate().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::text()).child(ui_text(title))))
         .child(lead).child(div().flex_1()).children(trail)
@@ -510,7 +514,7 @@ impl Phone {
         Some(deferred(anchored().position(point(px(0.), px(0.))).child(
             div().id("phone-held").relative().w(vp.width).h(vp.height).pt(px(top + 16.)).pb(px(bottom + 16.)).px(px(16.)).flex().flex_col().justify_center().gap(px(12.)).opacity(ease(t))
                 .child(div().id("phone-held-scrim").absolute().inset_0().bg(black().opacity(0.28)).occlude().on_mouse_down(MouseButton::Left, shut))
-                .children(follow).child(preview).child(menu))).with_priority(2).into_any_element())
+                .children(follow).child(preview).child(menu))).with_priority(crate::design::layer::MENU).into_any_element())
     }
 }
 

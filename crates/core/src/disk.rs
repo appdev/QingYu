@@ -64,12 +64,6 @@ pub(crate) fn write_atomic_with(path: &std::path::Path, bytes: &[u8], sync_dir: 
     write_atomic_fill(path, sync_dir, flush, &mut |f| f.write_all(bytes))
 }
 
-/// [`write_atomic`] of contents that come in pieces (a large download, chunk by
-/// chunk): `fill` writes them into the temporary file, so they are never all in memory.
-pub(crate) fn write_atomic_stream(path: &std::path::Path, fill: &mut dyn FnMut(&mut dyn Write) -> std::io::Result<()>) -> Result<()> {
-    write_atomic_fill(path, true, Flush::Full, fill)
-}
-
 fn write_atomic_fill(path: &std::path::Path, sync_dir: bool, flush: Flush, fill: &mut dyn FnMut(&mut dyn Write) -> std::io::Result<()>) -> Result<()> {
     if held(path) { return Err(not_written(path)) }
     let mut tmp = path.as_os_str().to_owned();

@@ -1,23 +1,69 @@
 //! The two-second library poll. Keep one stamp per visited directory or ignore file,
 //! including empty directories that might gain their first note.
-use super::layout;
+use super::{layout, meta};
+use crate::vfs::{self, KindExt};
 use std::{hash::{Hash, Hasher}, path::{Path, PathBuf}};
 
 pub(super) fn directory(root: &Path) -> PathBuf {
     if crate::library_paths::flat_at(root) { root.join("docs") } else { root.to_path_buf() }
 }
 
-pub(super) fn read(dir: &Path, observe: &mut impl FnMut(&Path)) -> (u64, bool) {
-    let found = layout::scan_observing(dir, &mut |_, _, _, _| true, observe);
+type Digests = std::collections::HashMap<PathBuf, (meta::Seen, u64)>;
+
+fn shared(root: &Path, rel: &str, observe: &mut impl FnMut(&Path), old: &Digests, next: &mut Digests) -> std::io::Result<()> {
+    let dir = root.join(rel);
+    observe(&dir);
+    let entries = match vfs::read_dir(&dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        other => other?,
+    };
+    for e in entries {
+        let e = e?;
+        let Some(name) = e.file_name().to_str().map(str::to_owned) else { continue };
+        let child = format!("{rel}/{name}");
+        let ty = e.file_type()?;
+        if ty.fs_is_dir() && !name.ends_with(".tmp") {
+            shared(root, &child, observe, old, next)?;
+        } else if ty.fs_is_file() && crate::library_paths::shared_state(&child) {
+            let p = e.path();
+            observe(&p);
+            let Some(seen) = meta::seen_now(&p) else { continue };
+            // Retain a stable digest across the racy → settled transition. Never download a placeholder.
+            let hash = match old.get(&p) {
+                Some((last, hash)) if !cfg!(target_family = "wasm") && seen.stat == last.stat && last.contents.is_none() => *hash,
+                _ if cfg!(all(not(unix), not(target_family = "wasm"))) => seen.stat.written,
+                _ if seen.stat.dataless => seen.stat.written,
+                _ => seen.contents.unwrap_or_else(|| meta::contents(&p)),
+            };
+            next.insert(p, (seen, hash));
+        }
+    }
+    Ok(())
+}
+
+fn read(root: &Path, observe: &mut impl FnMut(&Path), cache: &mut Digests) -> (u64, bool) {
+    let found = layout::scan_observing(&directory(root), &mut |_, _, _, _| true, observe);
     let mut h = std::collections::hash_map::DefaultHasher::new();
     // a folder of pictures shows by its pictures (`Store::list_with`)
     (found.dirs, found.docs, found.pending, found.pictured).hash(&mut h);
-    (h.finish(), !found.partial)
+    let mut next = Digests::default();
+    let mut complete = !found.partial;
+    for dir in [".quiet/meta", ".quiet/comments", ".quiet/trash", ".quiet/themes"] {
+        complete &= shared(root, dir, observe, cache, &mut next).is_ok();
+    }
+    let mut files: Vec<_> = next.iter().map(|(p, (_, hash))| (p, hash)).collect();
+    files.sort_unstable();
+    files.hash(&mut h);
+    *cache = next;
+    (h.finish(), complete)
 }
+
+pub(super) fn shape_at(root: &Path) -> u64 { read(root, &mut |_| {}, &mut Digests::default()).0 }
 
 /// Reuse the last shape while all filesystem inputs to its scan are unchanged.
 #[derive(Default)]
 pub struct FolderShape {
+    cache: Digests,
     #[cfg(unix)]
     snapshot: Option<Snapshot>,
 }
@@ -56,10 +102,10 @@ impl FolderShape {
         let mut inputs = vec![];
         let mut valid = true;
         let since = std::time::Instant::now();
-        let (hash, complete) = read(&dir, &mut |p| match stamp(p) {
+        let (hash, complete) = read(root, &mut |p| match stamp(p) {
             Ok(s) => inputs.push((p.to_owned(), s)),
             Err(_) => valid = false,
-        });
+        }, &mut self.cache);
         // As git's racy clean: a stamp from the last couple of seconds can still be shared by the next
         // edit (Linux stamps by clock tick), so a scan that saw one is not reused, only redone.
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
@@ -69,5 +115,5 @@ impl FolderShape {
     }
 
     #[cfg(not(unix))]
-    pub fn poll(&mut self, root: &Path) -> u64 { super::Store::shape_at(root) }
+    pub fn poll(&mut self, root: &Path) -> u64 { read(root, &mut |_| {}, &mut self.cache).0 }
 }

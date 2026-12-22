@@ -474,21 +474,28 @@ fn pictures_from_outside_are_copied_in_at_commit() {
     let md = format!("![a chart]({})", png.display());
     // A dry run copies nothing; a script may not reach outside the library.
     ok(&lib, &["insert", "Plan", "--md", &md, "--dry-run"]);
-    let assets = fdl_core::api::library::library_paths::assets_in(&lib);
-    let count = || std::fs::read_dir(&assets).map(|d| d.count()).unwrap_or(0);
-    assert_eq!(count(), 0);
+    // (beside the document, in its own folder: 图片存放位置 › 跟随文档)
+    let count = |dir: &str| std::fs::read_dir(lib.join(dir)).map(|d| d.filter(|e| e.as_ref().is_ok_and(|e| e.path().is_file())).count()).unwrap_or(0);
+    assert_eq!(count("Plan.assets") + count(".assets"), 0);
     let o = script(&lib, &format!("lib.doc('Plan').append({md:?})"), &[]);
     assert!(String::from_utf8_lossy(&o.stderr).starts_with("error[sandbox]"));
     let out = ok(&lib, &["insert", "Plan", "--md", &md]);
-    assert!(out.contains("copied picture .assets/"), "{out}");
-    assert_eq!(count(), 1);
+    assert!(out.contains("copied picture Plan.assets/"), "{out}");
+    assert_eq!((count("Plan.assets"), count(".assets")), (1, 0));
     let xml = std::fs::read_to_string(lib.join("Plan.xml")).unwrap();
     assert!(!xml.contains(src.to_str().unwrap()), "the document points at the copy, not the original");
+    assert!(xml.contains("src=\"Plan.assets/"), "{xml}");
     // Imported Markdown brings its pictures along.
     std::fs::write(src.join("note.md"), "# Note\n\n![](chart.png)\n").unwrap();
     ok(&lib, &["import", src.join("note.md").to_str().unwrap()]);
-    assert_eq!(count(), 2);
-    assert!(!std::fs::read_to_string(lib.join("note.md")).unwrap().contains(src.to_str().unwrap()));
+    assert_eq!((count("note.assets"), count(".assets")), (1, 0));
+    let note = std::fs::read_to_string(lib.join("note.md")).unwrap();
+    assert!(!note.contains(src.to_str().unwrap()) && note.contains("](note.assets/"), "{note}");
+    // 图片存放位置 › 顶层文件夹: the folder's .assets, as before.
+    ok(&lib, &["settings", "--pictures", "top"]);
+    assert!(ok(&lib, &["settings"]).contains("pictures in its .assets"));
+    ok(&lib, &["insert", "Plan", "--md", &md]);
+    assert_eq!((count("Plan.assets"), count(".assets")), (1, 1));
 }
 
 #[test]
@@ -638,14 +645,7 @@ fn finished_days_are_sent_and_forgotten() {
     assert!(left["days"].get("2020-01-01").is_none() && left["days"].get("2999-01-01").is_some());
 }
 
-/// Two top-level folders, as the app keeps them: folders `Work` and `Personal` and a
-/// `folders.json` of their own (`QUIET_MD_FOLDERS`, so this computer's list is untouched).
-fn two_folders(work: &[(&str, &str)], personal: &[(&str, &str)]) -> (PathBuf, PathBuf, PathBuf, TestDir) {
-    let (mut dirs, file, base) = top_folders(&[("Work", work), ("Personal", personal)]);
-    (dirs.remove(0), dirs.remove(0), file, base)
-}
-
-/// Top-level folders named and filled as given, in that order, their `folders.json`, and the folder holding them.
+/// Workspace folders named and filled as given, their `folders.json`, and the folder holding them.
 fn top_folders(list: &[(&str, &[(&str, &str)])]) -> (Vec<PathBuf>, PathBuf, TestDir) {
     let base = TestDir::new("quiet-cli-folders");
     let mut dirs = vec![];
@@ -664,14 +664,14 @@ fn top_folders(list: &[(&str, &[(&str, &str)])]) -> (Vec<PathBuf>, PathBuf, Test
     (dirs, file, base)
 }
 
-/// `quiet` on the top-level folders in `file`, as it runs beside the app (no --library).
+/// `qingyu` on the workspace in `file`, as it runs beside the app (no --library).
 fn folders_run(file: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_qingyu")).env("QUIET_NO_TELEMETRY", "1").env_remove("QUIET_MD_HOME").env("QUIET_MD_FOLDERS", file).args(args).output().unwrap()
 }
 
 fn folders_ok(file: &Path, args: &[&str]) -> String {
     let o = folders_run(file, args);
-    assert!(o.status.success(), "quiet {args:?} failed: {}", String::from_utf8_lossy(&o.stderr));
+    assert!(o.status.success(), "qingyu {args:?} failed: {}", String::from_utf8_lossy(&o.stderr));
     String::from_utf8(o.stdout).unwrap()
 }
 
@@ -682,215 +682,111 @@ fn folders_json(file: &Path, args: &[&str]) -> serde_json::Value {
 }
 
 #[test]
-fn paths_start_at_the_top_folders() {
-    let (work, personal, file, _base) = two_folders(&[("Plan", PLAN), ("Budget", "Rent and food.")], &[("Plan", "# Garden\nPlant the tomatoes."), ("Recipes", "Bread: flour, water, salt.")]);
-    // `ls` alone: the top-level folders; their paths are where every path starts.
+fn paths_start_at_the_workspace_folder() {
+    let (dirs, file, _base) = top_folders(&[("Work", &[("Plan", PLAN), ("Budget", "Rent and food.")])]);
+    let work = &dirs[0];
     let tops = folders_json(&file, &["ls"]);
     let names: Vec<&str> = tops.as_array().unwrap().iter().map(|e| e["path"].as_str().unwrap()).collect();
-    assert_eq!(names, ["Work", "Personal"]);
+    assert_eq!(names, ["Work"]);
     assert!(tops.as_array().unwrap().iter().all(|e| e["top"] == true && e["documents"] == 2));
     let all = folders_json(&file, &["ls", "-r"]);
     let docs: Vec<&str> = all.as_array().unwrap().iter().filter(|e| e["kind"] != "folder").map(|e| e["path"].as_str().unwrap()).collect();
-    assert_eq!(docs, ["Personal/Plan.xml", "Personal/Recipes.xml", "Work/Budget.xml", "Work/Plan.xml"]);
+    assert_eq!(docs, ["Work/Budget.xml", "Work/Plan.xml"]);
     assert!(folders_ok(&file, &["ls", "Work"]).contains("Work/Budget.xml"));
-    let found = folders_json(&file, &["find", "flour"]);
-    assert_eq!((found["total"].as_u64(), found["results"][0]["path"].as_str()), (Some(1), Some("Personal/Recipes.xml")));
-    // The same title in both: ambiguous, each by its full path; the path says which.
-    let o = folders_run(&file, &["read", "Plan"]);
-    assert_eq!(o.status.code(), Some(3));
-    let err = String::from_utf8_lossy(&o.stderr);
-    assert!(err.contains("error[ambiguous]") && err.contains("Work/Plan.xml") && err.contains("Personal/Plan.xml") && err.contains("full path"), "{err}");
-    assert!(folders_ok(&file, &["read", "personal/Plan"]).contains("Plant the tomatoes"), "the folder's name in any case");
+    let found = folders_json(&file, &["find", "Rent"]);
+    assert_eq!((found["total"].as_u64(), found["results"][0]["path"].as_str()), (Some(1), Some("Work/Budget.xml")));
+    assert!(folders_ok(&file, &["read", "work/Plan"]).contains("Ship the CLI"), "the folder's name in any case");
     assert!(folders_ok(&file, &["read", "Work/Plan.xml"]).contains("Ship the CLI"));
     assert!(folders_ok(&file, &["read", work.join("Plan.xml").to_str().unwrap()]).contains("Ship the CLI"), "a path on disk");
     assert!(folders_ok(&file, &["read", "Budget"]).contains("Rent"), "a title only one document has needs no folder");
-    // By id, in whichever top-level folder it is; edits land in that folder's file.
-    let id = all.as_array().unwrap().iter().find(|e| e["path"] == "Personal/Plan.xml").unwrap()["id"].as_str().unwrap().to_string();
-    folders_ok(&file, &["insert", &id, "--md", "Water daily."]);
-    assert!(std::fs::read_to_string(personal.join("Plan.xml")).unwrap().contains("Water daily."));
-    assert!(!std::fs::read_to_string(work.join("Plan.xml")).unwrap().contains("Water daily."));
-    // A top-level folder lists what is in it; a name no folder has is not_found.
+    let id = all.as_array().unwrap().iter().find(|e| e["path"] == "Work/Plan.xml").unwrap()["id"].as_str().unwrap().to_string();
+    folders_ok(&file, &["insert", &id, "--md", "Ship today."]);
+    assert!(std::fs::read_to_string(work.join("Plan.xml")).unwrap().contains("Ship today."));
     let only = folders_json(&file, &["ls", "Work"]);
     assert!(only.as_array().unwrap().iter().all(|e| e["path"].as_str().unwrap().starts_with("Work/")) && only.as_array().unwrap().len() == 2);
     let o = folders_run(&file, &["ls", "Attic"]);
     assert!(String::from_utf8_lossy(&o.stderr).contains("error[not_found]"));
     // --library: that folder on its own, paths starting in it.
-    let lib = ok(&personal, &["ls"]);
-    assert!(lib.contains("Recipes.xml") && !lib.contains("Personal/") && !lib.contains("Budget"), "{lib}");
+    let lib = ok(work, &["ls"]);
+    assert!(lib.contains("Budget.xml") && !lib.contains("Work/"), "{lib}");
 }
 
 #[test]
-fn two_folders_of_one_name_are_told_apart_by_key() {
-    let base = TestDir::new("quiet-cli-twins");
-    let (a, b) = (base.join("one/笔记"), base.join("two/笔记"));
-    for (dir, title) in [(&a, "甲"), (&b, "乙")] {
-        let mut store = Store::open_at(dir.clone()).unwrap();
-        store.create_from(&Document { title: RichText::plain(title), ..Default::default() }).unwrap();
-    }
-    let file = base.join("folders.json");
-    std::fs::write(&file, serde_json::json!({ "v": 1, "folders": [{ "key": "ka", "path": a }, { "key": "kb", "path": b }] }).to_string()).unwrap();
-    let o = folders_run(&file, &["ls", "笔记"]);
-    let err = String::from_utf8_lossy(&o.stderr);
-    assert!(err.contains("error[ambiguous]") && err.contains(a.to_str().unwrap()) && err.contains("key kb"), "{err}");
-    assert!(folders_ok(&file, &["ls", "kb"]).contains("笔记/乙.xml"));
-    assert_eq!(folders_json(&file, &["read", "ka/甲"])["title"], "甲");
-}
-
-#[test]
-fn new_documents_land_in_one_folder() {
-    let (work, personal, file, _base) = two_folders(&[("Plan", PLAN)], &[("Recipes", "Bread.")]);
-    // Nothing said: the first top-level folder, and the path says so.
+fn new_documents_land_in_workspace_folder() {
+    let (dirs, file, _base) = top_folders(&[("Work", &[("Plan", PLAN)])]);
+    let work = &dirs[0];
     let out = folders_ok(&file, &["new", "Inbox", "--md", "first"]);
     assert!(out.contains("created Work/Inbox.xml"), "{out}");
-    assert!(work.join("Inbox.xml").is_file() && !personal.join("Inbox.xml").exists());
-    assert!(folders_ok(&file, &["new", "Shopping", "--in", "Personal"]).contains("created Personal/Shopping.xml"));
-    assert!(personal.join("Shopping.xml").is_file());
-    // Into a folder: by its full path, or by a name only one folder has.
-    folders_ok(&file, &["mkdir", "Kitchen", "--in", "Personal"]);
-    let out = folders_ok(&file, &["new", "Soup", "--in", "Personal/Kitchen"]);
-    assert!(out.contains("Personal/Kitchen/Soup.xml") && personal.join("Kitchen/Soup.xml").is_file(), "{out}");
-    assert!(folders_ok(&file, &["new", "Stew", "--in", "Kitchen"]).contains("Personal/Kitchen/Stew.xml"));
-    // A folder that is not there is not_found, whichever top-level folder is named.
-    let o = folders_run(&file, &["new", "Pie", "--in", "Work/Kitchen"]);
+    assert!(work.join("Inbox.xml").is_file());
+    folders_ok(&file, &["mkdir", "Kitchen", "--in", "Work"]);
+    let out = folders_ok(&file, &["new", "Soup", "--in", "Work/Kitchen"]);
+    assert!(out.contains("Work/Kitchen/Soup.xml") && work.join("Kitchen/Soup.xml").is_file(), "{out}");
+    assert!(folders_ok(&file, &["new", "Stew", "--in", "Kitchen"]).contains("Work/Kitchen/Stew.xml"));
+    let o = folders_run(&file, &["new", "Pie", "--in", "Work/Missing"]);
     assert!(String::from_utf8_lossy(&o.stderr).contains("error[not_found]"));
-    assert!(!work.join("Kitchen").exists());
     let made = folders_json(&file, &["new", "Notes", "--dry-run"]);
     assert_eq!(made["path"], "Work/Notes.xml");
-    // Not out beside the top-level folders; into another one, the file goes over (as a drag there).
     let o = folders_run(&file, &["mv", "Work/Plan", "/"]);
     assert!(String::from_utf8_lossy(&o.stderr).contains("error[bad_args]"));
     assert!(work.join("Plan.xml").is_file());
-    let out = folders_ok(&file, &["mv", "Work/Plan", "Personal/Kitchen"]);
-    assert!(out.contains("moved across Personal/Kitchen/Plan.xml") && personal.join("Kitchen/Plan.xml").is_file() && !work.join("Plan.xml").exists(), "{out}");
-    // Each top-level folder's own 回收站: trashed in Personal, back in Personal.
-    folders_ok(&file, &["rm", "Personal/Shopping"]);
+    folders_ok(&file, &["rm", "Work/Inbox"]);
     let trash = folders_json(&file, &["trash"]);
-    assert_eq!(trash["items"][0]["folder"], "Personal");
-    folders_ok(&file, &["untrash", "Shopping"]);
-    assert!(personal.join("Shopping.xml").is_file());
+    assert_eq!(trash["items"][0]["folder"], "Work");
+    folders_ok(&file, &["untrash", "Inbox"]);
+    assert!(work.join("Inbox.xml").is_file());
 }
 
 #[test]
-fn a_missing_folder_is_listed_and_the_rest_work() {
-    let (work, personal, file, _base) = two_folders(&[("Plan", PLAN)], &[("Recipes", "Bread.")]);
-    std::fs::remove_dir_all(&work).unwrap();
+fn a_missing_workspace_is_listed_and_empty_fails() {
+    let (dirs, file, _base) = top_folders(&[("Work", &[("Plan", PLAN)])]);
+    std::fs::remove_dir_all(&dirs[0]).unwrap();
     let list_json = folders_json(&file, &["ls"]);
     let list = list_json.as_array().unwrap();
-    assert_eq!(list.len(), 2);
+    assert_eq!(list.len(), 1);
     assert_eq!((list[0]["path"].as_str(), list[0]["available"].as_bool()), (Some("Work"), Some(false)));
     assert!(list[0]["error"].as_str().unwrap().contains("not there"));
-    assert_eq!((list[1]["path"].as_str(), list[1]["documents"].as_u64(), list[1]["default"].as_bool()), (Some("Personal"), Some(1), Some(true)));
-    let text = folders_ok(&file, &["ls"]);
-    assert!(text.contains("unavailable") && text.contains(&personal.display().to_string()), "{text}");
-    assert!(folders_ok(&file, &["read", "Recipes"]).contains("Bread."));
-    // New documents go to the first top-level folder that opens.
-    folders_ok(&file, &["new", "Later"]);
-    assert!(personal.join("Later.xml").is_file() && !work.exists(), "a missing top-level folder is never made anew");
     let o = folders_run(&file, &["ls", "Work"]);
     assert!(String::from_utf8_lossy(&o.stderr).contains("error[unavailable]"));
-    // No top-level folders at all.
+    // No workspace at all.
     std::fs::write(&file, r#"{"v":1,"folders":[]}"#).unwrap();
     let o = folders_run(&file, &["ls"]);
     assert!(String::from_utf8_lossy(&o.stderr).contains("error[no_library]"));
 }
 
+/// `qingyu folders`: the active workspace in `folders.json`, written by `switch_workspace`.
 #[test]
-fn wiki_links_look_in_their_own_folder_first() {
-    let (dirs, file, _base) = top_folders(&[
-        ("Work", &[("Plan", "Ship it."), ("Notes", "Today.")]),
-        ("Personal", &[("Plan", "Plant tomatoes."), ("Garden", "Beds."), ("Recipes", "Bread.")]),
-        ("Attic", &[("Recipes", "Old ones.")]),
-    ]);
-    let links = |doc: &str| -> Vec<String> {
-        folders_json(&file, &["links", doc])["out"].as_array().unwrap().iter().map(|l| l["to"].as_str().unwrap().to_string()).collect()
-    };
-    // The same title here and in another top-level folder: this folder's.
-    folders_ok(&file, &["insert", "Notes", "--md", "See [[Plan]]."]);
-    assert_eq!(links("Notes"), ["Work/Plan.xml"]);
-    // Only in another top-level folder: that one.
-    folders_ok(&file, &["insert", "Work/Notes", "--md", "And [[Garden]]."]);
-    assert_eq!(links("Notes"), ["Work/Plan.xml", "Personal/Garden.xml"]);
-    // A full path names exactly one.
-    folders_ok(&file, &["insert", "Notes", "--md", "Also [[Attic/Recipes]]."]);
-    assert_eq!(links("Notes"), ["Work/Plan.xml", "Personal/Garden.xml", "Attic/Recipes.xml"]);
-    // In two other top-level folders: ambiguous, both by path and id, nothing written.
-    let before = std::fs::read_to_string(dirs[0].join("Notes.xml")).unwrap();
-    let o = folders_run(&file, &["insert", "Notes", "--md", "Bake from [[Recipes]]."]);
-    assert_eq!(o.status.code(), Some(3));
-    let err = String::from_utf8_lossy(&o.stderr);
-    let ids: Vec<String> = folders_json(&file, &["ls", "-r"]).as_array().unwrap().iter().filter(|e| e["path"].as_str().unwrap().ends_with("/Recipes.xml")).map(|e| e["id"].as_str().unwrap().to_string()).collect();
-    assert!(err.contains("error[ambiguous]") && err.contains("Personal/Recipes.xml (id ") && err.contains("Attic/Recipes.xml (id ") && ids.iter().all(|id| err.contains(id.as_str())) && err.contains("[["), "{err}");
-    assert_eq!(std::fs::read_to_string(dirs[0].join("Notes.xml")).unwrap(), before);
-    // An id names a document in any top-level folder.
-    let personal_plan = folders_json(&file, &["ls", "Personal"]).as_array().unwrap().iter().find(|e| e["path"] == "Personal/Plan.xml").unwrap()["id"].as_str().unwrap().to_string();
-    folders_ok(&file, &["insert", "Notes", "--md", &format!("The other [[{personal_plan}]].")]);
-    // Read out and written back, the mentions point where they did: Personal's
-    // Plan by id (`[[Plan]]` would be Work's), Garden by its path.
-    let md = folders_json(&file, &["read", "Work/Notes"])["text"].as_str().unwrap().to_string();
-    assert!(md.contains("[[Plan]]") && md.contains("[[Garden]]") && md.contains(&format!("[[{personal_plan}]]")), "{md}");
-    // A new document's links look in the top-level folder it lands in.
-    folders_ok(&file, &["new", "Copy", "--md", &md]);
-    assert_eq!(links("Copy"), links("Notes"));
-    folders_ok(&file, &["new", "Shelf", "--in", "Attic", "--md", "[[Recipes]] and [[Garden]]"]);
-    assert_eq!(links("Shelf"), ["Attic/Recipes.xml", "Personal/Garden.xml"]);
-    // Several in its own top-level folder: ambiguous as before, even with one elsewhere.
-    for f in ["A", "B"] { folders_ok(&file, &["mkdir", f, "--in", "Attic"]); folders_ok(&file, &["new", "Box", "--in", &format!("Attic/{f}")]); }
-    folders_ok(&file, &["new", "Box", "--in", "Personal"]);
-    let o = folders_run(&file, &["insert", "Shelf", "--md", "[[Box]]"]);
-    let err = String::from_utf8_lossy(&o.stderr);
-    assert!(err.contains("error[ambiguous]") && err.contains("Attic/A/Box.xml") && err.contains("Attic/B/Box.xml") && !err.contains("Personal/Box"), "{err}");
-    // From Work, Box is only elsewhere, in two top-level folders.
-    assert!(String::from_utf8_lossy(&folders_run(&file, &["insert", "Notes", "--md", "[[Box]]"]).stderr).contains("other top-level folders match"));
-}
-
-/// `quiet folders`: the sidebar's list in `folders.json`, written by the same code as the app's
-/// 添加文件夹 / 从侧栏移除, with its checks.
-#[test]
-fn folders_add_list_and_remove() {
+fn folders_switch_and_list() {
     let (_, file, _base) = top_folders(&[("Work", &[("Plan", PLAN)])]);
     let base = file.parent().unwrap().to_path_buf();
     let notes = base.join("Notes");
-    std::fs::create_dir_all(notes.join("sub")).unwrap();
+    std::fs::create_dir_all(&notes).unwrap();
     std::fs::write(notes.join("a.md"), "# A\n").unwrap();
     let list = folders_json(&file, &["folders"]);
     assert_eq!(list["folders"].as_array().unwrap().len(), 1);
     assert_eq!(list["folders"][0]["default"], true);
     // Dry run writes nothing.
-    folders_ok(&file, &["folders", "add", notes.to_str().unwrap(), "--dry-run"]);
+    folders_ok(&file, &["folders", "switch", notes.to_str().unwrap(), "--dry-run"]);
     assert!(!notes.join(".quiet").exists());
-    let added = folders_json(&file, &["folders", "add", notes.to_str().unwrap()]);
-    assert_eq!(added["added"]["name"], "Notes");
+    let switched = folders_json(&file, &["folders", "switch", notes.to_str().unwrap()]);
+    assert_eq!(switched["switched"]["name"], "Notes");
     assert!(notes.join(".quiet").is_dir(), "opened where it is");
     let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-    assert_eq!(written["folders"].as_array().unwrap().len(), 2);
+    assert_eq!(written["folders"].as_array().unwrap().len(), 1);
     assert!(folders_ok(&file, &["ls", "Notes"]).contains("a.md"), "its documents are listed at once");
-    // The app's checks: open already, not there, a disk's top or the home folder (with --dry-run: nothing is written even if it passed).
+    // The app's checks: open already, not there, a disk's top or the home folder.
     let err = |args: &[&str]| { let o = folders_run(&file, args); assert!(!o.status.success(), "{args:?}"); String::from_utf8_lossy(&o.stderr).into_owned() };
-    assert!(err(&["folders", "add", notes.to_str().unwrap()]).starts_with("error[already_open]"));
-    assert!(err(&["folders", "add", base.join("nope").to_str().unwrap()]).starts_with("error[not_found]"));
-    assert!(err(&["folders", "add", "/", "--dry-run"]).starts_with("error[too_broad]"));
-    if let Some(home) = std::env::var_os("HOME") { assert!(err(&["folders", "add", home.to_str().unwrap(), "--dry-run"]).starts_with("error[too_broad]")); }
-    if cfg!(target_os = "macos") { assert!(err(&["folders", "add", "/usr", "--dry-run"]).starts_with("error[too_broad]")); }
-    // Inside an open one, or holding one: added, a view of its own of the same files.
-    let sub = notes.join("sub");
-    std::fs::write(sub.join("b.md"), "# B\n").unwrap();
-    assert_eq!(folders_json(&file, &["folders", "add", sub.to_str().unwrap()])["added"]["name"], "sub");
-    assert!(sub.join(".quiet").is_dir() && folders_ok(&file, &["ls", "sub"]).contains("b.md") && folders_ok(&file, &["ls", "Notes/sub"]).contains("b.md"));
-    assert!(folders_ok(&file, &["folders", "add", base.to_str().unwrap(), "--dry-run", "--force"]).starts_with("would add"));
-    folders_ok(&file, &["folders", "remove", sub.to_str().unwrap()]);
-    // A code project is added like any folder: its Markdown is shown.
-    let code = base.join("code");
-    std::fs::create_dir_all(&code).unwrap();
-    std::fs::write(code.join("Cargo.toml"), "[package]\n").unwrap();
-    folders_ok(&file, &["folders", "add", code.to_str().unwrap()]);
-    // Removed by name, path or key: off the list, every file where it was.
-    folders_ok(&file, &["folders", "remove", "notes"]);
-    folders_ok(&file, &["folders", "rm", code.to_str().unwrap()]);
-    assert!(err(&["folders", "remove", "Notes"]).starts_with("error[not_found]"));
+    assert!(err(&["folders", "switch", notes.to_str().unwrap()]).starts_with("error[already_open]"));
+    assert!(err(&["folders", "switch", base.join("nope").to_str().unwrap()]).starts_with("error[not_found]"));
+    assert!(err(&["folders", "switch", "/", "--dry-run"]).starts_with("error[too_broad]"));
+    if let Some(home) = std::env::var_os("HOME") { assert!(err(&["folders", "switch", home.to_str().unwrap(), "--dry-run"]).starts_with("error[too_broad]")); }
+    if cfg!(target_os = "macos") { assert!(err(&["folders", "switch", "/usr", "--dry-run"]).starts_with("error[too_broad]")); }
+    // Switching back keeps the previous workspace's key.
+    let work = base.join("Work");
+    let back = folders_json(&file, &["folders", "switch", work.to_str().unwrap()]);
+    assert_eq!(back["switched"]["key"], "k0");
     let left = folders_json(&file, &["folders"]);
     assert_eq!(left["folders"].as_array().unwrap().len(), 1);
     assert_eq!(left["folders"][0]["name"], "Work");
-    assert!(notes.join("a.md").is_file() && notes.join(".quiet").is_dir() && code.join("Cargo.toml").is_file());
 }
 
 /// `quiet open`: the link handed to the system names the document, its block (pinned), a
@@ -1003,7 +899,11 @@ fn an_agents_round_is_a_commit_it_can_revert() {
     // The library's own settings (QUIET_MD_HOME): never this computer's.
     let run = |args: &[&str], env: &[(&str, &str)]| {
         let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_qingyu"));
-        c.env("QUIET_NO_TELEMETRY", "1").env("QUIET_MD_HOME", &lib).env_remove("CLAUDECODE").env_remove("CLAUDE_CODE_ENTRYPOINT").env_remove("QUIET_ACTOR").env_remove("CODEX_SANDBOX").env_remove("CODEX_HOME");
+        c.env("QUIET_NO_TELEMETRY", "1").env("QUIET_MD_HOME", &lib)
+            .env_remove("CLAUDECODE").env_remove("CLAUDE_CODE_ENTRYPOINT").env_remove("QUIET_ACTOR")
+            .env_remove("CODEX_SANDBOX").env_remove("CODEX_HOME").env_remove("CODEX_THREAD_ID").env_remove("CODEX_MANAGED_BY_NPM")
+            .env_remove("ANTIGRAVITY_AGENT").env_remove("CURSOR_TRACE_ID").env_remove("CURSOR_AGENT")
+            .env_remove("GEMINI_CLI").env_remove("WINDSURF_SESSION_ID");
         for (k, v) in env { c.env(k, v); }
         let o = c.args(args).output().unwrap();
         assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
@@ -1016,7 +916,7 @@ fn an_agents_round_is_a_commit_it_can_revert() {
     assert!(!lib.join(".git").exists());
     run(&["git", "on"], &[]);
     assert!(lib.join(".git").is_dir());
-    let o = run(&["insert", "Plan", "--end", "--md", "Codex wrote this"], &[("CODEX_SANDBOX", "seatbelt")]);
+    let o = run(&["insert", "Plan", "--end", "--md", "Codex wrote this"], &[("QUIET_ACTOR", "Codex")]);
     assert!(o.contains("recorded in Git"), "{o}");
     let log = js(&["log"]);
     let top = &log.as_array().unwrap()[0];
@@ -1346,4 +1246,35 @@ fn file_links_list_read_and_edit_through() {
     let text = std::fs::read_to_string(out.join("项目 › 子/CLAUDE.md")).unwrap();
     assert!(text.contains("先跑全部测试") && text.contains("推之前跑 check.sh"), "{text}");
     assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+}
+
+/// #793: to-dos in a table's cells are listed by `blocks` (after their table, by its ref and
+/// their cell), and a table read as Markdown and written back with `replace` keeps them.
+#[test]
+fn table_cell_todos_are_listed_and_survive_read_and_replace() {
+    let dir = TestDir::inside("quiet-cli-cell-todos", "lib");
+    let mut store = Store::open_at(dir.to_path_buf()).unwrap();
+    let xml = "<title>Demo</title><checkbox done=\"false\">outside the table</checkbox><table><tr><td>Task</td><td>Who</td></tr>\
+        <tr><td><checkbox done=\"false\">inside the table</checkbox></td><td>Anna</td></tr>\
+        <tr><td><checkbox done=\"true\">done in it</checkbox><p>a note</p></td><td>Bob</td></tr></table>";
+    store.create_from(&fdl_core::api::convert::docxml::parse(xml).unwrap()).unwrap();
+    drop(store);
+    let open = json(&dir, &["blocks", "Demo", "--kind", "todo", "--undone"]);
+    let open = open["blocks"].as_array().unwrap();
+    assert_eq!(open.iter().map(|b| b["text"].as_str().unwrap()).collect::<Vec<_>>(), ["outside the table", "inside the table"]);
+    let table = &open[1];
+    assert!(table["ref"].is_null() && table["id"].is_null() && table["table"].as_str().unwrap().starts_with("#2~"), "{table}");
+    assert_eq!((table["row"].as_u64(), table["col"].as_u64(), table["depth"].as_u64()), (Some(2), Some(1), Some(1)));
+    let text = ok(&dir, &["blocks", "Demo#2", "--kind", "todo"]);
+    assert!(text.contains("todo[ ]  inside the table  (in table #2~") && text.contains("row 2, column 1)") && text.contains("todo[x]  done in it"), "{text}");
+    let js = ok(&dir, &["run", "-e", "return lib.doc('Demo').blocks({ kind: 'todo', done: true }).map(b => b.text).join(',');"]);
+    assert_eq!(js.trim(), "done in it");
+    // read → replace: the cells' to-dos and paragraphs come back as they were.
+    let md = ok(&dir, &["read", "Demo#2"]);
+    assert!(md.contains("| [ ] inside the table | Anna |") && md.contains("| [x] done in it<br>a note | Bob |"), "{md}");
+    let cells = || json(&dir, &["blocks", "Demo"])["blocks"].as_array().unwrap().iter().map(|b| format!("{} {} {} {} {}", b["kind"], b["text"], b["done"], b["row"], b["col"])).collect::<Vec<_>>();
+    let before = cells();
+    assert_eq!(before.len(), 9, "{before:?}");
+    ok(&dir, &["replace", "Demo#2", "--md", &md]);
+    assert_eq!(cells(), before);
 }

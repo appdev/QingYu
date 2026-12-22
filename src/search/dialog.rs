@@ -26,7 +26,6 @@ pub(crate) struct SearchDialog {
     pub(crate) field: Entity<TextField>,
     /// The pages listed, as the window holds them now.
     pub(crate) entries: Entries,
-    store: crate::shared_store::SharedStore,
     pub(crate) sel: Option<usize>,
     menu: Option<(usize, Point<Pixels>)>,
     scroll: ScrollHandle,
@@ -38,7 +37,7 @@ pub(crate) struct SearchDialog {
 impl EventEmitter<SearchAsk> for SearchDialog {}
 
 impl SearchDialog {
-    pub(crate) fn new(field: Entity<TextField>, store: crate::shared_store::SharedStore, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(field: Entity<TextField>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let sub = cx.subscribe_in(&field, window, |this, _, ev: &TextFieldEvent, window, cx| {
             match ev {
                 TextFieldEvent::Changed => {
@@ -64,7 +63,7 @@ impl SearchDialog {
             }
             cx.notify();
         });
-        SearchDialog { field, entries: Entries::default(), store, sel: None, menu: None, scroll: ScrollHandle::new(), cache: Default::default(), scrollbar: Default::default(), _sub: sub }
+        SearchDialog { field, entries: Entries::default(), sel: None, menu: None, scroll: ScrollHandle::new(), cache: Default::default(), scrollbar: Default::default(), _sub: sub }
     }
 
     /// Opened: an empty field, focused, the first row selected, the list at its top.
@@ -179,25 +178,11 @@ impl SearchDialog {
         cx.notify();
     }
 
-    /// The entries the search leaves out: twins of others through a nested top-level folder (one
-    /// row, the active one's: workspaces.md 2.6), and with 搜索范围 at the folder in front (#744)
-    /// whatever another top-level folder holds.
     fn search_mask(&self) -> Vec<bool> {
-        let top = self.store.active_top().unwrap_or_default();
-        let mut mask = self.store.twins(&self.entries, &top);
-        if self.search_options().here && self.search_scopes().is_some() {
-            for (m, e) in mask.iter_mut().zip(&self.entries) { *m |= e.top != top; }
-        }
-        mask
+        vec![false; self.entries.len()]
     }
 
-    /// The top-level folder in front's name, when there are others to leave out (#744).
-    fn search_scopes(&self) -> Option<String> {
-        let tops = self.store.shown_tops();
-        if tops.len() < 2 { return None }
-        let top = self.store.active_top()?;
-        tops.into_iter().find(|t| t.0 == top).map(|t| t.1)
-    }
+    fn search_scopes(&self) -> Option<String> { None }
 
     /// [`Self::search_results`] as indices into `entries`.
     fn search_rows(&self, q: &str) -> Vec<usize> {
@@ -594,7 +579,7 @@ impl SearchDialog {
                 .child(modal)
                 .children(menu),
         )
-        .with_priority(3)
+        .with_priority(crate::design::layer::DIALOG)
         .into_any_element()
     }
 
@@ -654,6 +639,6 @@ impl SearchDialog {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(div().flex_none().px(px(16.)).py(px(8.)).flex().items_center().child(field).child(cancel))
             .child(list);
-        deferred(anchored().position(point(px(0.), px(0.))).child(page)).with_priority(3).into_any_element()
+        deferred(anchored().position(point(px(0.), px(0.))).child(page)).with_priority(crate::design::layer::DIALOG).into_any_element()
     }
 }

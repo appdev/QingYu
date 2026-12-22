@@ -61,6 +61,7 @@ impl Workspace {
                 anim
             });
         });
+        self.batch.update(cx, |b, _| b.tree_focus = false);
         self.row_menu = None;
         self.shut_create_menu(cx);
         self.doc_menu = false;
@@ -129,11 +130,10 @@ impl Workspace {
     /// The folder shown when no page is picked (`View::Default`): the documents folder, else the first top-level folder.
     /// iOS: the top-level folder the window opens on (there is no page above them): the one read in
     /// last, else the first that syncs, else the default folder (`default_folder`).
-    pub(crate) fn start_top(&self, cx: &App) -> Option<String> {
+    pub(crate) fn start_top(&self, _cx: &App) -> Option<String> {
         let tops = self.store.shown_tops();
-        let synced = |k: &str| cx.try_global::<crate::cloud::Cloud>().is_some_and(|_| crate::cloud::Cloud::folder(k, cx).is_some());
         let last = self.entries.iter().filter(|e| e.meta.opened > 0 && tops.iter().any(|t| t.0 == e.top)).max_by_key(|e| e.meta.opened).map(|e| e.top.clone());
-        last.or_else(|| tops.iter().find(|t| synced(&t.0)).map(|t| t.0.clone())).map(|k| crate::shared_store::top_row(&k)).or_else(|| self.default_folder())
+        last.map(|k| crate::shared_store::top_row(&k)).or_else(|| self.default_folder())
     }
 
     pub(crate) fn default_folder(&self) -> Option<String> {
@@ -166,13 +166,7 @@ impl Workspace {
         // not a band between, where a scrolling row was cut off 8 under the header
         // a phone's 批量管理 keeps the cards its page had (`shows_grid`)
         let grid = if self.phone(window) { self.shows_grid(window, cx) } else { view == Some(crate::masonry::PageView::Grid) } && !children.is_empty();
-        let body = if children.is_empty() && self.first_downloading(&id, cx) {
-            // its folder still coming down (a first download): the grid's skeleton cards, not 还是空的
-            let avail = (self.pane_w(window) - 48.).max(1.);
-            let n = (((avail + 16.) / (200. + 16.)).floor() as usize).clamp(1, 6);
-            let col_w = (avail - 16. * (n - 1) as f32) / n as f32;
-            div().pt(px(crate::design::HEADER_H + 8.)).px(px(24.)).child(self.skeleton_cards(n * 2, 0, n, col_w, col_w * 6. / 5., 16., window)).into_any_element()
-        } else if children.is_empty() {
+        let body = if children.is_empty() {
             crate::trash::empty_state("illus/empty-list.svg", tr("这个文件夹还是空的", "This folder is empty")).pt(px(crate::design::HEADER_H)).into_any_element()
         } else {
             let items = if grid { self.render_page_grid(&children, window, cx) } else { self.render_page_list(&children, cx) };
@@ -204,7 +198,7 @@ impl Workspace {
         let (ws, id) = (cx.entity().downgrade(), m.id.clone());
         let to: crate::folders::row_menu::OnRow = Rc::new(move |a, window, cx| { let _ = ws.update(cx, |w, cx| w.folder_row_act(&id, a, window, cx)); });
         let menu = folder_menu(info, sort, copy, lock, self.sort_sub_shut(sub.clone(), cx), &to);
-        let mut out = vec![deferred(anchored().anchor(m.corner).position(m.pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu)).with_priority(2).into_any_element()];
+        let mut out = vec![deferred(anchored().anchor(m.corner).position(m.pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu)).with_priority(crate::design::layer::MENU).into_any_element()];
         out.extend(self.folder_sort_sub(&m.id, m.sub, sub, cx));
         out
     }
@@ -215,7 +209,7 @@ impl Workspace {
         let id = id.to_string();
         match a {
             RowAct::Close => { self.row_menu = None; cx.notify(); }
-            RowAct::Batch => { self.row_menu = None; self.batch.update(cx, |b, _| (b.ids, b.top) = (Some(vec![]), None)); self.folder_page.update(cx, |p, _| p.view_menu = false); cx.notify(); }
+            RowAct::Batch => { window.focus(&self.focus, cx); self.batch.update(cx, |b, _| b.tree_focus = false); self.row_menu = None; self.batch.update(cx, |b, _| (b.ids, b.top) = (Some(Default::default()), None)); self.folder_page.update(cx, |p, _| p.view_menu = false); cx.notify(); }
             RowAct::NewDoc => { self.row_menu = None; self.new_child(&id, window, cx); }
             RowAct::NewFolder => { self.row_menu = None; self.new_folder(Some(id), window, cx); }
             RowAct::Open(OpenIn::Window) => { self.open_in(&id, OpenIn::Window, window, cx); }
@@ -228,7 +222,7 @@ impl Workspace {
             RowAct::Reveal(dir) => { self.row_menu = None; cx.reveal_path(&dir); cx.notify(); }
             RowAct::Zip(dir) => { self.row_menu = None; cx.notify(); crate::folder_zip::export(&self.store, dir, window, cx) }
             RowAct::Pin => self.toggle_pin(&id, cx),
-            RowAct::Delete => self.ask_delete(&id, cx),
+            RowAct::Delete => self.ask_delete(&id, window, cx),
         }
     }
 }
@@ -265,7 +259,7 @@ impl Workspace {
                     match &target { Some(t) => { w.open(t, window, cx); } None => w.show_view(View::Default, cx) }
                     cx.notify();
                 }))));
-        Some(deferred(anchored().anchor(corner).position(pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu)).with_priority(3).into_any_element())
+        Some(deferred(anchored().anchor(corner).position(pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu)).with_priority(crate::design::layer::DIALOG).into_any_element())
     }
 
     /// Where a path's top-level folder crumb goes: its own page when it has one, else the default page.

@@ -407,9 +407,6 @@ impl Theme {
     pub fn sidebar_field_edge() -> Hsla { ca(craft::B500, 0.6) }
     pub fn sidebar_field_ring() -> Hsla { ca(craft::B500, 0.16) }
     pub fn sidebar_landed() -> Hsla { ca(craft::N1000, 0.07) }
-    /// The fold chevron beside a top-level folder's heading: a caption in the light; dark:
-    /// `sidebar-foreground`, as a 12pt stroke in `muted-foreground` antialiases to about 3:1 on the glass.
-    pub fn sidebar_chevron() -> Hsla { if dark() { fg_dark(neutral::N50) } else { Theme::text_caption() } }
     /// Section headers on the sidebar; dark: `sidebar-foreground`.
     pub fn sidebar_section() -> Hsla { if dark() { fg_dark(neutral::N50) } else { c(0x333739) } }
     /// Normal monochrome icons: #191919 measured from the supplied Claude Code screenshot; dark:
@@ -600,7 +597,9 @@ pub const SIDEBAR_MIN_CONTENT: f32 = 540.0;
 // (app.quiet.md) fills the browser tab and has none, so its controls sit at the left as on Windows.
 /// Whether the window has traffic lights at its top left (macOS, and the web demo's drawn ones).
 pub fn traffic_lights() -> bool { cfg!(target_os = "macos") || (cfg!(target_family = "wasm") && !crate::platform::web_client() && !crate::platform::embedded()) }
-pub fn traffic_lights_w() -> f32 { if traffic_lights() { 92.0 } else { 12.0 } }
+/// Full screen hides them (they come down with the menu bar, over the app): the controls
+/// beside them move to the window's left padding, as on Windows.
+pub fn traffic_lights_w() -> f32 { if traffic_lights() && !fullscreen() { 92.0 } else { 12.0 } }
 
 pub use fdl_html::theme::{BlockMetrics, TITLE};
 

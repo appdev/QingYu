@@ -45,15 +45,6 @@ impl Workspace {
         self.purge_trash(ids, success, None, cx);
     }
 
-    /// 管理空间's 清空回收站 for one top-level folder (`key`); then 检查未使用资源 there, since the
-    /// pictures only those pages used are unused now.
-    pub(crate) fn empty_trash_of(&mut self, key: &str, cx: &mut Context<Self>) {
-        let ids: Vec<String> = self.trash.iter().filter(|t| self.store.trash_top(&t.id).as_deref() == Some(key)).map(|t| t.id.clone()).collect();
-        let root = self.store.top_keys_dirs().into_iter().find(|(k, _)| k == key).map(|(_, d)| d);
-        if ids.is_empty() { if let Some(r) = root { self.check_unused(r, cx) } return }
-        self.purge_trash(ids, crate::l10n::text("已清空回收站"), root, cx);
-    }
-
     /// `then`: a top-level folder to check for unused assets once the pages are gone.
     fn purge_trash(&mut self, ids: Vec<String>, success: &'static str, then: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
         if self.store.file_task_busy() || self.file_history.busy || ids.is_empty() { return; }
@@ -138,7 +129,7 @@ impl Workspace {
     /// 保存本机历史版本 on or off, in every top-level folder; the history drawers follow.
     pub(crate) fn set_keeps_history(&mut self, on: bool, _window: &mut Window, cx: &mut Context<Self>) {
         if let Err(e) = self.store.set_keeps_history(on) { self.show_toast_kind(crate::editor_ui::ToastKind::Error, &e.to_string(), cx); }
-        for handle in cx.windows().into_iter().filter_map(|w| w.downcast::<Workspace>()) { let _ = handle.update(cx, |_, _, cx| cx.notify()); }
+        for handle in crate::app::workspaces(cx).into_iter() { let _ = handle.update(cx, |_, _, cx| cx.notify()); }
         cx.notify();
     }
 

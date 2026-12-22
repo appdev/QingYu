@@ -111,6 +111,9 @@ pub struct Checkpoint {
     /// 保留轻羽原元数据，避免回写时丢字段
     #[serde(default)]
     pub note_metas: BTreeMap<String, NoteMeta>,
+    /// Last completed round's native value and Quiet pin/order clock, independent of partial downloads.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pin_base: BTreeMap<String, (bool, u64)>,
     #[serde(default)]
     pub folders: BTreeMap<String, FolderMeta>,
     /// 已解析并缓存到 `folders` / `note_metas` 的远端元数据 vpath -> hash，断点续传时跳过重复下载。
@@ -190,6 +193,7 @@ impl Checkpoint {
             note_paths: BTreeMap::new(),
             folder_paths: BTreeMap::new(),
             note_metas: BTreeMap::new(),
+            pin_base: BTreeMap::new(),
             folders: BTreeMap::new(),
             remote_meta_hashes: BTreeMap::new(),
             local_file_cache: BTreeMap::new(),
@@ -336,6 +340,7 @@ fn file_vpath(rel: &str, size: u64) -> Option<String> {
 
 /// 笔记库里除 Markdown 笔记以外、可以同步的文件。
 fn quiet_file(rel: &str) -> bool {
+    if matches!(rel, ".gitignore" | ".obsidian/app.json") { return true }
     let name = rel.rsplit('/').next().unwrap_or(rel).to_lowercase();
     vault_path(rel) && !name.ends_with(".md") && !sqlite_temp(&name) && name != "s3-connection.json"
 }
@@ -343,13 +348,7 @@ fn quiet_file(rel: &str) -> bool {
 /// `.quiet` 里跟着笔记库走的部分（docs/design/sync.md 1.5）：库格式、各设备的元数据分片和评论、
 /// 文档主题、回收站里的文档。本机状态（`local/`）、历史版本、锁、临时文件和恢复用的副本只留在本机。
 fn meta_file(rel: &str) -> bool {
-    let Some(rest) = rel.strip_prefix(".quiet/") else { return false };
-    let name = rest.rsplit('/').next().unwrap_or(rest);
-    crate::remote::safe_path(rel)
-        && !name.starts_with('.')
-        && ![".bak", ".single", ".lock", ".tmp"].iter().any(|s| name.ends_with(s))
-        && !name.contains(".corrupt-")
-        && (rest == "format.json" || ["meta/", "comments/", "themes/", "trash/"].iter().any(|p| rest.starts_with(p)))
+    rel.starts_with(".quiet/") && crate::remote::safe_path(rel) && crate::library_files::synced(rel)
 }
 
 /// 返回 `.quiet/meta/<dev>/...`、`.quiet/meta/<dev>.json` 或 `.quiet/comments/<dev>/...` 所属的设备 ID。
@@ -573,7 +572,10 @@ fn keep_times(path: &Path, modified_ms: f64, created_ms: Option<f64>) {
     if let Some(c) = created_ms.filter(|c| *c > 1.0) { use std::os::windows::fs::FileTimesExt; times = times.set_created(at(c.min(modified_ms))); }
     #[cfg(not(any(target_os = "macos", windows)))]
     let _ = created_ms;
+    let locked = crate::vfs::lock_flag(path);
+    if locked && crate::vfs::set_lock_flag(path, false).is_err() { return }
     let _ = fs::File::options().write(true).open(path).and_then(|f| f.set_times(times));
+    if locked { let _ = crate::vfs::set_lock_flag(path, true); }
 }
 
 /// 本机文件的时间：内容和上次同步的一样、时间却更晚，是以前下载时没保留时间，改回基线记的那个。
@@ -722,6 +724,12 @@ fn walk_local_dir(
             .ok()
             .map(|p| p.to_string_lossy().replace('\\', "/"))
             .unwrap_or_default();
+        if matches!(rel.as_str(), ".gitignore" | ".obsidian") {
+            let file = if rel == ".obsidian" { ".obsidian/app.json" } else { ".gitignore" };
+            if !entry.file_type().map_err(|e| e.to_string())?.is_symlink()
+                && fs::symlink_metadata(root.join(file)).is_ok_and(|m| m.is_file()) { asset_files.push(file.into()); }
+            continue
+        }
         if name.starts_with('.') && !matches!(name.as_str(), ".assets" | ".attachments") { continue }
         let ty = entry.file_type().map_err(|e| format!("读取文件类型失败：{e}"))?;
         if ty.is_symlink() {
@@ -793,7 +801,7 @@ fn walk_meta(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<(), Strin
         let ty = entry.file_type().map_err(|e| format!("读取文件类型失败：{e}"))?;
         let Ok(rel) = entry.path().strip_prefix(root).map(|p| p.to_string_lossy().replace('\\', "/")) else { continue };
         if ty.is_dir() {
-            if !matches!(rel.as_str(), ".quiet/local" | ".quiet/history" | ".quiet/history-trash") { walk_meta(root, &entry.path(), out)?; }
+            if !crate::library_files::skipped_dir(&rel) { walk_meta(root, &entry.path(), out)?; }
         } else if ty.is_file() && meta_file(&rel) {
             out.push(rel);
         }
@@ -808,7 +816,17 @@ fn scan_local(root: &Path, cp: &mut Checkpoint, remote: Option<&Head>) -> Result
     let mut dirs = Vec::new();
     let mut skipped_non_md = 0usize;
     walk_local_dir(root, root, &mut md_files, &mut asset_files, &mut dirs, &mut skipped_non_md)?;
-    walk_meta(root, &root.join(".quiet"), &mut meta_files)?;
+    walk_meta(root, &checked_path(root, ".quiet")?, &mut meta_files)?;
+    checked_path(root, ".quiet/meta")?;
+    let pins = crate::store::note_pins(root);
+    if cp.pin_base.is_empty() && cp.baseline.is_some() {
+        for (id, m) in &cp.note_metas {
+            let pin = m.pinned.unwrap_or(false);
+            let stamp = cp.note_paths.get(id).and_then(|p| pins.get(p)).filter(|p| p.1 == pin).map_or(0, |p| p.2);
+            // A path without a Quiet pin clock has never expressed an unpin.
+            cp.pin_base.insert(id.clone(), (pin && stamp != 0, stamp));
+        }
+    }
     md_files.sort();
     asset_files.sort();
     dirs.sort();
@@ -979,6 +997,9 @@ fn scan_local(root: &Path, cp: &mut Checkpoint, remote: Option<&Head>) -> Result
         meta.title = Some(title_stem);
         meta.filename = Some(fname.to_string());
         meta.trashed = Some(in_trash);
+        if let Some((_, pinned, stamp)) = pins.get(rel) && *stamp != 0 && meta.pinned.unwrap_or(false) != *pinned {
+            meta.pinned = Some(*pinned);
+        }
 
         let note_entry = Entry {
             hash,
@@ -1108,13 +1129,13 @@ fn relocate_remote_note(folder: &Path, cp: &mut Checkpoint, nid: &str) -> Result
     }
     if case_only {
         let tmp = old_path.with_extension(format!("md.rename-{}", uuid::Uuid::new_v4()));
-        fs::rename(&old_path, &tmp).map_err(|e| format!("重命名笔记失败：{e}"))?;
-        if let Err(e) = fs::rename(&tmp, &target_path) {
-            let _ = fs::rename(&tmp, &old_path);
+        crate::vfs::rename(&old_path, &tmp).map_err(|e| format!("重命名笔记失败：{e}"))?;
+        if let Err(e) = crate::vfs::rename(&tmp, &target_path) {
+            let _ = crate::vfs::rename(&tmp, &old_path);
             return Err(format!("重命名笔记失败：{e}"));
         }
     } else {
-        fs::rename(&old_path, &target_path).map_err(|e| format!("重命名笔记失败：{e}"))?;
+        crate::vfs::rename(&old_path, &target_path).map_err(|e| format!("重命名笔记失败：{e}"))?;
     }
     cp.note_paths.insert(nid.to_owned(), target_rel.clone());
     if let Some(stat) = cp.local_file_cache.remove(&old_rel) {
@@ -1473,7 +1494,7 @@ pub fn sync_folder_with_progress<S: ObjectStore + ?Sized>(
     on_progress: impl FnMut(SyncProgress),
 ) -> Result<SyncReport, String> {
     let own = crate::device::device().id;
-    sync_folder_for_device_with_progress(folder, store, key, Some(own.as_str()), false, on_progress)
+    crate::journal::unrecorded(|| sync_folder_for_device_with_progress(folder, store, key, Some(own.as_str()), false, on_progress))
 }
 
 /// 同 [`sync_folder_with_progress`]，当 `retry_missing` 为 `true`（例如用户点「立即同步 / 立即重试」）时跳过退避冷却，立即重试所有此前下载失败的文件。
@@ -1485,7 +1506,7 @@ pub fn sync_folder_with_progress_and_retry<S: ObjectStore + ?Sized>(
     on_progress: impl FnMut(SyncProgress),
 ) -> Result<SyncReport, String> {
     let own = crate::device::device().id;
-    sync_folder_for_device_with_progress(folder, store, key, Some(own.as_str()), retry_missing, on_progress)
+    crate::journal::unrecorded(|| sync_folder_for_device_with_progress(folder, store, key, Some(own.as_str()), retry_missing, on_progress))
 }
 
 #[cfg(test)]
@@ -1537,7 +1558,12 @@ fn sync_folder_for_device_with_progress<S: ObjectStore + ?Sized>(
         let prev_cache = cp.local_file_cache.clone();
         let prev_unresolved = cp.unresolved_conflicts.clone();
         let prev_missing = cp.missing_downloads.clone();
+        let init_pins = cp.pin_base.is_empty() && !cp.note_metas.is_empty();
         let now_s = (now_ms() / 1000.0) as u64;
+        // An old checkpoint may already contain native pins, even on a 304 or after a partial pull.
+        let mut remote_pins: HashMap<_, _> = cp.note_metas.iter()
+            .filter(|(id, m)| m.pinned == Some(true) && cp.pin_base.get(*id).is_none_or(|b| *b == (false, 0)))
+            .map(|(id, _)| (id.clone(), true)).collect();
         let scanned = scan_local(folder, &mut cp, remote_head.as_ref())?;
         let mut local_entries: BTreeMap<String, Entry> = scanned.files.iter().map(|(k, (e, _))| (k.clone(), e.clone())).collect();
         // 太大没传的文件按「没变」处理，免得把别的设备上的那份删掉
@@ -1667,11 +1693,12 @@ fn sync_folder_for_device_with_progress<S: ObjectStore + ?Sized>(
 
         // 304 快路径：远端未变且本地无变更、无冲突，直接结束（仅按周期顺带检查 GC，无变化时不重写 checkpoint）
         if manifest_unchanged
+            && remote_pins.is_empty()
             && diff.local_changes.is_empty()
             && diff.remote_changes.is_empty()
             && diff.conflicts.is_empty()
         {
-            let mut cp_dirty = cp.local_file_cache != prev_cache
+            let mut cp_dirty = init_pins || cp.local_file_cache != prev_cache
                 || cp.unresolved_conflicts != prev_unresolved
                 || cp.missing_downloads != prev_missing;
             if let Some(ref rh) = remote_head {
@@ -1781,7 +1808,12 @@ fn sync_folder_for_device_with_progress<S: ObjectStore + ?Sized>(
             let mut meta_jobs: Vec<(String, String, String, u64)> = Vec::new();
             for (vpath, entry) in &rh.files {
                 let Some(nid) = parse_meta_id(vpath) else { continue };
-                let cached = cp.note_metas.contains_key(&nid) && cp.remote_meta_hashes.get(vpath) == Some(&entry.hash);
+                // A resumed batch may already have the metadata but not the note itself.
+                let cached = cp.remote_meta_hashes.get(vpath) == Some(&entry.hash)
+                    && local_entries.get(vpath).is_none_or(|e| e.hash == entry.hash) && cp.note_metas.contains_key(&nid);
+                if cached && (diff.remote_changes.contains(vpath) || diff.converged.contains(vpath)) && let Some(pin) = cp.note_metas[&nid].pinned {
+                    remote_pins.insert(nid.clone(), pin);
+                }
                 if !cached && (diff.remote_changes.contains(vpath) || !cp.note_metas.contains_key(&nid)) {
                     meta_jobs.push((vpath.clone(), nid, entry.hash.clone(), entry.size));
                 }
@@ -1882,6 +1914,7 @@ fn sync_folder_for_device_with_progress<S: ObjectStore + ?Sized>(
                         .ok_or_else(|| format!("云端缺少笔记元数据对象：{hash}"))?;
                     let nmeta = serde_json::from_slice::<NoteMeta>(bytes)
                         .map_err(|_| format!("远端笔记元数据格式无效：{vpath}"))?;
+                    if let Some(pin) = nmeta.pinned { remote_pins.insert(nid.clone(), pin); }
                     cp.note_metas.insert(nid.clone(), nmeta);
                     cp.remote_meta_hashes.insert(vpath.clone(), hash.clone());
                     if diff.remote_changes.contains(vpath) && relocate_remote_note(folder, &mut cp, nid)? {
@@ -2181,6 +2214,7 @@ fn sync_folder_for_device_with_progress<S: ObjectStore + ?Sized>(
                     continue;
                 }
                 let Ok(meta) = serde_json::from_slice::<NoteMeta>(&merged) else { continue };
+                if let Some(pin) = meta.pinned { remote_pins.insert(nid.clone(), pin); }
                 let bytes = serde_json::to_vec(&meta).map_err(|e| e.to_string())?;
                 cp.note_metas.insert(nid.clone(), meta);
                 relocate_after.push(nid);
@@ -2303,7 +2337,11 @@ fn sync_folder_for_device_with_progress<S: ObjectStore + ?Sized>(
         }
         for dir_rel in &pending_empty_dirs {
             if !dir_rel.is_empty() && vault_path(dir_rel) {
-                fs::create_dir_all(checked_path(folder, dir_rel)?).map_err(|e| e.to_string())?;
+                let target = checked_path(folder, dir_rel)?;
+                if !target.is_dir() {
+                    fs::create_dir_all(target).map_err(|e| e.to_string())?;
+                    report.downloaded += 1;
+                }
             }
         }
         // 不删的话下次扫描会把空目录当成新文件夹，换个 id 又传回去
@@ -2312,6 +2350,22 @@ fn sync_folder_for_device_with_progress<S: ObjectStore + ?Sized>(
         for dir in &gone_dirs {
             report.deleted_local += usize::from(remove_empty_dir(&checked_path(folder, dir)?));
         }
+
+        let updates: Vec<_> = remote_pins.into_iter().filter_map(|(id, pin)| {
+            let (was, stamp) = cp.pin_base.get(&id).copied().unwrap_or_default();
+            if was == pin { return None }
+            let rel = cp.note_paths.get(&id)?;
+            (vault_path(rel) && checked_path(folder, rel).is_ok()).then(|| (rel.clone(), pin, stamp))
+        }).collect();
+        if !updates.is_empty() {
+            checked_path(folder, &format!(".quiet/meta/{}", crate::device::device().id))?;
+            report.downloaded += crate::store::import_pins(folder, &updates).map_err(|e| e.to_string())?;
+        }
+        let pins = crate::store::note_pins(folder);
+        cp.pin_base = cp.note_paths.iter().filter_map(|(id, path)| {
+            let pin = cp.note_metas.get(id)?.pinned.unwrap_or(false);
+            Some((id.clone(), (pin, pins.get(path).map_or(0, |p| p.2))))
+        }).collect();
 
         // 8. 按周期执行保守云端孤儿对象 GC（首次仅初始化时间戳；此后每 24h 清理超过 7 天且不在当前清单的对象）
         if let Some(ref head) = final_head {
@@ -2383,9 +2437,9 @@ fn trash_if_present(root: &Path, rel: &str, batch_ms: u64) -> Result<bool, Strin
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建同步回收站目录失败：{e}"))?;
     }
-    if fs::rename(&src, &dest).is_err() {
+    if crate::vfs::rename(&src, &dest).is_err() {
         fs::copy(&src, &dest).map_err(|e| format!("备份待删除文件失败：{e}"))?;
-        fs::remove_file(&src).map_err(|e| format!("删除轻羽同步文件失败：{e}"))?;
+        crate::vfs::remove_file(&src).map_err(|e| format!("删除轻羽同步文件失败：{e}"))?;
     }
     Ok(true)
 }
@@ -2396,13 +2450,13 @@ fn prune_sync_trash(trash_root: &Path, now_ms: u64) {
         let name = entry.file_name();
         let Some(ts) = name.to_str().and_then(|s| s.parse::<u64>().ok()) else { continue };
         if now_ms.saturating_sub(ts) > SYNC_TRASH_KEEP_MS {
-            let _ = fs::remove_dir_all(entry.path());
+            let _ = crate::vfs::remove_dir_all(entry.path());
         }
     }
 }
 
 fn remove_if_present(path: &Path) -> Result<bool, String> {
-    match fs::remove_file(path) {
+    match crate::vfs::remove_file(path) {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(format!("删除轻羽同步文件失败：{e}")),
@@ -2612,6 +2666,134 @@ mod tests {
     }
 
     #[test]
+    fn empty_folder_alone_wakes_the_receiving_library_once() {
+        let store = MemoryStore::new("empty");
+        let key = SyncKey::from_raw([33; 32]).unwrap();
+        let a = crate::vfs::TestDir::new("empty-a");
+        let b = crate::vfs::TestDir::new("empty-b");
+        fs::create_dir(a.join("empty")).unwrap();
+        sync_folder(&a, &store, &key).unwrap();
+        assert_eq!(sync_folder(&b, &store, &key).unwrap().downloaded, 1);
+        assert!(b.join("empty").is_dir());
+        assert_eq!(sync_folder(&b, &store, &key).unwrap().downloaded, 0);
+    }
+
+    #[test]
+    fn legacy_checkpoint_keeps_native_and_quiet_pins() {
+        let vault = MemoryStore::new("legacy-pins");
+        let key = SyncKey::from_raw([38; 32]).unwrap();
+        let root = crate::vfs::TestDir::new("legacy-pins");
+        for name in ["native.md", "quiet.md"] { fs::write(root.join(name), name).unwrap(); }
+        let mut lib = crate::store::Store::open_top_folder(&root).unwrap();
+        let entries = lib.list();
+        let id = |name| entries.iter().find(|e| e.meta.rel == name).unwrap().id.as_str();
+        lib.update_meta(id("native.md"), |m| m.reading = true).unwrap();
+        fs::write(root.join("unseen.md"), "unseen").unwrap();
+        let pins = crate::store::note_pins(&root);
+        assert_eq!(pins["native.md"].2, 0);
+        assert!(!pins.contains_key("unseen.md"));
+        sync_folder(&root, &vault, &key).unwrap();
+        let mut cp = Checkpoint::load(&root, vault.repository());
+        let (mut head, etag) = read_manifest(&vault, &key).unwrap().unwrap();
+        for (nid, path) in &cp.note_paths {
+            if path == "quiet.md" { continue }
+            let m = cp.note_metas.get_mut(nid).unwrap();
+            m.pinned = Some(true);
+            let bytes = serde_json::to_vec(m).unwrap();
+            let entry = head.files.get_mut(&meta_path(nid)).unwrap();
+            entry.hash = sha256_hex(&bytes);
+            entry.size = bytes.len() as u64;
+            upload_remote_bytes(&vault, &key, &entry.hash, &bytes, false).unwrap();
+        }
+        assert!(publish_manifest(&vault, &key, &head, etag.as_deref()).unwrap());
+        cp.last_manifest_etag = read_manifest(&vault, &key).unwrap().unwrap().1;
+        cp.baseline = Some(head);
+        cp.pin_base.clear();
+        cp.save(&root).unwrap();
+        let r = sync_folder(&root, &vault, &key).unwrap();
+        assert!(!r.published);
+        assert_eq!(r.downloaded, 2);
+        let pins = crate::store::note_pins(&root);
+        assert!(pins["native.md"].1 && pins["unseen.md"].1);
+        lib.set_pinned(id("quiet.md"), true).unwrap();
+        cp.pin_base.clear();
+        cp.save(&root).unwrap();
+        assert!(sync_folder(&root, &vault, &key).unwrap().published);
+        let head = read_manifest(&vault, &key).unwrap().unwrap().0;
+        for nid in cp.note_paths.keys() {
+            let e = &head.files[&meta_path(nid)];
+            let bytes = load_remote_bytes(&vault, &key, &e.hash, None).unwrap().unwrap();
+            assert_eq!(serde_json::from_slice::<NoteMeta>(&bytes).unwrap().pinned, Some(true));
+        }
+    }
+
+    #[test]
+    fn native_pin_round_trip_respects_quiet_order() {
+        let vault = MemoryStore::new("pins");
+        let key = SyncKey::from_raw([39; 32]).unwrap();
+        let a = crate::vfs::TestDir::new("pin-a");
+        let b = crate::vfs::TestDir::new("pin-b");
+        let root = a.path();
+        fs::write(root.join("one.md"), "body").unwrap();
+        let mut lib = crate::store::Store::open_top_folder(root).unwrap();
+        let id = lib.list().into_iter().find(|e| e.meta.rel == "one.md").unwrap().id;
+        lib.set_pin(&id, Some(Some("a0".into()))).unwrap();
+        sync_folder(root, &vault, &key).unwrap();
+        sync_folder(b.path(), &vault, &key).unwrap();
+        assert!(crate::store::note_pins(b.path())["one.md"].1);
+        let cp = Checkpoint::load(root, vault.repository());
+        let nid = cp.note_paths.keys().next().unwrap();
+        assert_eq!(cp.note_metas[nid].pinned, Some(true));
+        let native = |on| {
+            let (mut head, etag) = read_manifest(&vault, &key).unwrap().unwrap();
+            let entry = head.files.get_mut(&meta_path(nid)).unwrap();
+            let mut m = cp.note_metas[nid].clone();
+            m.pinned = Some(on);
+            let bytes = serde_json::to_vec(&m).unwrap();
+            entry.hash = sha256_hex(&bytes);
+            entry.size = bytes.len() as u64;
+            upload_remote_bytes(&vault, &key, &entry.hash, &bytes, false).unwrap();
+            assert!(publish_manifest(&vault, &key, &head, etag.as_deref()).unwrap());
+        };
+        native(false);
+        sync_folder(root, &vault, &key).unwrap();
+        let m = lib.list().remove(0).meta;
+        assert!(!m.pinned && m.pin_order.is_none());
+        sync_folder(root, &vault, &key).unwrap();
+        native(true);
+        sync_folder(root, &vault, &key).unwrap();
+        assert!(lib.list()[0].meta.pinned);
+        sync_folder(root, &vault, &key).unwrap();
+        lib.set_pin(&id, Some(Some("a1".into()))).unwrap();
+        native(false);
+        sync_folder(root, &vault, &key).unwrap();
+        assert_eq!(lib.list()[0].meta.pin_order.as_deref(), Some("a1"));
+        sync_folder(root, &vault, &key).unwrap();
+        assert!(!sync_folder(root, &vault, &key).unwrap().published);
+    }
+
+    #[test]
+    fn locked_note_keeps_times_moves_and_can_be_removed() {
+        let dir = crate::vfs::TestDir::new("locked-sync");
+        let root = dir.path();
+        let p = root.join("one.md");
+        fs::write(&p, "text").unwrap();
+        let mut cp = Checkpoint::fresh(root, "test");
+        scan_local(root, &mut cp, None).unwrap();
+        let id = cp.note_paths.keys().next().unwrap().clone();
+        cp.note_metas.get_mut(&id).unwrap().filename = Some("two.md".into());
+        cp.note_metas.get_mut(&id).unwrap().title = Some("two".into());
+        crate::vfs::set_lock_flag(&p, true).unwrap();
+        let marked = crate::vfs::lock_flag(&p);
+        keep_times(&p, 1_700_000_000_000., None);
+        assert_eq!(file_mtime_ms(&p), 1_700_000_000_000.);
+        assert!(relocate_remote_note(root, &mut cp, &id).unwrap());
+        assert_eq!(crate::vfs::lock_flag(&root.join("two.md")), marked);
+        assert!(trash_if_present(root, "two.md", 1).unwrap());
+        assert!(remove_if_present(&root.join(SYNC_TRASH_DIR).join("1/two.md")).unwrap());
+    }
+
+    #[test]
     fn sync_filters_internal_paths_and_note_like_assets() {
         assert!(vault_path(".assets/image.webp"));
         assert!(!vault_path(".qingyu-server/qingyu-session.json"));
@@ -2626,7 +2808,8 @@ mod tests {
         for rel in [".quiet/format.json", ".quiet/meta/dev/00.json", ".quiet/comments/dev/c.json", ".quiet/trash/a.xml", ".quiet/themes/t.css"] {
             assert!(parse_file_rel(&qy_meta_path(rel)).is_some(), "{rel}");
         }
-        for rel in [".quiet/local/dev/files.json", ".quiet/history/a/1.xml", ".quiet/meta/dev/00.json.bak", ".quiet/settings.json", ".quiet/meta/dev/00.json.ab.tmp"] {
+        for rel in [".quiet/local/dev/files.json", ".quiet/history/a/1.xml", ".quiet/meta/dev/00.json.bak", ".quiet/settings.json", ".quiet/meta/dev/00.json.ab.tmp",
+            ".quiet/meta/dev.tmp/00.json", ".quiet/trash/index.json", ".quiet/trash/index.json.v5"] {
             assert!(parse_file_rel(&qy_meta_path(rel)).is_none(), "{rel}");
         }
     }
@@ -2640,6 +2823,7 @@ mod tests {
         let made = [
             ("文档/计划.xml", &b"<title>t</title>\n<p>x</p>\n"[..]), ("画板/草图.excalidraw", b"{}"),
             ("数据库/任务.sqlite", b"SQLite format 3\0"), ("资料/报告.pdf", b"%PDF"), (".assets/录音.m4a", b"m4a"),
+            (".gitignore", b"ignore"), (".obsidian/app.json", b"{}"),
         ];
         for (rel, bytes) in made {
             fs::create_dir_all(mac.join(rel).parent().unwrap()).unwrap();
@@ -2647,12 +2831,14 @@ mod tests {
         }
         fs::write(mac.join("数据库/任务.sqlite-journal"), "tmp").unwrap();
         fs::write(mac.join("资料/说明.txt"), "txt").unwrap();
+        fs::write(mac.join(".obsidian/other.json"), "private").unwrap();
         let report = sync_folder(&mac, &store, &key).unwrap();
         assert_eq!(report.skipped_non_md, 0);
         // 轻羽认得的附件放 assets/，Quiet 自己的文件放 qingyu/files/
         let (head, _) = read_manifest(&store, &key).unwrap().unwrap();
         for rel in ["资料/报告.pdf", ".assets/录音.m4a"] { assert!(head.files.contains_key(&asset_path(rel)), "{rel}"); }
-        for rel in ["文档/计划.xml", "画板/草图.excalidraw", "数据库/任务.sqlite", "资料/说明.txt"] { assert!(head.files.contains_key(&qy_file_path(rel)), "{rel}"); }
+        for rel in ["文档/计划.xml", "画板/草图.excalidraw", "数据库/任务.sqlite", "资料/说明.txt", ".gitignore", ".obsidian/app.json"] { assert!(head.files.contains_key(&qy_file_path(rel)), "{rel}"); }
+        assert!(!head.files.contains_key(&qy_file_path(".obsidian/other.json")));
         assert!(head.files.keys().all(|k| parse_file_rel(k).is_none_or(|rel| !rel.ends_with("-journal"))));
         sync_folder(&phone, &store, &key).unwrap();
         for (rel, bytes) in made { assert_eq!(fs::read(phone.join(rel)).unwrap(), bytes, "{rel}"); }

@@ -62,6 +62,7 @@ Android device-link scanning uses [ZXing Android Embedded](https://github.com/jo
 | async-signal | 0.2.14 | Apache-2.0 OR MIT |
 | async-task | 4.8.0 | Apache-2.0 OR MIT |
 | async-trait | 0.1.92 | MIT OR Apache-2.0 |
+| atomic | 0.5.3 | Apache-2.0/MIT |
 | atomic-waker | 1.1.2 | Apache-2.0 OR MIT |
 | atspi | 0.29.0 | Apache-2.0 OR MIT |
 | atspi-common | 0.13.0 | Apache-2.0 OR MIT |
@@ -108,6 +109,7 @@ Android device-link scanning uses [ZXing Android Embedded](https://github.com/jo
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 |
 | cfg_aliases | 0.2.2 | MIT |
 | chacha20 | 0.9.1 | Apache-2.0 OR MIT |
+| chacha20 | 0.10.2 | MIT OR Apache-2.0 |
 | chacha20poly1305 | 0.10.1 | Apache-2.0 OR MIT |
 | cipher | 0.4.4 | MIT OR Apache-2.0 |
 | cipher | 0.5.2 | MIT OR Apache-2.0 |
@@ -122,6 +124,7 @@ Android device-link scanning uses [ZXing Android Embedded](https://github.com/jo
 | const-random | 0.1.18 | MIT OR Apache-2.0 |
 | const-random-macro | 0.1.16 | MIT OR Apache-2.0 |
 | convert_case | 0.10.0 | MIT |
+| convert_case | 0.11.0 | MIT |
 | core-foundation | 0.10.0 | MIT OR Apache-2.0 |
 | core-foundation-sys | 0.8.7 | MIT OR Apache-2.0 |
 | core-graphics | 0.24.0 | MIT OR Apache-2.0 |
@@ -190,6 +193,7 @@ Android device-link scanning uses [ZXing Android Embedded](https://github.com/jo
 | filedescriptor | 0.8.3 | MIT |
 | find-msvc-tools | 0.1.15 | MIT OR Apache-2.0 |
 | fixed_decimal | 0.7.3 | Unicode-3.0 |
+| fixedbitset | 0.5.9 | MIT OR Apache-2.0 |
 | flate2 | 1.1.10 | MIT OR Apache-2.0 |
 | float-cmp | 0.9.0 | MIT |
 | float-ord | 0.3.2 | MIT / Apache-2.0 |
@@ -208,6 +212,7 @@ Android device-link scanning uses [ZXing Android Embedded](https://github.com/jo
 | futf | 0.1.5 | MIT / Apache-2.0 |
 | futures | 0.3.34 | MIT OR Apache-2.0 |
 | futures-channel | 0.3.34 | MIT OR Apache-2.0 |
+| futures-concurrency | 7.7.1 | MIT OR Apache-2.0 |
 | futures-core | 0.3.34 | MIT OR Apache-2.0 |
 | futures-executor | 0.3.34 | MIT OR Apache-2.0 |
 | futures-io | 0.3.34 | MIT OR Apache-2.0 |
@@ -344,6 +349,7 @@ Android device-link scanning uses [ZXing Android Embedded](https://github.com/jo
 | lock_api | 0.4.14 | MIT OR Apache-2.0 |
 | log | 0.4.34 | MIT OR Apache-2.0 |
 | loop9 | 0.1.5 | MIT |
+| lopdf | 0.48.0 | MIT |
 | lyon_geom | 1.0.19 | MIT OR Apache-2.0 |
 | lyon_path | 1.0.19 | MIT OR Apache-2.0 |
 | mac | 0.1.1 | MIT/Apache-2.0 |
@@ -459,10 +465,12 @@ Android device-link scanning uses [ZXing Android Embedded](https://github.com/jo
 | pkg-config | 0.3.34 | MIT OR Apache-2.0 |
 | png | 0.18.1 | MIT OR Apache-2.0 |
 | polling | 3.11.0 | Apache-2.0 OR MIT |
+| pollster | 0.2.5 | Apache-2.0/MIT |
 | pollster | 0.4.0 | Apache-2.0/MIT |
 | polycool | 0.4.0 | MIT OR Apache-2.0 |
 | portable-atomic | 1.15.0 | Apache-2.0 OR MIT |
 | portable-atomic-util | 0.2.8 | Apache-2.0 OR MIT |
+| postage | 0.5.0 | MIT |
 | potential_utf | 0.1.6 | Unicode-3.0 |
 | powerfmt | 0.2.1 | MIT OR Apache-2.0 |
 | ppv-lite86 | 0.2.21 | MIT OR Apache-2.0 |
@@ -473,10 +481,14 @@ Android device-link scanning uses [ZXing Android Embedded](https://github.com/jo
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 |
 | profiling | 1.0.18 | MIT OR Apache-2.0 |
 | profiling-procmacros | 1.0.18 | MIT OR Apache-2.0 |
+| proptest | 1.12.0 | MIT OR Apache-2.0 |
+| proptest-macro | 0.6.0 | MIT OR Apache-2.0 |
 | pulp | 0.22.3 | MIT |
 | pulp-wasm-simd-flag | 0.1.1 | MIT |
 | pxfm | 0.1.30 | BSD-3-Clause OR Apache-2.0 |
 | qoi | 0.4.1 | MIT/Apache-2.0 |
+| qrcode | 0.14.1 | MIT OR Apache-2.0 |
+| quick-error | 1.2.3 | MIT/Apache-2.0 |
 | quick-error | 2.0.1 | MIT/Apache-2.0 |
 | quick-xml | 0.37.5 | MIT |
 | quick-xml | 0.41.0 | MIT |
@@ -485,10 +497,13 @@ Android device-link scanning uses [ZXing Android Embedded](https://github.com/jo
 | r-efi | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later |
 | rand | 0.8.8 | MIT OR Apache-2.0 |
 | rand | 0.9.5 | MIT OR Apache-2.0 |
+| rand | 0.10.5 | MIT OR Apache-2.0 |
 | rand_chacha | 0.3.1 | MIT OR Apache-2.0 |
 | rand_chacha | 0.9.0 | MIT OR Apache-2.0 |
 | rand_core | 0.6.4 | MIT OR Apache-2.0 |
 | rand_core | 0.9.5 | MIT OR Apache-2.0 |
+| rand_core | 0.10.1 | MIT OR Apache-2.0 |
+| rand_xorshift | 0.5.0 | MIT OR Apache-2.0 |
 | range-alloc | 0.1.5 | MIT OR Apache-2.0 |
 | rangemap | 1.8.0 | MIT/Apache-2.0 |
 | rapidhash | 4.5.1 | MIT OR Apache-2.0 |
@@ -531,6 +546,7 @@ Android device-link scanning uses [ZXing Android Embedded](https://github.com/jo
 | rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 |
 | rustls-webpki | 0.103.17 | ISC |
 | rustversion | 1.0.23 | MIT OR Apache-2.0 |
+| rusty-fork | 0.3.1 | MIT/Apache-2.0 |
 | ryu | 1.0.23 | Apache-2.0 OR BSL-1.0 |
 | same-file | 1.0.6 | Unlicense/MIT |
 | schemars | 1.2.3 | MIT |
@@ -581,6 +597,7 @@ Android device-link scanning uses [ZXing Android Embedded](https://github.com/jo
 | strict-num | 0.1.1 | MIT |
 | string_cache | 0.8.9 | MIT OR Apache-2.0 |
 | string_cache_codegen | 0.5.4 | MIT OR Apache-2.0 |
+| stringprep | 0.1.5 | MIT/Apache-2.0 |
 | strsim | 0.11.1 | MIT |
 | strum | 0.28.0 | MIT |
 | strum_macros | 0.28.0 | MIT |
@@ -630,6 +647,7 @@ Android device-link scanning uses [ZXing Android Embedded](https://github.com/jo
 | tungstenite | 0.29.0 | MIT OR Apache-2.0 |
 | typenum | 1.20.1 | MIT OR Apache-2.0 |
 | uds_windows | 1.2.1 | MIT |
+| unarray | 0.1.4 | MIT OR Apache-2.0 |
 | unicode-bidi | 0.3.18 | MIT OR Apache-2.0 |
 | unicode-bom | 2.0.3 | Apache-2.0 |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
@@ -656,6 +674,7 @@ Android device-link scanning uses [ZXing Android Embedded](https://github.com/jo
 | version_check | 0.9.5 | MIT/Apache-2.0 |
 | vswhom | 0.1.0 | MIT |
 | vswhom-sys | 0.1.3 | MIT |
+| wait-timeout | 0.2.1 | MIT/Apache-2.0 |
 | waker-fn | 1.2.0 | Apache-2.0 OR MIT |
 | walkdir | 2.5.0 | Unlicense/MIT |
 | wasi | 0.11.1+wasi-snapshot-preview1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
@@ -682,6 +701,7 @@ Android device-link scanning uses [ZXing Android Embedded](https://github.com/jo
 | webview2-com-macros | 0.8.1 | MIT |
 | webview2-com-sys | 0.38.2 | MIT |
 | weezl | 0.1.12 | MIT OR Apache-2.0 |
+| weezl | 0.2.1 | MIT OR Apache-2.0 |
 | wgpu | 31.0.1 | MIT OR Apache-2.0 |
 | wgpu-core | 31.0.1 | MIT OR Apache-2.0 |
 | wgpu-core-deps-apple | 31.0.1 | MIT OR Apache-2.0 |
@@ -895,7 +915,7 @@ Upstream distributes the Excalidraw board fonts as WOFF2 subsets by Unicode rang
 
 | Asset | License |
 |---|---|
-| `assets/editor-icons/` (176 editor and document icons) | 29 icons, the block types (block handle, slash menu, 转换为), the colour pickers' `palette`, 评论's `comment` and the table menu's four insert-row/column glyphs, are Nucleo UI Outline 18 (see the adjacent `LICENSE-nucleo`), under the same commercial Nucleo license as `assets/icons/` and **likewise excluded from the MIT license**; 19 of them are Nucleo icons not used elsewhere, which brings the project to 96 distinct Nucleo icons of the 100 the license allows. 60 are from Lucide (ISC, see the adjacent `LICENSE-lucide`): 54 unchanged, 6 adapted or from an earlier Lucide version. The other 88 were drawn by the project (MIT): `callout`, `divider`, `board` and `doc-table` to the Nucleo-matching rules in docs/ICONS.md, each opening with a comment saying so, the rest to Lucide's 24 px grid and 2 px stroke. Each icon’s source is listed in [docs/ICONS.md](docs/ICONS.md). |
+| `assets/editor-icons/` (177 editor and document icons) | 30 icons, the block types (block handle, slash menu, 转换为), the colour pickers' `palette`, 评论's `comment`, 格式刷's `paint-roller` and the table menu's four insert-row/column glyphs, are Nucleo UI Outline 18 (see the adjacent `LICENSE-nucleo`), under the same commercial Nucleo license as `assets/icons/` and **likewise excluded from the MIT license**; 20 of them are Nucleo icons not used elsewhere, which brings the project to 97 distinct Nucleo icons of the 100 the license allows. 58 are from Lucide (ISC, see the adjacent `LICENSE-lucide`): 52 unchanged, 6 adapted or from an earlier Lucide version. The other 89 were drawn by the project (MIT): `callout`, `divider`, `board` and `doc-table` to the Nucleo-matching rules in docs/ICONS.md, each opening with a comment saying so, the rest to Lucide's 24 px grid and 2 px stroke. Each icon’s source is listed in [docs/ICONS.md](docs/ICONS.md). |
 | `assets/icons/` (86 interface icons, including `doc-md.svg`, which adds MD lettering to a Nucleo icon, and the insert menu’s `whiteboard.svg` from Nucleo UI Essential Outline 18 under the same license) | Nucleo UI Outline / Fill 18; 86 files drawing on 77 distinct Nucleo icons, each listed with its Nucleo name in [docs/ICONS.md](docs/ICONS.md). The project holds a commercial license permitting up to 100 icons in an open-source project. **These icons are excluded from the MIT license.** If you fork the project, verify your own license coverage or replace the icons. You may not extract them to create an icon library or pack. See the [Nucleo license](https://nucleoapp.com/license). |
 | `packaging/ios/Assets.xcassets/shortcut-new.imageset/pen.svg`, `packaging/android/app/src/main/res/drawable/ic_shortcut_new_glyph.xml` | The Home Screen long press's 新建文档 icon on iOS and Android: Nucleo UI Outline 18's Pen, the same icon as `assets/icons/pen-line.svg` (so not counted again), redrawn at a quick action's 35pt and as an Android vector. Same commercial Nucleo license, **excluded from the MIT license**. |
 | `assets/icons/folder.svg`, `assets/icons/folder-open.svg`, `assets/icons/disclosure.svg`, `assets/icons/import.svg`, `assets/icons/globe.svg`, `assets/icons/doc-table.svg`, `assets/icons/board.svg`, `assets/icons/doc-blocks.svg`, `assets/icons/diamond.svg`, `assets/icons/view-masonry.svg`, and the ten data-table field-type icons `assets/icons/ft-*.svg` (`ft-attach`, `ft-check`, `ft-date`, `ft-link`, `ft-lock`, `ft-multi`, `ft-number`, `ft-person`, `ft-select`, `ft-text`), the sync status's spinning ring `assets/icons/sync-ring.svg`, the web account row's `assets/icons/chevrons-up-down.svg` and a top-level folder menu's 全部折叠 `assets/icons/chevrons-down-up.svg`, 用邮箱登录's envelope `assets/icons/mail.svg`, the header's Restart to update arrow `assets/icons/update-arrow.svg`, the S3 form's `assets/icons/eye-off.svg`, 从模板新建's `assets/icons/template.svg`, and 批量操作's 移到最前 / 移到最后 `assets/icons/move-top.svg`, `assets/icons/move-bottom.svg` | Drawn by the project and distributed under MIT; each SVG opens with a comment saying so. These 29 are counted separately from the 86 Nucleo icons. |

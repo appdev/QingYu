@@ -99,7 +99,7 @@ pub fn install(cx: &mut App) {
     let cx = cx.to_async();
     let away = Closure::<dyn FnMut()>::new(move || {
         cx.update(|cx| {
-            for window in cx.windows().into_iter().filter_map(|w| w.downcast::<app::Workspace>()) {
+            for window in app::workspaces(cx) {
                 let _ = window.update(cx, |w, _, cx| {
                     if !w.store.file_task_busy() && !w.tree_writes_pending() { w.flush(cx); }
                 });
@@ -118,7 +118,7 @@ pub fn install(cx: &mut App) {
 
 pub fn tick(cx: &mut App) {
     crate::web_state::tick(cx);
-    let unsaved = cx.windows().into_iter().filter_map(|w| w.downcast::<app::Workspace>())
+    let unsaved = app::workspaces(cx).into_iter()
         .any(|w| w.read(cx).is_ok_and(|w| w.unsaved || w.tree_writes_pending()));
     let body = LIB.with(|lib| {
         let mut lib = lib.borrow_mut();

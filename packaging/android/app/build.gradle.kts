@@ -10,13 +10,15 @@ val cargoVersion: String = rootDir.resolve("../../Cargo.toml").readLines()
 val versionNumber = cargoVersion.substringBefore('-').split('.').map { it.toInt() }.let { (a, b, c) -> a * 1_000_000 + b * 1_000 + c }
 val localSigningFile = rootDir.resolve("signing.local.properties")
 val environmentKeystore = System.getenv("QUIET_ANDROID_KEYSTORE")?.takeIf { it.isNotEmpty() }
+val googlePlay = providers.gradleProperty("googlePlay").orNull == "true"
 
 android {
     namespace = "com.s1dashu.quietmd"
     compileSdk = 36
     ndkVersion = "27.1.12297006"
     defaultConfig {
-        applicationId = "com.s1dashu.quietmd"
+        applicationId = if (googlePlay) "com.qynotes.qingyu" else "com.s1dashu.quietmd"
+        if (googlePlay) ndk.abiFilters.add("arm64-v8a")
         minSdk = 29
         targetSdk = 36
         versionCode = versionNumber
@@ -48,11 +50,13 @@ android {
         }
         release {
             isMinifyEnabled = true
+            if (googlePlay) ndk.debugSymbolLevel = "SYMBOL_TABLE"
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (releaseSigning.storeFile != null) signingConfig = releaseSigning
         }
     }
     sourceSets["main"].kotlin.srcDir("../../../vendor/gpui_android/android/src/main/kotlin")
+    if (googlePlay) sourceSets["main"].jniLibs.setSrcDirs(listOf("build/play-jni"))
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     packaging { jniLibs.useLegacyPackaging = false }
     lint { abortOnError = false; checkReleaseBuilds = false }

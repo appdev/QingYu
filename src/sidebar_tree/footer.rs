@@ -136,7 +136,7 @@ fn account_menu(b: Bounds<Pixels>, (name, email, picture): Who, to: &OnFoot) -> 
         .child(item("am-account", crate::l10n::tr("账号", "Account")).on_click(ask(to, FootAct::MenuAccount)))
         .child(MenuSeparator::new())
         .child(item("am-sign-out", crate::l10n::tr("退出登录", "Sign out")).on_click(ask(to, FootAct::SignOut)));
-    deferred(anchored().anchor(corner).position(pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu)).with_priority(2).into_any_element()
+    deferred(anchored().anchor(corner).position(pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu)).with_priority(crate::design::layer::MENU).into_any_element()
 }
 
 /// What a section heading asks: fold it; in 批量操作, check every row in scope (or none), or leave.

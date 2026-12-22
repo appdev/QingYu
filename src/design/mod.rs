@@ -26,11 +26,15 @@ mod contract;
 pub mod dialog;
 pub mod field;
 pub mod focus;
+pub mod input;
+pub mod kit;
+pub mod layer;
 pub mod menu;
 pub mod mobile;
 pub mod motion;
 pub mod rows;
 pub mod scroll;
+pub mod select;
 pub mod status;
 pub mod toast;
 pub mod toolbar;
@@ -53,8 +57,10 @@ pub use control::{Checkbox, Radio, RadioGroup, Segment, Segmented, Slider, Swatc
 pub use dialog::{Dialog, DialogFocus, scrim, set_keyboard};
 #[allow(unused_imports)]
 pub use field::{Field, FieldError, FieldGroup, FieldSize, Label, Textarea};
+pub use input::Input;
 #[allow(unused_imports)]
 pub use scroll::ScrollBar;
+pub use select::{Select, SelectEvent, SelectItem, SelectList};
 #[allow(unused_imports)]
 pub use status::{Avatar, Notice, Progress, Spinner, StatusDot};
 pub use menu::{Align, MenuItem, MenuLabel, MenuSeparator, Popover, beside, beside_row, record_row, painted_row, menu_has_focus, beside_in, hang, room, sub_hover, sub_move, submenu_area, window_room};
@@ -108,6 +114,8 @@ pub mod color {
     pub fn muted() -> Hsla { pick(N100, N800) }
     /// Captions, icons, row numbers.
     pub fn muted_foreground() -> Hsla { pick(N500, N400) }
+    /// Selected text in a field: Quiet's blue at 24%, as in the document (`Theme::selection`).
+    pub fn selection() -> Hsla { crate::theme::Theme::selection() }
     /// Placeholders: shadcn's `muted-foreground`.
     pub fn placeholder() -> Hsla { muted_foreground() }
     /// Under the pointer; a ghost button that is on.

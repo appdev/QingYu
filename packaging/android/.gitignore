@@ -5,3 +5,4 @@
 /.kotlin/
 /app/src/main/jniLibs/
 /local.properties
+/signing.local.properties

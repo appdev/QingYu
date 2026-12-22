@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use crate::design::{Button, ButtonSize, R, StatusDot, color, geo};
 use fdl_core::merge_file::{self, Kind};
 use fdl_core::model::{Block, BlockId, Document};
-use fdl_core::remote::cloud::conflict::Conflict;
+use fdl_core::conflict_record::Conflict;
 use gpui::prelude::FluentBuilder;
 
 /// Which side a conflict bar's button keeps.

@@ -170,9 +170,10 @@ impl Workspace {
     /// The drawer: the page's versions.
     pub(crate) fn render_history(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let on = self.history_on(cx);
-        let keeps = self.store.keeps_history();
         let v = self.versions.read(cx);
         let h = v.view.as_ref()?;
+        // Only with the drawer open: it reads the settings from disk, and this runs every frame.
+        let keeps = self.store.keeps_history();
         let renaming = v.rename.as_ref().map(|r| (r.name.clone(), r.field.clone()));
         Some(crate::history::drawer(h, renaming, keeps, &on, window))
     }

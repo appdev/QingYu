@@ -70,6 +70,28 @@ impl Workspace {
         cx.notify();
     }
 
+    pub(crate) fn follow_page_meta(&mut self, old: Option<&crate::store::Meta>, cx: &mut Context<Self>) {
+        if self.previewing(cx) { return }
+        let (Some(id), Some(ed)) = (&self.current, &self.editor) else { return };
+        let Some(m) = self.entries.iter().find(|e| e.id == *id).map(|e| &e.meta) else { return };
+        let changed = old.is_some_and(|o| o.folds != m.folds || o.table_widths != m.table_widths || o.table_nowrap != m.table_nowrap
+            || o.table_merges != m.table_merges || o.table_merge_keys != m.table_merge_keys || o.wraps != m.wraps || o.unwraps != m.unwraps || o.code_captions != m.code_captions);
+        ed.update(cx, |e, cx| {
+            e.page_width = m.width;
+            e.cat_pinned = !m.catalogue_closed;
+            e.info = m.info;
+            if !e.board_file && !e.table_file { e.set_read_only(e.locked || m.reading || m.html(), cx); }
+            if changed && m.markdown && !self.unsaved && let Ok(doc) = self.store.load(id) && doc.plain_text() == e.core.doc.plain_text() {
+                let mut core = e.core.clone();
+                core.doc = doc;
+                e.receive_markdown(&core, cx);
+            }
+            cx.notify();
+        });
+        self.follow_lock(cx);
+        self.sync_links(cx);
+    }
+
     /// The open page as its lock says: read-only while locked (its board in view mode, its table
     /// taking no edits), as its mode says once unlocked.
     pub(crate) fn follow_lock(&mut self, cx: &mut Context<Self>) {
@@ -181,6 +203,13 @@ impl Workspace {
             Act::Copy(id) => self.duplicate_doc(&id, window, cx),
             // 存为模板 (#603): a copy in the top-level folder's templates folder, for 新建 › 从模板新建
             Act::Template(id) => { self.close_doc_menu(cx); self.row_menu = None; crate::templates::save_as(&self.store, &id, self.window, cx) }
+            Act::UploadPictures => {
+                self.close_doc_menu(cx);
+                #[cfg(not(any(mobile, target_family = "wasm")))]
+                if let Some(ed) = self.editor.clone() {
+                    ed.update(cx, |e, cx| e.upload_pictures(None, window, cx));
+                }
+            }
             Act::CopyMd => {
                 self.close_doc_menu(cx);
                 if let Some(ed) = self.editor.clone() {
@@ -207,8 +236,9 @@ impl Workspace {
                 self.close_doc_menu(cx);
                 if let Some(ed) = self.editor.clone() { ed.update(cx, |e, cx| e.toggle_history(cx)); }
             }
-            Act::Delete(id) => self.ask_delete(&id, cx),
+            Act::Delete(id) => self.ask_delete(&id, window, cx),
             Act::Shortcuts => { self.close_doc_menu(cx); self.shortcuts = true; cx.notify(); }
+            Act::Settings => { self.close_doc_menu(cx); self.show_view(crate::shell::View::Settings, cx); }
             Act::Width(w) => self.set_page_width(w, cx),
         }
     }

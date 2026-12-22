@@ -240,12 +240,17 @@ impl Editor {
             _ if outside.is_some() => outside.clone().unwrap_or_default(),
             _ => normalize(&link),
         };
-        if text == orig_text && (link == orig_link || url == orig_link) {
+        if self.core.extra.is_empty() && text == orig_text && (link == orig_link || url == orig_link) {
             return;
         }
         if !file && !anchor && outside.is_none() && !contains_url(&url) {
             return self.toast(crate::l10n::tr("请输入有效的链接", "Enter a valid link"), cx);
         }
+        if only_link && !self.core.extra.is_empty() {
+            self.core.apply_marks(|m| m.link = Some(url.clone()));
+            return self.changed(window, cx)
+        }
+        self.core.extra.clear();
         self.core.sel = Selection { anchor: Pos::new(block, range.start), head: Pos::new(block, range.end) };
         self.core.checkpoint(EditKind::Other);
         self.core.break_coalescing();
@@ -479,7 +484,7 @@ impl Editor {
             div().id("link-held").relative().w(px(vw)).h(px(vh)).px(px(16.)).flex().flex_col().justify_center().gap(px(12.))
                 .child(div().id("link-held-scrim").absolute().inset_0().bg(gpui::black().opacity(0.28)).occlude()
                     .on_mouse_down(MouseButton::Left, cx.listener(|e, _, _, cx| { cx.stop_propagation(); e.link_ui.held = None; cx.notify(); })))
-                .child(preview).child(menu))).with_priority(2).into_any_element())
+                .child(preview).child(menu))).with_priority(crate::design::layer::MENU).into_any_element())
     }
 
     pub(super) fn hide_link_card(&mut self, cx: &mut Context<Self>) {
@@ -704,6 +709,8 @@ impl Editor {
                     .on_mouse_down(MouseButton::Left, cx.listener(|e, _, window, cx| { cx.stop_propagation(); e.menu = None; e.selection_to_equation(window, cx); }))),
                 Tool::Comment => rows.push(row("tm-comment", "comment", text("评论"), false, false).shortcut(hint("editor::AddComment", "⌘ + Option + M"))
                     .on_mouse_down(MouseButton::Left, cx.listener(|e, _, window, cx| { cx.stop_propagation(); e.menu = None; e.start_comment(window, cx); }))),
+                Tool::Brush => rows.push(row("tm-brush", "paint-roller", text("格式刷"), false, false).checked(self.painter.is_some()).shortcut(hint("editor::CopyFormat", "⌘ + Control + Shift + C"))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|e, ev: &MouseDownEvent, window, cx| { cx.stop_propagation(); e.brush_button(ev.click_count, window, cx); }))),
                 Tool::Turn | Tool::Color | Tool::More | Tool::Rule => {}
             }
         }

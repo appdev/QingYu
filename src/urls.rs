@@ -5,6 +5,42 @@ use gpui::App;
 use regex::Regex;
 use std::sync::LazyLock;
 
+pub(crate) struct LegalLinks {
+    pub privacy: &'static str,
+    pub terms: &'static str,
+    pub delete_account: &'static str,
+}
+
+// These pages have no site navigation or checkout links, including after sign-in.
+pub(crate) fn legal_links(lang: crate::l10n::Lang) -> LegalLinks {
+    use crate::l10n::Lang;
+    match lang {
+        Lang::Zh | Lang::ZhTw => LegalLinks {
+            privacy: "https://qynotes.com/legal/privacy/",
+            terms: "https://qynotes.com/legal/terms/",
+            delete_account: "https://qynotes.com/legal/delete-account/",
+        },
+        _ => LegalLinks {
+            privacy: "https://qynotes.com/en/legal/privacy/",
+            terms: "https://qynotes.com/en/legal/terms/",
+            delete_account: "https://qynotes.com/en/legal/delete-account/",
+        },
+    }
+}
+
+#[test]
+fn client_legal_links() {
+    use crate::l10n::Lang;
+    for lang in Lang::ALL {
+        let links = legal_links(lang);
+        let prefix = if matches!(lang, Lang::Zh | Lang::ZhTw) { "/legal/" } else { "/en/legal/" };
+        for (page, url) in [("privacy", links.privacy), ("terms", links.terms), ("delete-account", links.delete_account)] {
+            assert_eq!(url, format!("https://qynotes.com{prefix}{page}/"));
+            assert!(openable(url));
+        }
+    }
+}
+
 // ---- which text is a link
 //
 // Ported from the docx bundle; `{1,256}`-style repeats are `+` here (same

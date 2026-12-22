@@ -14,8 +14,6 @@ pub(crate) struct Sidebar {
     pub(crate) expanded: HashSet<String>,
     /// Folded sidebar sections: 置顶, then two unused (我的文档 never folds, #421; 本机文件 is gone).
     pub(crate) folded: [bool; 3],
-    /// Top-level folder folders folded shut in the sidebar, by key.
-    pub(crate) folded_tops: HashSet<String>,
     /// The tree's keyboard cursor (`tree_keys`), and the row its ring is on this frame.
     pub(crate) cursor: Option<String>,
     pub(crate) lit: Option<String>,
@@ -58,3 +56,4 @@ impl Sidebar {
 pub(crate) mod rows;
 pub(crate) mod row_menu;
 pub(crate) mod footer;
+pub mod host_rows;

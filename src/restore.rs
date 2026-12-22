@@ -24,7 +24,6 @@ const CARETS_MAX: usize = 200;
 #[derive(Default, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Tree {
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub(crate) expanded: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub(crate) folded_tops: Vec<String>,
     #[serde(default)] pub(crate) folded: [bool; 3],
 }
 
@@ -69,7 +68,7 @@ mod tests {
 
     #[test]
     fn tree_round_trips_and_reads_old_settings() {
-        let t = Tree { expanded: vec!["a".into()], folded_tops: vec!["k".into()], folded: [true, false, false] };
+        let t = Tree { expanded: vec!["a".into()], folded: [true, false, false] };
         let v = serde_json::to_value(&t).unwrap();
         assert_eq!(serde_json::from_value::<Tree>(v).unwrap(), t);
         // settings written before this was: no field, a first launch's sidebar

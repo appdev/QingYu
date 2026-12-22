@@ -25,17 +25,17 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # docs/ARCHITECTURE.md (Layering). Feature layers of one level are listed one after the other: a use
 # from a later one to an earlier one is counted as a violation only where `SIBLINGS` says so.
 LAYERS = [
-    ('核心·基础', r'core/(time|lang|paths|app_dirs|proxy|emoji|palette|highlight|natural|spell|file_ids|vfs|order_key|hash|provenance|xml|drop_later|journal|image_bytes|disk|device|\(root\))$'),
-    ('核心·实体', r'core/(model|props|comments|block_ref|diagram|picture|spacing|table_model|board_model|app_url|changes|library_paths|app_settings|object_model|doc_kind|feishu_link)$'),
+    ('核心·基础', r'core/(time|lang|paths|perf|app_dirs|proxy|emoji|palette|highlight|natural|spell|file_ids|vfs|order_key|provenance|xml|drop_later|journal|image_bytes|disk|device|\(root\))$'),
+    ('核心·实体', r'core/(model|props|comments|block_ref|diagram|picture|spacing|table_model|board_model|app_url|changes|library_paths|app_settings|doc_kind)$'),
     ('核心·画板引擎', r'core/board$'),
     ('核心·格式读写', r'core/(markdown|docxml|comment_sidecar|diff|merge|paste|html_page|template|guides|proofing|whiteboard|doc_stats)$'),
     ('核心·编辑内核', r'core/editor$'),
     ('核心·数据库引擎', r'core/table$'),
     ('核心·文档库存储', r'core/(store|search|objects|meta|top_folders|shown|pins|lock|workspace|home|asset_users|versions|writers|data_images|object_codec|zip_export|siyuan|clip_html|merge_file|conflict_record|library_files|links)$'),
-    ('核心·同步与历史', r'core/(sync_base|file_diff|history_ops|git_history|telemetry|share_markdown|web_library|provenance_log|git_export|git_push|remote|control|mirror)$'),
+    ('核心·同步与历史', r'core/(file_diff|history_ops|git_history|telemetry|share_markdown|web_library|provenance_log|remote|control)$'),
     ('核心·接口', r'core/api$'),
     ('核心·其他', r'core/'),
-    ('桌面·底层', r'app/(l10n|prefs|shell|devtools|platform|reduce_motion|assets|curl|url_session|logging|shortcuts|web_parts|crash|external_link|hotpatch|on_top|profile|zoom|nav_history|entries|disk_watch|local_files|show_aside|printing|siyuan|guides|android|ios_auth|ios_apple|agent_context|urls|pictures|clipboard|bidi)$'),
+    ('桌面·底层', r'app/(l10n|prefs|shell|devtools|platform|reduce_motion|assets|curl|url_session|logging|shortcuts|web_parts|crash|external_link|hotpatch|on_top|profile|zoom|nav_history|entries|disk_watch|local_files|show_aside|printing|siyuan|guides|android|ios_auth|ios_apple|agent_context|urls|pictures|clipboard|bidi|reminders)$'),
     ('桌面·设计系统', r'app/(design|ui|editor_ui|rich_text|theme|themes|input|fonts|font_\w+|emoji_style|toast|editor_theme|feishu_theme|thumb_style|regions|focus|highlight)$'),
     ('桌面·数据', r'app/(shared_store|page_order)$'),
     ('桌面·画板视图', r'app/board$'),
@@ -43,11 +43,11 @@ LAYERS = [
     ('桌面·数据库视图', r'app/(table|folder_table)$'),
     ('桌面·存储接入', r'app/(local_folders|disk_poll|transfer|export|import_apps|import_sources|folder_zip|html|loading|onboarding)$'),
     ('桌面·侧栏与文件夹', r'app/(sidebar\w*|folders|folder_\w+|tabs|home\w*|tree\w*|move_dialog|trash|masonry|docmenu|docinfo|copy_path|pin_drag|quick_note|modes|assets_page|page_keys|lock_ui|restore|history\w*|file_history|thumb_text|templates)$'),
-    ('桌面·同步界面', r'app/(cloud|profile\w*|mirror_settings|feishu)$'),
+    ('桌面·同步界面', r'app/(profile\w*|mirror_settings)$'),
     ('桌面·移动与网页', r'app/(phone\w*|ios_\w+|web\w*)$'),
     ('桌面·AI 面板', r'app/(agent_\w+)$'),
     ('桌面·其他', r'app/'),
-    ('桌面·外壳', r'app/(app|main|web|\(root\)|settings|render|window_control|native_header\w*|tray|single_instance|autostart|update|releases|selftest|big_alloc|changelog|usage|reminders)$'),
+    ('桌面·外壳', r'app/(app|main|web|\(root\)|settings|render|window_control|native_header\w*|tray|single_instance|autostart|update|releases|selftest|big_alloc|changelog|usage)$'),
 ]
 SHELL = '桌面·外壳'
 # Layers side by side: a use between two of them, either way, is a violation too (engines don't use each other).
@@ -61,8 +61,9 @@ EXCEPTIONS = {
 }
 # Numbers that must stay under a ceiling, whatever the baseline.
 # Fail at or above, whatever the baseline: the propagation cost; `impl Workspace` outside the window's
-# own files and a `过渡` left behind, held at none.
-CEILINGS = {'propagation_cost': 40, 'workspace_impls_in_features': 25, 'transitional': 1}
+# own files, a `过渡` left behind, a paint priority outside design::layer and a downcast of a window's
+# root to `Workspace`, held at none.
+CEILINGS = {'propagation_cost': 40, 'workspace_impls_in_features': 25, 'transitional': 1, 'raw_priorities': 1, 'kit_outside_design': 1, 'root_downcasts': 1}
 
 def test_only(root):
     """Files that are `#[cfg(test)] mod x;` of their parent: tests, not the architecture."""
@@ -160,7 +161,7 @@ def components(nodes, edges):
 # it makes itself (session, and src/app/session/).
 def shell_file(f): return f in SHELL_FILES or f.startswith('src/app/session/')
 
-SHELL_FILES = {f'src/app/{n}.rs' for n in ('tabs', 'regions', 'focus', 'on_top', 'zoom', 'sidebar_slide', 'nav_history', 'page_keys', 'restore', 'local_files', 'page', 'session', 'quick_note', 'settings', 'confirm', 'versions', 'phone')} | {'src/app.rs'}
+SHELL_FILES = {f'src/app/{n}.rs' for n in ('tabs', 'regions', 'focus', 'on_top', 'zoom', 'sidebar_slide', 'nav_history', 'page_keys', 'restore', 'local_files', 'page', 'session', 'quick_note', 'settings', 'confirm', 'conflicts', 'versions', 'phone')} | {'src/app.rs'}
 
 def measure():
     nodes, edges = graph()
@@ -191,6 +192,19 @@ def measure():
     # A step of a refactor that leaves the code in between says so (`// 过渡: …`, what it waits for);
     # none may stay behind: counted, and held at none.
     marks = sum(open(os.path.join(dp, f), errors='ignore').read().count('过渡:') for top in ('src', 'crates') for dp, _, fs in os.walk(os.path.join(ROOT, top)) if '/target' not in dp for f in fs if f.endswith('.rs'))
+    # An overlay's paint order is a step of design::layer's ladder, named there: a priority written
+    # anywhere else (a number, a variable) is counted, and held at none.
+    pri = re.compile(r'\bwith_priority\(\s*(?!(?:crate::|super::)?(?:design::)?layer::)')
+    raw = sum(len(pri.findall(strip(open(os.path.join(dp, f), errors='ignore').read()))) for dp, _, fs in os.walk(os.path.join(ROOT, 'src')) for f in fs if f.endswith('.rs') and os.path.join(dp, f) != os.path.join(ROOT, 'src/design/layer.rs'))
+    # GPUI Kit (gpui-component, gpui-base) is the design system's: Quiet's components are built on it
+    # and the rest of the app uses those (`design::kit`), so no module outside that layer names it.
+    kit = re.compile(r'\bgpui_(?:component|base)\b')
+    kit_out = sorted(m for m, paths in apps.items() if layer(m) != '桌面·设计系统' and any(kit.search(strip(open(p, errors='ignore').read())) for p in paths))
+    # A window's root is GPUI Kit's `Root` (design::kit::open): a downcast of it to the view it shows
+    # finds nothing. The shell's windows are found through `app::{Win, workspaces, ws_in}`, which go
+    # through `design::kit`; a downcast to `Workspace` (or `Self` in app.rs) anywhere is counted, held at none.
+    dc = re.compile(r'\.downcast::<\s*(?:Self|(?:crate::)?(?:app::)?Workspace)\s*>')
+    downcasts = sum(len(dc.findall(strip(open(os.path.join(dp, f), errors='ignore').read()))) for dp, _, fs in os.walk(os.path.join(ROOT, 'src')) for f in fs if f.endswith('.rs'))
     return {
         'modules': len(nodes), 'module_edges': len(edges), 'layer_edges': sum(pairs.values()), 'violations': sum(up.values()),
         'largest_cycle_app': cyc('app/'), 'largest_cycle_core': cyc('core/'),
@@ -200,7 +214,8 @@ def measure():
         'workspace_outside_shell': len(outside),
         'workspace_impls': sum(blocks.values()), 'workspace_impl_files': sum(1 for v in blocks.values() if v),
         'workspace_impls_in_features': sum(v for f, v in blocks.items() if not shell_file(f)),
-        'transitional': marks,
+        'transitional': marks, 'raw_priorities': raw,
+        'kit_outside_design': len(kit_out), 'root_downcasts': downcasts,
     }, pairs, up, edges, blocks
 
 RATCHET = ('violations', 'largest_cycle_app', 'largest_cycle_core', 'shell_used_by', 'workspace_outside_shell', 'workspace_impls', 'workspace_impl_files', 'workspace_impls_in_features', 'transitional')

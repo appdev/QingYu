@@ -273,7 +273,7 @@ impl TrashPage {
             })));
         Some(
             deferred(anchored().anchor(corner).position(pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu.fit(crate::design::room(pos, corner))))
-                .with_priority(2)
+                .with_priority(crate::design::layer::MENU)
                 .into_any_element(),
         )
     }
@@ -304,6 +304,6 @@ impl TrashPage {
             .child(step("trash-days-plus", "plus", (days + 1).min(TRASH_DAYS), days < TRASH_DAYS));
         menu = menu.child(MenuSeparator::new()).child(custom);
         let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
-        Some(deferred(anchored().anchor(corner).position(pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu.fit(crate::design::room(pos, corner)))).with_priority(2).into_any_element())
+        Some(deferred(anchored().anchor(corner).position(pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu.fit(crate::design::room(pos, corner)))).with_priority(crate::design::layer::MENU).into_any_element())
     }
 }

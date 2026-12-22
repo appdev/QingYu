@@ -272,6 +272,6 @@ impl SettingsView {
                     .children(crate::devtools::anchor_probe("avatar-save"))));
         Some(deferred(crate::design::scrim().id("avatar-crop-mask")
             .on_mouse_down(MouseButton::Left, cx.listener(|w, _, _, cx| { w.avatar_crop = None; cx.notify() }))
-            .child(dialog)).with_priority(3).into_any_element())
+            .child(dialog)).with_priority(crate::design::layer::DIALOG).into_any_element())
     }
 }

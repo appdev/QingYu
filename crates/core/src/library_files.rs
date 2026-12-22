@@ -30,22 +30,15 @@ pub fn synced(path: &str) -> bool {
     if let Some(dir) = marked_folder(path) { return !dir.split('/').any(|p| p.starts_with('.') || crate::shown::skips_name(p)) }
     let parts: Vec<&str> = path.split('/').collect();
     let name = parts[parts.len() - 1];
+    if path.starts_with(".quiet/") { return crate::library_paths::shared_state(path) }
     if matches!(name, ".DS_Store" | "Thumbs.db" | "desktop.ini") || [".lock", ".tmp", ".sqlite-journal"].iter().any(|s| name.ends_with(s)) { return false }
     match parts[..] {
         [".gitignore"] => true,
-        [".quiet", "format.json"] => true,
-        // FORMAT 5's whole file per device; FORMAT 6's shards in a folder per
-        // device. Not a conversion's `<id>.tmp/` or the `<id>.json.single` it keeps.
-        [".quiet", "meta", file] => file.ends_with(".json"),
-        [".quiet", "meta", dev, file] => !dev.ends_with(".tmp") && file.ends_with(".json"),
-        // Markdown pages' 评论, a folder per device (comments.md 3).
-        [".quiet", "comments", dev, file] => !dev.ends_with(".tmp") && file.ends_with(".json"),
-        // FORMAT 5's shared trash index and the copy FORMAT 6 keeps of it are this computer's.
-        [".quiet", "trash", "index.json" | "index.json.v5"] => false,
-        [".quiet", "trash" | "themes", _, ..] => true,
         [".quiet", ..] => false,
         [".assets", "thumbs", ..] => false,
         [".assets", _, ..] => true,
+        // A page's own pictures and attachments (`周报.assets/`, store/doc_assets.rs), all of them, as `.assets/`'s.
+        _ if parts[..parts.len() - 1].iter().any(|p| crate::library_paths::is_assets_dir(p)) => !parts.iter().any(|p| p.starts_with('.') || crate::shown::skips_name(p)),
         [.., ".obsidian", "app.json"] => !parts[..parts.len() - 2].iter().any(|p| p.starts_with('.') || crate::shown::skips_name(p)),
         _ => !parts.iter().any(|p| p.starts_with('.') || crate::shown::skips_name(p)) && (is_document(name) || crate::shown::is_attachment(name)),
     }
@@ -68,7 +61,7 @@ pub(crate) fn litter(name: &str) -> bool { matches!(name, ".DS_Store" | "Thumbs.
 pub(crate) fn skipped_dir(path: &str) -> bool {
     let parts: Vec<&str> = path.split('/').collect();
     match parts[..] {
-        [".quiet", "meta", dev, ..] if dev.ends_with(".tmp") => true,
+        [".quiet", "meta" | "comments", dev, ..] if dev.ends_with(".tmp") => true,
         [".quiet"] | [".assets"] | [".quiet", "meta" | "trash" | "themes" | "comments", ..] => false,
         [".assets", "thumbs", ..] => true,
         [".assets", ..] => false,

@@ -11,12 +11,11 @@ pub(crate) const PAGES: [Page; 9] = [Page::General, Page::Appearance, Page::Edit
 impl Window {
     fn of(w: &Workspace, cx: &App) -> Window {
         let mut expanded: Vec<String> = w.sidebar.read(cx).expanded.iter().cloned().collect();
-        let mut folded_tops: Vec<String> = w.sidebar.read(cx).folded_tops.iter().cloned().collect();
-        expanded.sort(); folded_tops.sort();
+        expanded.sort();
         let name = |v: View| match v { View::Doc => "doc", View::Folder => "folder", View::Settings => "settings", View::Trash => "trash", View::Default => "" }.to_string();
         let page = if w.view == View::Settings { format!("{:?}", w.settings.read(cx).settings_page) } else { String::new() };
         let from = if matches!(w.view, View::Settings | View::Trash) { name(w.settings_from) } else { String::new() };
-        Window { expanded, folded_tops, folded: w.sidebar.read(cx).folded, sidebar_open: w.sidebar_open, view: name(w.view), page, from, current: w.current.clone(), folder: w.folder_current.clone() }
+        Window { expanded, folded: w.sidebar.read(cx).folded, sidebar_open: w.sidebar_open, view: name(w.view), page, from, current: w.current.clone(), folder: w.folder_current.clone() }
     }
 }
 
@@ -38,7 +37,7 @@ pub fn tick(cx: &mut App) {
     let files = serde_json::to_string(&settings_files()).unwrap_or_default();
     let h = hash(&files);
     if h != SAVED.with(|c| c.get().0) && files.len() <= MOST && s.set_item(SETTINGS, &files).is_ok() { SAVED.with(|c| c.set((h, c.get().1))); }
-    let Some(handle) = cx.windows().into_iter().find_map(|w| w.downcast::<Workspace>()) else { return };
+    let Some(handle) = cx.windows().into_iter().find_map(|w| crate::app::Win::of(w, cx)) else { return };
     if !RESTORED.with(|r| r.get()) {
         let ready = handle.read(cx).is_ok_and(|w| !w.store.loading() && !w.entries.is_empty());
         if !ready { return }
@@ -48,7 +47,6 @@ pub fn tick(cx: &mut App) {
                 // as they were left, folded ones too: the first page shown (the default folder's)
                 // unfolded its folder before this came back
                 w.sidebar.update(cx, |s, _| s.expanded = saved.expanded.into_iter().collect());
-                w.sidebar.update(cx, |s, _| s.folded_tops = saved.folded_tops.into_iter().collect());
                 w.sidebar.update(cx, |s, _| s.folded = saved.folded);
                 // a phone's browser opens on the page, its drawer shut (as app.rs starts a window)
                 w.sidebar_open = saved.sidebar_open && !crate::theme::compact(f32::from(window.viewport_size().width));

@@ -7,7 +7,8 @@
 use super::{HistoryView, Preview, VersionRename};
 use crate::editor::view::Editor;
 use crate::editor_ui::ToastKind;
-use crate::input::{TextField, TextFieldEvent};
+use crate::design::Input;
+use crate::input::TextFieldEvent;
 use crate::shared_store::SharedStore;
 use fdl_core::changes::Change;
 use fdl_core::editor::core::Core;
@@ -53,8 +54,6 @@ impl Versions {
             delta,
             error: None,
             list_scroll: ScrollHandle::new(),
-            cloud: vec![],
-            cloud_from: None,
         });
         mark_drawer(ed, true, cx);
         match first {
@@ -228,7 +227,7 @@ impl Versions {
     pub(crate) fn start_rename(&mut self, name: &str, store: &SharedStore, back: FocusHandle, window: &mut Window, cx: &mut Context<Self>) {
         let Some(label) = self.view.as_ref().and_then(|h| h.versions.iter().find(|v| v.name == name)).map(|v| v.label.clone().unwrap_or_default()) else { return };
         let field = cx.new(|cx| {
-            let mut f = TextField::new(crate::l10n::tr("给这个版本起个名字", "Name this version"), cx);
+            let mut f = Input::new(crate::l10n::tr("给这个版本起个名字", "Name this version"), window, cx);
             f.set_text(&label, cx);
             f.select_all_text(cx);
             f

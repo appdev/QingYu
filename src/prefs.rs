@@ -204,6 +204,11 @@ pub struct Preferences {
     /// 点击文件夹名时展开 (#736): a click on a sidebar folder's name folds or unfolds it as well as
     /// opening its page (the default since #623 was undone); off, only its chevron folds.
     pub folder_name_unfolds: bool,
+    /// 总是在新标签页打开文档 (#795): a page opened with a plain click comes up in a new tab (or the
+    /// tab already showing it), as a pinned tab does, instead of replacing the one in front.
+    pub new_tab: bool,
+    /// Last explicit outline choice. Until then respect the page's saved state.
+    pub outline_pinned: Option<bool>,
     /// 打开链接: the browser a link opens in ("Safari", "Microsoft Edge"…),
     /// empty for the system default.
     pub browser: String,
@@ -260,6 +265,8 @@ pub struct Preferences {
     /// 外观 › 段间距 (#591): "compact", "loose" or a gap in pt ("12"); empty follows the theme.
     #[serde(default)]
     pub para_gap: String,
+    #[serde(default)]
+    pub first_line_indent: bool,
     /// 外观 › 标题 (#558): the page title above the note, "small" (a first heading's size) or
     /// "hidden" (drawn only while the caret is in it or it is empty); empty is the theme's size.
     #[serde(default)]
@@ -304,6 +311,10 @@ pub struct Preferences {
     /// `socks5://…`); empty follows the system's (`remote::proxy`).
     #[serde(default)]
     pub sync_proxy: String,
+    #[serde(default)]
+    pub picgo_endpoint: String,
+    #[serde(default)]
+    pub picgo_auto: bool,
     /// 快速笔记 › 关闭时删除空白笔记: a quick note closed as it was made goes to the 回收站.
     #[serde(default)]
     pub quick_note_drop_empty: bool,
@@ -460,7 +471,7 @@ pub fn migrate_ask_due() -> bool { unix_now().saturating_sub(prefs().migrate_lat
 impl Default for Preferences {
     fn default() -> Self {
         let lang = crate::l10n::system_lang();
-        Preferences { theme: String::new(), feishu: true, english: lang != Lang::Zh, language: lang.code().into(), share_picture_background: String::new(), share_picture_dark: None, share_picture_mark: true, welcomed: false, remote_images: true, quick_hotkey: true, auto_update: true, usage_stats: Some(true), crash_reports: true, appearance: String::new(), seen_version: String::new(), update_offered: String::new(), close_to_tray: true, tray_hinted: false, motion: String::new(), new_default: String::new(), last_new: String::new(), search_engine: String::new(), start_folder: false, folder_name_unfolds: true, browser: String::new(), opaque_window: false, emoji_style: String::new(), hide_outline: false, outline_right: false, profile_name: String::new(), profile_avatar: String::new(), comment_pane: String::new(), sidebar_closed: false, ui_font: String::new(), ui_family: String::new(), doc_family: String::new(), code_family: String::new(), fallback_family: String::new(), doc_size: String::new(), line_height: String::new(), para_gap: String::new(), title_size: String::new(), page_width: String::new(), migrate_later: 0, find_regex: false, backspace_to_title: true, cjk_spacing: false, font_favorites: vec![], recent_doc_fonts: vec![], recent_ui_fonts: vec![], recent_code_fonts: vec![], recent_fallback_fonts: vec![], quick_note_folder: String::new(), quick_note_path: String::new(), quick_note_name: String::new(), quick_note_drop_empty: false, sync_proxy: String::new(), typewriter: false, paragraph_focus: false, insert_menu: String::new(), link_schemes: vec![], vim: false, vim_ime: true, spell_check: false, grammar_check: false, spell_lang: String::new(), doc_info: false, doc_props: false, smooth_caret: false, page_numbers: false, image_width: String::new(), image_align: String::new(), code_wrap: false, code_indent: String::new(), md_shortcuts: true, auto_pair: false, smart_punct: false, calc: false, paste_plain: false, custom_colors: vec![], last_colors: None, color_presets: vec![], live_context: true, live_context_hinted: false, agent_open_on: String::new(), open_display: String::new(), board_top_picks: Default::default(), board: Default::default() }
+        Preferences { theme: String::new(), feishu: true, english: lang != Lang::Zh, language: lang.code().into(), share_picture_background: String::new(), share_picture_dark: None, share_picture_mark: true, welcomed: false, remote_images: true, quick_hotkey: true, auto_update: true, usage_stats: Some(true), crash_reports: true, appearance: String::new(), seen_version: String::new(), update_offered: String::new(), close_to_tray: true, tray_hinted: false, motion: String::new(), new_default: String::new(), last_new: String::new(), search_engine: String::new(), start_folder: false, folder_name_unfolds: true, new_tab: true, outline_pinned: None, browser: String::new(), opaque_window: false, emoji_style: String::new(), hide_outline: false, outline_right: false, profile_name: String::new(), profile_avatar: String::new(), comment_pane: String::new(), sidebar_closed: false, ui_font: String::new(), ui_family: String::new(), doc_family: String::new(), code_family: String::new(), fallback_family: String::new(), doc_size: String::new(), line_height: String::new(), para_gap: String::new(), first_line_indent: false, title_size: String::new(), page_width: String::new(), migrate_later: 0, find_regex: false, backspace_to_title: true, cjk_spacing: false, font_favorites: vec![], recent_doc_fonts: vec![], recent_ui_fonts: vec![], recent_code_fonts: vec![], recent_fallback_fonts: vec![], quick_note_folder: String::new(), quick_note_path: String::new(), quick_note_name: String::new(), quick_note_drop_empty: false, sync_proxy: String::new(), picgo_endpoint: String::new(), picgo_auto: false, typewriter: false, paragraph_focus: false, insert_menu: String::new(), link_schemes: vec![], vim: false, vim_ime: true, spell_check: false, grammar_check: false, spell_lang: String::new(), doc_info: false, doc_props: false, smooth_caret: false, page_numbers: false, image_width: String::new(), image_align: String::new(), code_wrap: false, code_indent: String::new(), md_shortcuts: true, auto_pair: false, smart_punct: false, calc: false, paste_plain: false, custom_colors: vec![], last_colors: None, color_presets: vec![], live_context: true, live_context_hinted: false, agent_open_on: String::new(), open_display: String::new(), board_top_picks: Default::default(), board: Default::default() }
     }
 }
 

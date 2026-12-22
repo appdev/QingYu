@@ -8,7 +8,7 @@ use gpui::{prelude::FluentBuilder, *};
 pub fn host() {
     let _ = HOST.set(Host {
         quit: crate::app::quit,
-        main_window: |cx| cx.active_window().or_else(|| cx.windows().first().copied()).filter(|w| w.downcast::<crate::app::Workspace>().is_some()),
+        main_window: |cx| cx.active_window().or_else(|| cx.windows().first().copied()).filter(|w| crate::app::Win::of(*w, cx).is_some()),
     });
 }
 
@@ -33,7 +33,7 @@ pub fn prompt(window: &mut Window, cx: &mut Context<crate::app::Workspace>) -> O
         return Some(deferred(scrim().id("forced-update-mask").occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .child(dialog)).with_priority(4).into_any_element());
+            .child(dialog)).with_priority(crate::design::layer::LIFT).into_any_element());
     }
     let (text, retry): (String, bool) = match (&state, &f.error) {
         (State::Installing(_), _) => return None,
@@ -50,5 +50,5 @@ pub fn prompt(window: &mut Window, cx: &mut Context<crate::app::Workspace>) -> O
             .child(ui::ui_para(text))
             .children(f.message().map(|t| div().text_size(px(12.)).line_height(px(18.)).text_color(color::muted_foreground()).truncate().child(t.to_string()))))
         .when(retry, |d| d.child(Button::outline("forced-update-retry").sized(ButtonSize::Tool).label(tr("重试", "Retry")).on_click(|_, _, cx| retry_forced(cx))));
-    Some(deferred(div().absolute().left_0().right_0().bottom(px(16.)).flex().justify_center().child(card)).with_priority(2).into_any_element())
+    Some(deferred(div().absolute().left_0().right_0().bottom(px(16.)).flex().justify_center().child(card)).with_priority(crate::design::layer::MENU).into_any_element())
 }

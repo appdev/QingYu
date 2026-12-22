@@ -34,7 +34,7 @@ impl UreqHttp {
     pub fn for_public_share() -> Self { Self { public_share: true, ..Self::new(None) } }
 
     pub fn send_limited(&self, req: Request, limit: u64) -> Result<Response> {
-        self.send_maybe(req, &|_| {}, None, limit.min(MAX_BODY))
+        self.send_maybe(req, &|_| {}, &|_| {}, None, limit.min(MAX_BODY), None)
     }
 
     /// The way the last request that went through used: a proxy's URL, or None directly (`quiet sync check`).
@@ -73,16 +73,16 @@ impl UreqHttp {
 
     /// Each way of `route` in turn (the one that last worked first) while the connection
     /// can't be made; what each said, when none could, in the error.
-    fn via(&self, route: &Route, req: &Request, sent: &dyn Fn(u64), stop: Option<&AtomicBool>, limit: u64) -> std::result::Result<Response, (Error, bool)> {
+    fn via(&self, route: &Route, req: &Request, sent: &dyn Fn(u64), got: &dyn Fn(u64), stop: Option<&AtomicBool>, limit: u64, deadline: Option<web_time::Instant>) -> std::result::Result<Response, (Error, bool)> {
         let mut ways = route.ways();
         if let Some(g) = self.good.lock().unwrap_or_else(|e| e.into_inner()).clone() && let Some(i) = ways.iter().position(|w| *w == g) { let w = ways.remove(i); ways.insert(0, w) }
         let (n, mut said) = (ways.len(), vec![]);
         for way in ways {
             let agent = match self.agent(&way) { Ok(a) => a, Err(e) => { said.push(e); continue } };
             let stale = |r: &std::result::Result<Response, (Error, bool)>| matches!(r, Err((Error::Offline(m), _)) if m.contains("end of file") || m.contains("reset") || m.contains("broken pipe"));
-            let mut r = once(&agent, req.clone(), sent, stop, limit);
+            let mut r = once(&agent, req.clone(), sent, got, stop, limit, deadline);
             if self.public_share && req.method != "GET" && r.is_err() { return r; }
-            for _ in 0..2 { if !stale(&r) { break } r = once(&agent, req.clone(), sent, stop, limit) }
+            for _ in 0..2 { if !stale(&r) { break } r = once(&agent, req.clone(), sent, got, stop, limit, deadline) }
             match r {
                 Ok(x) => { *self.good.lock().unwrap_or_else(|e| e.into_inner()) = Some(way); return Ok(x) }
                 Err((Error::Offline(m), true)) => said.push(match &way { Some(p) => format!("{p}: {m}"), None if n > 1 => format!("direct: {m}"), None => m }),
@@ -104,7 +104,7 @@ impl Http for UreqHttp {
     /// When no way could connect, the proxy settings are looked at again (a proxy client
     /// started, stopped or switched mode since) and, if they changed, tried once more.
     /// An error says which host couldn't be reached (`oauth2.googleapis.com: …`).
-    fn send_counted(&self, req: Request, sent: &dyn Fn(u64)) -> Result<Response> { self.send_maybe(req, sent, None, MAX_BODY) }
+    fn send_counted(&self, req: Request, sent: &dyn Fn(u64)) -> Result<Response> { self.send_maybe(req, sent, &|_| {}, None, MAX_BODY, None) }
 
     /// On a thread of its own, so a pause answers at once: bytes already handed to the system
     /// (a slow link drains them for many seconds) are no reason to wait. The request left behind
@@ -115,7 +115,7 @@ impl Http for UreqHttp {
         let (done_tx, done) = std::sync::mpsc::channel();
         let (went_tx, went) = std::sync::mpsc::channel::<u64>();
         std::thread::Builder::new().name("cloud-request".into()).spawn(move || {
-            let r = me.send_maybe(req, &|n| { let _ = went_tx.send(n); }, Some(&*flag), MAX_BODY);
+            let r = me.send_maybe(req, &|n| { let _ = went_tx.send(n); }, &|_| {}, Some(&*flag), MAX_BODY, None);
             let _ = done_tx.send(r);
         }).map_err(|e| Error::Other(e.to_string()))?;
         loop {
@@ -132,13 +132,24 @@ impl Http for UreqHttp {
 }
 
 impl UreqHttp {
-    fn send_maybe(&self, req: Request, sent: &dyn Fn(u64), stop: Option<&AtomicBool>, limit: u64) -> Result<Response> {
+    /// A GET told how much of the body has come as it comes (`got`: the bytes so far), for a long
+    /// download that says how far it has got (the panel's web build, `quiet`'s panel/web.rs).
+    pub fn get_counted(&self, url: &str, got: &dyn Fn(u64)) -> Result<Response> {
+        self.send_maybe(Request { method: "GET".into(), url: url.into(), headers: vec![], body: None }, &|_| {}, got, None, MAX_BODY, None)
+    }
+
+    /// A web picture shares one deadline across the proxy routes, retries and redirects.
+    pub fn get_before(&self, url: &str, headers: Vec<(String, String)>, deadline: web_time::Instant) -> Result<Response> {
+        self.send_maybe(Request { method: "GET".into(), url: url.into(), headers, body: None }, &|_| {}, &|_| {}, None, MAX_BODY, Some(deadline))
+    }
+
+    fn send_maybe(&self, req: Request, sent: &dyn Fn(u64), got: &dyn Fn(u64), stop: Option<&AtomicBool>, limit: u64, deadline: Option<web_time::Instant>) -> Result<Response> {
         let (method, path) = (req.method.clone(), req.url.split_once("://").and_then(|(_, r)| r.find('/').map(|i| r[i..].to_string())).unwrap_or_default());
         let host = req.url.split_once("://").map_or("", |(_, r)| r.split(['/', '?']).next().unwrap_or(r)).to_string();
         let t = web_time::Instant::now();
         let route = self.fixed.clone().unwrap_or_else(proxy::route);
-        let mut r = self.via(&route, &req, sent, stop, limit);
-        if (!self.public_share || req.method == "GET") && self.fixed.is_none() && !stop.is_some_and(|s| s.load(Ordering::SeqCst)) && matches!(r, Err((Error::Offline(_), true))) && let (again, true) = proxy::refresh() { r = self.via(&again, &req, sent, stop, limit) }
+        let mut r = self.via(&route, &req, sent, got, stop, limit, deadline);
+        if (!self.public_share || req.method == "GET") && self.fixed.is_none() && !stop.is_some_and(|s| s.load(Ordering::SeqCst)) && matches!(r, Err((Error::Offline(_), true))) && let (again, true) = proxy::refresh() { r = self.via(&again, &req, sent, got, stop, limit, deadline) }
         let paused = || stop.is_some_and(|s| s.load(Ordering::SeqCst));
         let r = r.map_err(|(e, _)| match e { Error::Offline(_) if paused() => Error::Offline(PAUSED.into()), Error::Offline(m) => Error::Offline(format!("{host}: {m}")), e => e });
         // `QUIET_CLOUD_TRACE=1`: each request and how long it took, on stderr.
@@ -153,7 +164,7 @@ impl UreqHttp {
 
 /// One request on `agent`; an error says whether it came before anything was sent (the
 /// connection, through the proxy or straight, couldn't be made), when another way may be tried.
-fn once(agent: &ureq::Agent, req: Request, counted: &dyn Fn(u64), stop: Option<&AtomicBool>, limit: u64) -> std::result::Result<Response, (Error, bool)> {
+fn once(agent: &ureq::Agent, req: Request, counted: &dyn Fn(u64), got: &dyn Fn(u64), stop: Option<&AtomicBool>, limit: u64, deadline: Option<web_time::Instant>) -> std::result::Result<Response, (Error, bool)> {
     let halt = || stop.is_some_and(|s| s.load(Ordering::SeqCst));
     if halt() { return Err((Error::Offline(PAUSED.into()), false)) }
     let mut b = ureq::http::Request::builder().method(req.method.as_str()).uri(&req.url);
@@ -168,7 +179,15 @@ fn once(agent: &ureq::Agent, req: Request, counted: &dyn Fn(u64), stop: Option<&
             let mut reader = Counted { body: std::io::Cursor::new(body), sent: counted, at: 0, stop };
             agent.run(b.body(ureq::SendBody::from_reader(&mut reader)).map_err(|e| (Error::Other(e.to_string()), false))?)
         }
-        None => agent.run(b.body(()).map_err(|e| (Error::Other(e.to_string()), false))?),
+        None => {
+            let mut request = b.body(()).map_err(|e| (Error::Other(e.to_string()), false))?;
+            if let Some(until) = deadline {
+                let left = until.saturating_duration_since(web_time::Instant::now());
+                if left.is_zero() { return Err((Error::Offline("download timed out".into()), false)) }
+                request = agent.configure_request(request).timeout_global(Some(left)).build();
+            }
+            agent.run(request)
+        }
     };
     let mut r = sent.map_err(|e| if halt() { (Error::Offline(PAUSED.into()), false) } else { let c = connecting(&e); (offline(e), c) })?;
     let status = r.status().as_u16();
@@ -181,7 +200,7 @@ fn once(agent: &ureq::Agent, req: Request, counted: &dyn Fn(u64), stop: Option<&
         if halt() { return Err((Error::Offline(PAUSED.into()), false)) }
         match std::io::Read::read(&mut from, &mut buf) {
             Ok(0) => break,
-            Ok(n) => body.extend_from_slice(&buf[..n]),
+            Ok(n) => { body.extend_from_slice(&buf[..n]); got(body.len() as u64); }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) => return Err((Error::Offline(e.to_string()), false)),
         }

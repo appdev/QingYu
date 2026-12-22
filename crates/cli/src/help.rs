@@ -50,10 +50,10 @@ pub const HELP: &str = "qingyu — read, search, edit and script a QingYu librar
   qingyu restore DOC VERSION              put a document back as it was
   qingyu trash [purge NAME…|empty] | qingyu untrash NAME…   the trash
   qingyu import PATH… [--in FOLDER]       files, a folder of notes, 思源笔记
-  qingyu settings [--trash-days N] [--history-limit N]   a top-level folder's settings
+  qingyu settings [--trash-days N] [--history-limit N] [--pictures beside|top]   a top-level folder's settings
   qingyu assets [clean [NAME…]]           pictures and files no document uses
 
-  qingyu folders [add PATH | remove NAME | rename NAME NEW | order NAME…]   the sidebar's top-level folders
+  qingyu folders [ls | switch PATH | rename NAME NEW]   the active workspace folder
   qingyu open DOC[#REF] | --folder F | --trash   show it in QingYu, at that block
   qingyu window front|fullscreen|center|size WxH|move X,Y|maximize|minimize|status   QingYu's window
   qingyu render DOC[#REF] --png [--width N] [--theme dark] [--section]   draw it into a PNG, as QingYu shows it
@@ -129,7 +129,9 @@ characters unless --max-chars says otherwise (0: everything).
 Blocks with ref, kind and text, filtered: --kind text|h1…h9|heading|bullet|
 ordered|todo|code|quote|callout|table|image|board|datatable…, --grep (any
 case), --done / --undone for todos. With #REF, only that block and its children.
-A heading also carries level and seq_auto (whether it numbers itself).
+A heading also carries level and seq_auto (whether it numbers itself). Blocks
+in a table's cells follow the table, with no ref of their own: the table's ref
+and their row and column (from 1) instead.
 
   qingyu blocks 发布计划 --kind todo --undone"),
     (&["links"], "qingyu links DOC
@@ -438,10 +440,12 @@ skipped; or 思源笔记 (a workspace, its data folder, a notebook, a .sy.zip),
 several notebooks inside one folder, each database a 数据表 (related ones in
 one file), with a report of what changed form (siyuan in the JSON: degraded,
 block_refs, broken_refs, tables, table_losses, databases …)."),
-    (&["settings"], "qingyu settings [--in FOLDER] [--trash-days N] [--history-limit N] [--set KEY=VALUE]…
+    (&["settings"], "qingyu settings [--in FOLDER] [--trash-days N] [--history-limit N] [--pictures beside|top] [--set KEY=VALUE]…
 
 设置 › 文档库 for each top-level folder (or the one --in names): how many days
-the trash keeps things (1–30), how many versions each document keeps (1–30).
+the trash keeps things (1–30), how many versions each document keeps (1–30),
+and where new pictures go (图片存放位置): beside, in each document's own
+<name>.assets folder (the default), or top, in the folder's .assets.
 Also shows where 快速笔记 go (the app's preference; set it in the app), and
 设置 › 编辑, which --set changes (the app takes it when it next comes forward):
   backspace_to_title, cjk_spacing, markdown_shortcuts, auto_pair,
@@ -455,7 +459,8 @@ Also shows where 快速笔记 go (the app's preference; set it in the app), and
 e.g. qingyu settings --set code_wrap=on --set code_indent=2"),
     (&["assets"], "qingyu assets | qingyu assets clean [NAME…]
 
-清理未使用的图片和附件: the files in .assets no document uses, with sizes;
+清理未使用的图片和附件: the files in .assets and in the documents' own
+<name>.assets folders that no document uses, with sizes;
 clean moves them (or the ones named) out, as the app does."),
     (&["info"], "qingyu info ITEM
 
@@ -538,24 +543,17 @@ app; that is `qingyu open`).
 An MCP server on stdin/stdout with two tools: `qingyu` (a command line) and
 `quiet_run` (a script). For agents that speak MCP but have no shell. E.g. in
 an MCP client's settings: {\"command\": \"qingyu\", \"args\": [\"mcp\"]}"),
-    (&["folders"], "qingyu folders [ls] | qingyu folders add PATH [--force] | qingyu folders remove NAME|PATH|KEY
-qingyu folders rename NAME|PATH|KEY NEW | qingyu folders order NAME|KEY…
+    (&["folders"], "qingyu folders [ls] | qingyu folders switch PATH [--force] | qingyu folders rename NAME|PATH|KEY NEW
 
-The top-level folders QingYu's sidebar lists on this computer (主页), as
-添加文件夹 / 从侧栏移除 in the app keep them: each line is name, path on disk,
-key, and `default` for the one new things go to. `add` opens a folder where it
-is (nothing is copied; a hidden .quiet folder is made in it); it must exist,
-not be open already, not be inside one that is open, not hold one, and not be
-a disk's top, the home folder or a system folder. A folder with a great many
-files (dependencies and build output not counted) asks first, as the app does:
---force adds it anyway.
-`remove` takes it off the sidebar; its files stay as they are. `rename`
-renames the folder on disk (重命名); `order` puts the ones named first, in
-that order, as a drag in the sidebar. A running
-QingYu shows the change within a few seconds. --dry-run checks, writes nothing.
+The active workspace folder QingYu has open on this computer: name, path on disk,
+key, and availability. `switch` switches to another folder where it is (nothing is
+copied; a hidden .quiet folder is made in it); it must exist and not be a disk's
+top, the home folder or a system folder. A folder with a great many files asks
+first: --force opens it anyway. `rename` renames the folder on disk (重命名).
+--dry-run checks, writes nothing.
 
-  qingyu folders add ~/Documents/Notes
-  qingyu folders remove Notes"),
+  qingyu folders switch ~/Documents/Notes
+  qingyu folders rename Notes Archive"),
     (&["window", "windows"], "qingyu window front | fullscreen [--exit] | center [--screen N] | size WxH
 qingyu window move X,Y [--screen N] | maximize | minimize | status [--json]
 
@@ -609,7 +607,7 @@ trash (after `qingyu rm`, say). `qingyu new … --open` opens what it made. Qing
 is launched if it isn't running. It goes through a qingyumd:// link, which only
 navigates: it prints the link; --dry-run prints it without opening it. The
 link goes to the installed QingYu (a development preview does not take them). With
---library DIR, that folder must be open in QingYu (`qingyu folders add`).
+--library DIR, that folder must be open in QingYu (`qingyu folders switch`).
 
   qingyu open 工作/周报#风险
   qingyu open --folder 工作/项目"),

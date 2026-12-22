@@ -434,7 +434,7 @@ impl Workspace {
                 .child(share_hint(tr("文中的网络图片也会上传到分享页。", "Remote images in the note will also be uploaded to the public page."))));
         }
         let dialog = dialog.footer(footer);
-        Some(deferred(scrim().child(dialog)).with_priority(3).into_any_element())
+        Some(deferred(scrim().child(dialog)).with_priority(crate::design::layer::DIALOG).into_any_element())
     }
 
     pub(crate) fn render_web_share_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -481,7 +481,7 @@ impl Workspace {
                 let _ = workspace.update(cx, |w, cx| w.choose_web_share_dialog(&token, Choice::Dismiss, window, cx));
             }, None::<fn(&mut Window, &mut App)>)
             .footer(footer);
-        Some(deferred(scrim().child(dialog)).with_priority(4).into_any_element())
+        Some(deferred(scrim().child(dialog)).with_priority(crate::design::layer::LIFT).into_any_element())
     }
 
     fn choose_web_share_dialog(&mut self, token: &Arc<()>, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {

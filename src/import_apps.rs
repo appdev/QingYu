@@ -136,6 +136,6 @@ impl Render for ImportApps {
             .child(crate::table::style::inset_list("import-app-list").children(sources))
             .children(found);
         deferred(scrim().id("import-apps-mask").on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.emit(ImportAsk::Close))).child(dialog))
-            .with_priority(3)
+            .with_priority(crate::design::layer::DIALOG)
     }
 }

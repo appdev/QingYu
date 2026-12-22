@@ -125,7 +125,7 @@ fn jet_label(whole_day: bool, cur: i64) -> String {
 pub fn default_reminder(now: i64) -> InlineReminder {
     let tod = now - day_start(now);
     let expire = day_start(now) + DAY + tod / SLOT * SLOT;
-    InlineReminder { expire, notify: expire, should_notify: true, whole_day: false }
+    InlineReminder { expire, notify: expire, should_notify: true, whole_day: false, countdown: false }
 }
 
 /// 设置时间 / 提醒 toggled (`handleNotifyChange`): a reminder made timed
@@ -142,7 +142,7 @@ pub fn toggle(r: &InlineReminder, whole_day: bool, should_notify: bool, now: i64
     };
     let expire = day + tod;
     let jet = if changed_day || should_notify != r.should_notify { jet_lags(whole_day, jet)[0].1 } else { jet };
-    InlineReminder { expire, notify: expire + jet, should_notify, whole_day }
+    InlineReminder { expire, notify: expire + jet, should_notify, whole_day, countdown: false }
 }
 
 /// Moves the reminder to local day `day`, keeping its time and 提醒.
@@ -576,7 +576,7 @@ impl Editor {
         let y = if below + h > vh - 8. { f32::from(a.top()) - 4. - h } else { below };
         let col = col.child(crate::design::scroll::bar(key, &handle, crate::design::geo().menu_r));
         let list = super::countdown::list_box(("rm-list-box", ix)).w(px(w)).child(col).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-        vec![deferred(anchored().position_mode(AnchoredPositionMode::Window).position(point(a.left(), px(y))).child(list)).with_priority(3).into_any_element()]
+        vec![deferred(anchored().position_mode(AnchoredPositionMode::Window).position(point(a.left(), px(y))).child(list)).with_priority(crate::design::layer::DIALOG).into_any_element()]
     }
 }
 

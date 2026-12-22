@@ -120,7 +120,11 @@ Importar desde otra app… (en el menú Archivo) busca en el ordenador tus bibli
 | **Linux** (x86_64, experimental) | [QingYu-x86_64.AppImage](https://qynotes.com/#download) | glibc 2.35 o posterior (Ubuntu 22.04 o más reciente) |
 | **macOS** (Intel) | [QingYu-macos-x86_64.dmg](https://qynotes.com/#download) | macOS 13 o posterior |
 
-- **macOS**: abre el `.dmg`, arrastra QingYu al acceso directo de Aplicaciones que hay al lado y ábrela desde Aplicaciones. La app y la imagen de disco están firmadas y notarizadas por Apple. El `.zip` de la página de Releases contiene la misma app; es lo que descargan las actualizaciones integradas. También puedes instalarla con Homebrew: `brew install --cask quiet-md` (también pone `quiet` en tu PATH).
+- **macOS**: recomendamos instalarla con Homebrew, que quita el bloqueo del primer arranque y añade `qingyu` al PATH:
+  ```sh
+  brew install --cask appdev/tap/qingyu
+  ```
+  Actualízala con `brew upgrade --cask qingyu` o deja que la app se actualice sola; desinstálala con `brew uninstall --cask qingyu`. Para instalarla a mano, descarga el `.dmg` de tu procesador, ábrelo y arrastra la app al acceso directo de Aplicaciones que hay al lado. La app aún no está notarizada por Apple, así que si macOS impide abrirla la primera vez, ejecuta `xattr -dr com.apple.quarantine /Applications/Quiet.app` una vez en Terminal; las versiones instaladas por el actualizador integrado no lo necesitan. El `.zip` de la página de Releases contiene la misma app; es lo que descargan las actualizaciones integradas.
 - **Windows**: ejecuta el instalador. Por defecto se instala solo para el usuario actual, y desinstalarla nunca borra tus notas. Si aparece SmartScreen en el primer arranque, haz clic en **Más información → Ejecutar de todas formas**.
 - **Linux** (experimental): `chmod +x QingYu-*.AppImage` y ejecútala; sin FUSE, añade `--appimage-extract-and-run`. La AppImage admite actualizaciones desde la app a partir de la 0.1.10; las versiones de Linux anteriores necesitan una instalación manual una sola vez. Por ahora solo se ha probado a mano en Omarchy con Wayland; consulta las [notas para Linux](../../CONTRIBUTING.md#linux-experimental).
 

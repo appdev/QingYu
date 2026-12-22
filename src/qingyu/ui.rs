@@ -37,6 +37,20 @@ pub struct State {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SyncTab { QingYu, CustomS3 }
 
+// The Play app can use existing cloud plans. Only the direct Android download accepts codes.
+#[cfg(not(target_family = "wasm"))]
+fn can_redeem() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        static DIRECT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *DIRECT.get_or_init(|| crate::android::with_activity(|env, activity|
+            Ok(crate::android::string(env, activity, "getPackageName").as_deref() == Some(crate::APP_ID))
+        ).unwrap_or(false))
+    }
+    #[cfg(not(target_os = "android"))]
+    { true }
+}
+
 impl Workspace {
     /// 绑定了轻羽云的顶层文件夹 `top` 旁的小标记，和 Quiet 云同步的标记一个样子：同步中转一个 12pt
     /// 的细圈，出错时一个琥珀色圆点（点它打开「设置 › 同步」），平时什么都不显示。`slot` 是点击区边长。
@@ -216,6 +230,17 @@ fn qy_key_prompt(custom_s3: bool, key: Option<&KeyState>) -> (&'static str, &'st
     }
 }
 
+fn ago(ms: u64) -> String {
+    let secs = ms / 1000;
+    let ago = crate::time::now().saturating_sub(secs);
+    match ago {
+        0..60 => tr("刚刚", "just now").to_string(),
+        60..3600 => crate::localized_count!(ago / 60, "{} 分钟前", "{} minute ago", "{} minutes ago", ago / 60),
+        3600..86_400 => crate::localized_count!(ago / 3600, "{} 小时前", "{} hour ago", "{} hours ago", ago / 3600),
+        _ => crate::ui::format_time(secs),
+    }
+}
+
 /// 笔记库那一行的同步状态
 fn qy_status_text(v: &View) -> String {
     let syncing = matches!(v.sync, SyncPhase::Syncing);
@@ -228,7 +253,7 @@ fn qy_status_text(v: &View) -> String {
         },
         SyncPhase::Paused => tr("已暂停", "Paused").to_string(),
         SyncPhase::Synced { at, uploaded, downloaded, conflicts, skipped_non_md } => {
-            let mut parts = vec![format!("{} · {}", tr("已同步", "Synced"), crate::cloud::ui::ago(at.saturating_mul(1000)))];
+            let mut parts = vec![format!("{} · {}", tr("已同步", "Synced"), ago(at.saturating_mul(1000)))];
             if *uploaded > 0 { parts.push(format!("{} {uploaded}", tr("上传", "Uploaded"))); }
             if *downloaded > 0 { parts.push(format!("{} {downloaded}", tr("下载", "Downloaded"))); }
             if *conflicts > 0 { parts.push(format!("{} {conflicts}", tr("冲突副本", "Conflicts"))); }
@@ -268,7 +293,7 @@ impl Workspace {
         let col = div().w_full().flex().flex_col().gap(px(g.section_gap)).children(self.qy_messages(&v, cx));
         if v.profile.is_none() { return col.child(self.qy_signed_out(&v, cx)); }
         #[cfg(mobile)]
-        if self.settings.read(cx).settings_phone.get() {
+        if crate::design::rows::NARROW.get() {
             return col.child(self.qy_account_phone(&v, cx))
                 .child(self.qy_sync_group(SyncBackend::QingYu, &v, cx))
                 .child(crate::settings::phone_group("qy-footer", None, Some(tr("本机文件夹和笔记会保留，只是停止与轻羽云同步。", "Local folders and notes stay on this device; syncing with QingYu stops.")), vec![
@@ -296,7 +321,7 @@ impl Workspace {
             tr("笔记只在这台电脑上，是普通文件。开启后可使用轻羽云或自定义 S3 同步。", "Your notes stay on this computer as ordinary files. Turn this on to sync with QingYu Cloud or custom S3.")
         };
         #[cfg(mobile)]
-        if self.settings.read(cx).settings_phone.get() {
+        if crate::design::rows::NARROW.get() {
             use crate::design::mobile::ListRow;
             return crate::settings::phone_group("qy-master-sync", None, Some(desc), vec![
                 ListRow::new("qy-master-switch").title(tr("云同步", "Cloud sync"))
@@ -515,13 +540,13 @@ impl Workspace {
                     })),
             );
         #[cfg(not(target_family = "wasm"))]
-        let actions = actions
+        let actions = actions.when(can_redeem(), |a| a
             .child(Button::outline("qy-redeem").sized(ButtonSize::Sm).label(tr("激活码", "Redeem")).disabled(v.busy)
-                .on_click(cx.listener(|w, _, window, cx| w.open_qy_redeem(window, cx))));
+                .on_click(cx.listener(|w, _, window, cx| w.open_qy_redeem(window, cx)))));
 
         let actions = actions.child(Button::ghost("qy-refresh").sized(ButtonSize::Sm).label(tr("刷新", "Refresh"))
             .disabled(v.busy).on_click(cx.listener(|_, _, _, cx| QingYu::refresh_account(cx))));
-        let phone = self.settings.read(cx).settings_phone.get();
+        let phone = crate::design::rows::NARROW.get();
         let detail = |text: String| div().text_size(px(g.text - 1.)).text_color(color::muted_foreground()).truncate().child(text);
         let names = div().flex_1().min_w_0().flex().flex_col().gap(px(2.))
             .child(div().text_size(px(g.text)).font_weight(FontWeight::MEDIUM).text_color(color::foreground()).truncate().child(who.clone()))
@@ -601,11 +626,12 @@ impl Workspace {
                 else { s.expires_at.as_ref().map(|exp| format!("{} {}", tr("到期", "Expires"), exp.split('T').next().unwrap_or(exp))) };
             rows.push(ListRow::new("qy-plan").passive().title(tr("套餐", "Plan")).subtitle(sub).detail(kind).into_any_element());
         }
-        // 前期常用：直接放在账号组里，不藏进「账号操作」
-        rows.push(ListRow::new("qy-redeem").title(tr("激活码", "Redeem")).chevron()
-            .when(v.usage.is_none(), |r| r.ends(false, true))
-            .when(v.busy, |r| r.passive().opacity(0.5))
-            .when(!v.busy, |r| r.on_click(cx.listener(|w, _, window, cx| w.open_qy_redeem(window, cx)))).into_any_element());
+        if can_redeem() {
+            rows.push(ListRow::new("qy-redeem").title(tr("激活码", "Redeem")).chevron()
+                .when(v.usage.is_none(), |r| r.ends(false, true))
+                .when(v.busy, |r| r.passive().opacity(0.5))
+                .when(!v.busy, |r| r.on_click(cx.listener(|w, _, window, cx| w.open_qy_redeem(window, cx)))).into_any_element());
+        }
         if let Some(ref u) = v.usage {
             let ratio = (u.used_bytes as f32 / u.quota_bytes.max(1) as f32).clamp(0.0, 1.0);
             rows.push(div().w_full().flex().flex_col()
@@ -715,7 +741,7 @@ impl Workspace {
     /// 密钥和笔记库两行（有冲突时再接一组待处理冲突）。
     pub(super) fn qy_sync_group(&self, backend: SyncBackend, v: &View, cx: &mut Context<Self>) -> Div {
         #[cfg(mobile)]
-        if self.settings.read(cx).settings_phone.get() { return self.qy_sync_phone(backend, v, cx); }
+        if crate::design::rows::NARROW.get() { return self.qy_sync_phone(backend, v, cx); }
         let g = geo();
         let mut rows: Vec<AnyElement> = Vec::new();
         #[cfg(not(target_family = "wasm"))]
@@ -891,7 +917,7 @@ impl Workspace {
                 .on_click(cx.listener(move |_, _, _, cx| {
                     QingYu::resolve_conflict(rel_remote.clone(), super::ConflictAction::KeepRemote, cx);
                 }));
-            if self.settings.read(cx).settings_phone.get() {
+            if crate::design::rows::NARROW.get() {
                 let g = geo();
                 conflict_rows.push(
                     div().w_full().px(px(g.item_px)).py(px(g.item_py)).flex().flex_col().gap(px(8.))

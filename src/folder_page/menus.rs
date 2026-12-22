@@ -17,6 +17,7 @@ pub(crate) enum SortAct {
     Dir(SortDir),
     /// 文件夹优先 on or off (not under 手动排序).
     FoldersFirst,
+    NewFirst(bool),
     /// A folder's own sort picked, or `None`: it follows the one above it again.
     FolderSort(String, Option<SortSpec>),
     /// 显示's view for a folder's page.
@@ -27,6 +28,10 @@ pub(crate) enum SortAct {
     CloseView,
     /// A phone: a folder's own sort, in a sheet (`open_folder_sort`).
     Sheet(String),
+    /// The sidebar's 排序 menu shut.
+    CloseSortMenu,
+    /// Every folder sorted on its own (these) follows the global order again.
+    FollowGlobal(Vec<String>),
 }
 
 pub(crate) type OnSort = Rc<dyn Fn(SortAct, &mut Window, &mut App)>;
@@ -53,13 +58,11 @@ pub(crate) fn sub_shut(set: SubSet) -> impl Fn(&MouseMoveEvent, &mut Window, &mu
 
 impl FolderPage {
     /// A folder menu's 排序 row (文件夹级排序), `label` for its menu; its submenu (`sort_sub`) is
-    /// `open`. Off under 手动排序, which uses no folder's own sort. On a phone a tap opens `sheet`'s
-    /// sort in a sheet instead.
+    /// `open`; under 手动排序 too, the folder then sorting on its own while the rest stay as
+    /// arranged. On a phone a tap opens `sheet`'s sort in a sheet instead.
     pub(crate) fn sort_row(&self, id: &'static str, label: &'static str, open: bool, set: SubSet, sheet: Option<String>, to: &OnSort) -> MenuItem {
-        let manual = self.manual();
         let (hover, key, click, to) = (set.clone(), set.clone(), set, to.clone());
-        // a finger on the greyed row learns why (`open_folder_sort`)
-        MenuItem::new(id).icon("sort-down").label(label).submenu(true).open(open && !manual).disabled(manual && !crate::design::touch())
+        MenuItem::new(id).icon("sort-down").label(label).submenu(true).open(open)
             .child(canvas(|b, _, _| SORT_ROW.with(|r| r.set(Some(b))), |_, _, _, _| {}).absolute().inset_0())
             .on_hover(crate::design::sub_hover(move |on: &bool, window, cx| { if *on && !phone(window) { hover(true, window, cx); } }))
             .opens(move |window, cx| { key(true, window, cx); })
@@ -69,7 +72,7 @@ impl FolderPage {
             .on_click(move |_, window, cx| {
                 if phone(window) {
                     if let Some(id) = sheet.clone() { to(SortAct::Sheet(id), window, cx) }
-                } else if !manual { click(true, window, cx); }
+                } else { click(true, window, cx); }
             })
     }
 
@@ -77,7 +80,7 @@ impl FolderPage {
     /// and 升序 / 降序 once `folder` sorts on its own. Picking the order it has flips it, as the
     /// global rows do.
     pub(crate) fn sort_sub(&self, folder: &str, open: bool, set: SubSet, to: &OnSort) -> Option<AnyElement> {
-        let row = SORT_ROW.with(|r| r.get()).filter(|_| open && !self.manual());
+        let row = SORT_ROW.with(|r| r.get()).filter(|_| open);
         let Some(row) = row else { SORT_SUB.with(|s| s.set(None)); return None };
         let pad = px(crate::design::menu::PAD);
         let own = self.own_sort(folder);
@@ -108,7 +111,7 @@ impl FolderPage {
                     .on_click(ask(to, SortAct::FolderSort(folder.to_string(), Some(SortSpec { field: spec.field, dir })))));
             }
         }
-        Some(deferred(crate::design::beside(span, crate::design::menu::SUB_GAP, false).child(sub)).with_priority(2).into_any_element())
+        Some(deferred(crate::design::beside(span, crate::design::menu::SUB_GAP, false).child(sub)).with_priority(crate::design::layer::MENU).into_any_element())
     }
 
     /// The rows of a phone's sheet for `folder`'s own sort: what `sort_sub` lists. A pick shows
@@ -143,8 +146,8 @@ impl FolderPage {
     pub(crate) fn sort_rows(&self, mut menu: Popover, folder: Option<&str>, entries: &[Entry], set: SubSet, sheet: Option<String>, to: &OnSort) -> Popover {
         // #732: on a folder inside a top-level folder the rows are the order its page shows and set
         // that folder's own (文件夹级排序), not the default every folder follows; the top-level
-        // folder's page sets the default. 手动排序 is one order for all, as before.
-        if let Some(folder) = folder.filter(|f| crate::shared_store::top_of_row(f).is_none() && !self.manual()) {
+        // folder's page sets the default. Under 手动排序 too: 审核 can list by 最近修改时间 alone.
+        if let Some(folder) = folder.filter(|f| crate::shared_store::top_of_row(f).is_none()) {
             return self.folder_sort_rows(menu, folder, entries, to);
         }
         for (index, order) in SORTS.into_iter().enumerate() {
@@ -157,6 +160,7 @@ impl FolderPage {
                 menu = menu.child(MenuItem::new(SharedString::from(format!("page-dir-{index}"))).label(dir.label()).checked(self.sort_dir == dir).on_click(ask(to, SortAct::Dir(dir))));
             }
         }
+        if self.effective_order(folder, entries).field == PageSort::Manual { menu = self.new_position_rows(menu, to); }
         menu = menu.child(MenuSeparator::new()).child(MenuItem::new("page-folders-first").label(tr("文件夹优先", "Folders first")).checked(self.folders_first && !self.manual())
             .when(self.manual(), |d| d.opacity(0.4))
             .on_click(ask(to, SortAct::FoldersFirst)));
@@ -167,29 +171,42 @@ impl FolderPage {
         menu
     }
 
+    fn new_position_rows(&self, menu: Popover, to: &OnSort) -> Popover {
+        menu.child(MenuSeparator::new())
+            .child(MenuItem::new("page-new-top").label(tr("新建项放在顶部", "New items at top")).checked(self.new_first).on_click(ask(to, SortAct::NewFirst(true))))
+            .child(MenuItem::new("page-new-bottom").label(tr("新建项放在底部", "New items at bottom")).checked(!self.new_first).on_click(ask(to, SortAct::NewFirst(false))))
+    }
+
     /// [`Self::sort_rows`] for `folder`'s page: what it shows by (its own sort, else the nearest
     /// folder's above it, else the default) checked; a pick gives it a sort of its own, and
     /// 跟随上级 hands it back to the folder above.
     fn folder_sort_rows(&self, mut menu: Popover, folder: &str, entries: &[Entry], to: &OnSort) -> Popover {
         let own = self.own_sort(folder);
-        let shown = self.sort_owner(Some(folder), entries).and_then(|o| self.own_sort(o)).unwrap_or(SortSpec { field: self.sort, dir: self.sort_dir });
+        let owner = self.sort_owner(Some(folder), entries).map(str::to_string);
+        let shown = owner.as_deref().and_then(|o| self.own_sort(o)).unwrap_or(SortSpec { field: self.sort, dir: self.sort_dir });
         for (index, order) in SORTS.into_iter().enumerate() {
             let g = SharedString::from(format!("page-order-{index}"));
             let dir = if shown.field == order { shown.dir.flip() } else { order.default_dir() };
-            // 手动排序 is everyone's order, as it was
-            let pick = if order == PageSort::Manual { SortAct::Sort(order) } else { SortAct::FolderSort(folder.to_string(), Some(SortSpec { field: order, dir })) };
+            // 手动排序 is everyone's order, as it was; the folder whose own sort this page showed
+            // follows it again, so the page shows the hand order it asked for
+            let picks = if order == PageSort::Manual { [Some(SortAct::Sort(order)), owner.clone().map(|o| SortAct::FolderSort(o, None))] }
+                else { [Some(SortAct::FolderSort(folder.to_string(), Some(SortSpec { field: order, dir }))), None] };
             let to = to.clone();
             menu = menu.child(MenuItem::new(g).label(crate::l10n::label(order.label())).checked(shown.field == order)
-                .on_click(move |_, window, cx| { to(SortAct::CloseView, window, cx); to(pick.clone(), window, cx); }));
+                .on_click(move |_, window, cx| { to(SortAct::CloseView, window, cx); for a in picks.iter().flatten() { to(a.clone(), window, cx); } }));
         }
-        menu = menu.child(MenuSeparator::new());
-        for (index, dir) in [SortDir::Asc, SortDir::Desc].into_iter().enumerate() {
-            menu = menu.child(MenuItem::new(SharedString::from(format!("page-dir-{index}"))).label(dir.label()).checked(shown.dir == dir)
-                .on_click(ask(to, SortAct::FolderSort(folder.to_string(), Some(SortSpec { field: shown.field, dir })))));
+        // 手动排序 has no direction
+        if shown.field.directional() {
+            menu = menu.child(MenuSeparator::new());
+            for (index, dir) in [SortDir::Asc, SortDir::Desc].into_iter().enumerate() {
+                menu = menu.child(MenuItem::new(SharedString::from(format!("page-dir-{index}"))).label(dir.label()).checked(shown.dir == dir)
+                    .on_click(ask(to, SortAct::FolderSort(folder.to_string(), Some(SortSpec { field: shown.field, dir })))));
+            }
         }
-        let first = to.clone();
+        let (first, by_hand) = (to.clone(), !shown.field.directional());
+        if by_hand { menu = self.new_position_rows(menu, to); }
         menu.child(MenuSeparator::new())
-            .child(MenuItem::new("page-folders-first").label(tr("文件夹优先", "Folders first")).checked(self.folders_first)
+            .child(MenuItem::new("page-folders-first").label(tr("文件夹优先", "Folders first")).checked(self.folders_first && !by_hand).when(by_hand, |d| d.opacity(0.4))
                 .on_click(move |_, window, cx| { first(SortAct::FoldersFirst, window, cx); first(SortAct::CloseView, window, cx); }))
             .child(MenuItem::new("page-sort-follow").label(tr("跟随上级排序", "Same as the folder above")).checked(own.is_none())
                 .on_click(ask(to, SortAct::FolderSort(folder.to_string(), None))))
@@ -230,5 +247,28 @@ impl FolderPage {
             .child(MenuSeparator::new())
             .child(MenuLabel::new(tr("排序", "Sort by")));
         self.sort_rows(menu, folder, entries, set, sheet, to)
+    }
+}
+
+impl FolderPage {
+    /// The sidebar header's 排序 menu: the global order every folder follows (显示 › 排序 on a
+    /// top-level folder's page sets the same), and, when some folders sort on their own, how many
+    /// and a way to hand them all back. A folder's own sort still wins over the global one.
+    pub(crate) fn global_sort_menu(&self, entries: &[Entry], to: &OnSort) -> Popover {
+        let (out, keys) = (to.clone(), to.clone());
+        let menu = Popover::new("sidebar-sort-menu").menu().w(px(crate::design::menu_w::SM))
+            .on_mouse_down_out(move |_: &MouseDownEvent, window, cx| out(SortAct::CloseSortMenu, window, cx))
+            .keyboard(move |window, cx| keys(SortAct::CloseSortMenu, window, cx))
+            .child(MenuLabel::new(tr("排序", "Sort by")));
+        let none: SubSet = Rc::new(|_, _, _| false);
+        let mut menu = self.sort_rows(menu, None, entries, none, None, to);
+        let own = self.own_sorted(entries);
+        if !own.is_empty() {
+            let n = own.len();
+            menu = menu.child(MenuSeparator::new())
+                .child(MenuLabel::new(if n == 1 { crate::localized_format!("{} 个文件夹单独排序", "{} folder sorts on its own", n) } else { crate::localized_format!("{} 个文件夹单独排序", "{} folders sort on their own", n) }))
+                .child(MenuItem::new("sidebar-sort-follow").label(tr("全部改回跟随全局", "All follow global")).on_click(ask(to, SortAct::FollowGlobal(own))));
+        }
+        menu
     }
 }

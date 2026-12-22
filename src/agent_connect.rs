@@ -11,7 +11,7 @@ use gpui::{prelude::FluentBuilder, *};
 use std::path::PathBuf;
 
 /// What the agent follows to install the skill and the CLI (`docs/AGENT_INSTALL.md`).
-const GUIDE: &str = "https://github.com/s1dashu/quiet-md/blob/main/docs/AGENT_INSTALL.md";
+const GUIDE: &str = "https://github.com/appdev/QingYu/blob/main/docs/AGENT_INSTALL.md";
 
 /// The sentence to paste to the agent.
 pub(crate) fn prompt() -> String {
@@ -19,21 +19,21 @@ pub(crate) fn prompt() -> String {
 }
 
 /// The skill's install line (Vercel's `skills` CLI, the agents' common installer).
-pub(crate) const SKILL_ADD: &str = "npx skills add s1dashu/quiet-md";
+pub(crate) const SKILL_ADD: &str = "npx skills add appdev/QingYu";
 
-/// The `quiet` beside the app's own binary (in the .app on macOS, the install
+/// The `qingyu` beside the app's own binary (in the .app on macOS, the install
 /// folder on Windows, `bin/` on Linux).
 #[cfg(target_os = "macos")]
 pub(crate) fn bundled_cli() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let p = exe.parent()?.join(if cfg!(windows) { "quiet.exe" } else { "quiet" });
+    let p = exe.parent()?.join(if cfg!(windows) { "qingyu.exe" } else { "qingyu" });
     p.is_file().then_some(p)
 }
 
 /// macOS: the link 安装命令行工具 makes, in a folder of the user's own (no
 /// administrator password).
 #[cfg(target_os = "macos")]
-fn link_path() -> Option<PathBuf> { dirs::home_dir().map(|h| h.join(".local/bin/quiet")) }
+fn link_path() -> Option<PathBuf> { dirs::home_dir().map(|h| h.join(".local/bin/qingyu")) }
 
 /// Whether `quiet` in the link folder is this app's.
 #[cfg(target_os = "macos")]
@@ -66,7 +66,7 @@ pub fn prefetch_panel_web() {
     if !has(codex.join("config.toml"), "[plugins.\"quiet@") && !has(home.join(".claude/plugins/installed_plugins.json"), "\"quiet@") { return }
     let web = fdl_core::app_dirs::local_data_dir().join("web").join(env!("CARGO_PKG_VERSION"));
     if web.join("quiet_md_bg.wasm").is_file() { return }
-    let Some(cli) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join(if cfg!(windows) { "quiet.exe" } else { "quiet" }))).filter(|p| p.is_file()) else { return };
+    let Some(cli) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join(if cfg!(windows) { "qingyu.exe" } else { "qingyu" }))).filter(|p| p.is_file()) else { return };
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(20));
         let r = std::process::Command::new(&cli).args(["mcp", "--fetch-web"]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();

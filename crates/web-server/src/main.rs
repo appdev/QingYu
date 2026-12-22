@@ -15,13 +15,14 @@ use fdl_core::web_library::{QINGYU, QingYuCommand as Command, SNAPSHOT, Save, WR
 use library::{Error, Library};
 use qingyu::QingYu;
 use sha2::{Digest, Sha256};
-use std::{env, net::SocketAddr, path::PathBuf, sync::{Arc, Mutex}, time::Duration};
+use std::{env, net::SocketAddr, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::Duration};
 use subtle::ConstantTimeEq;
 use tower_http::services::ServeDir;
 
 struct Host {
     library: Mutex<Library>,
     qingyu: Mutex<QingYu>,
+    saved: AtomicBool,
 }
 
 type Shared = Arc<Host>;
@@ -40,7 +41,7 @@ async fn main() -> Result<()> {
     let assets = assets.canonicalize()?;
     ensure!(!root.starts_with(&assets) && !assets.starts_with(&root), "the notes directory and Web assets must be separate");
     let qingyu = QingYu::open(library.state_dir());
-    let shared = Arc::new(Host { library: Mutex::new(library), qingyu: Mutex::new(qingyu) });
+    let shared = Arc::new(Host { library: Mutex::new(library), qingyu: Mutex::new(qingyu), saved: AtomicBool::new(false) });
     let app = Router::new()
         .route(SNAPSHOT, get(snapshot).post(save))
         .route(QINGYU, get(qingyu_status).post(qingyu_command).layer(DefaultBodyLimit::max(16 * 1024)))
@@ -84,7 +85,9 @@ async fn snapshot(State(shared): State<Shared>) -> Result<impl IntoResponse, Err
 async fn save(State(shared): State<Shared>, headers: HeaderMap, Json(save): Json<Save>) -> Result<impl IntoResponse, Error> {
     // A cross-origin page cannot attach this header without a successful CORS preflight.
     if !headers.get(WRITE_HEADER).is_some_and(|value| value == "1") { return Err(Error::Forbidden) }
-    Ok(Json(on_disk(shared, move |lib| lib.save(save)).await?))
+    let saved = on_disk(shared.clone(), move |lib| lib.save(save)).await?;
+    shared.saved.store(true, Ordering::Relaxed);
+    Ok(Json(saved))
 }
 
 async fn qingyu_status(State(shared): State<Shared>) -> Response {
@@ -116,13 +119,42 @@ async fn qingyu_command(State(shared): State<Shared>, headers: HeaderMap, Json(c
 }
 
 async fn sync_periodically(shared: Shared) {
-    let mut clock = tokio::time::interval(Duration::from_secs(10));
+    let mut clock = tokio::time::interval(Duration::from_millis(500));
     loop {
         clock.tick().await;
         let shared = shared.clone();
         let _ = tokio::task::spawn_blocking(move || {
             let Ok(mut sync) = shared.qingyu.try_lock() else { return };
+            if shared.saved.swap(false, Ordering::Relaxed) { sync.saved(std::time::Instant::now()); }
             if sync.due() && let Ok(mut library) = shared.library.try_lock() { let _ = sync.sync(&mut library); }
         }).await;
     }
+}
+
+#[tokio::test]
+async fn web_save_signals_sync_without_waiting_for_the_account_lock() {
+    use fdl_core::web_library::{Change, Contents};
+    let tmp = tempfile::tempdir().unwrap();
+    let library = Library::open(tmp.path()).unwrap();
+    let revision = library.revision().unwrap();
+    let qingyu = QingYu::open(library.state_dir());
+    let shared = Arc::new(Host { library: Mutex::new(library), qingyu: Mutex::new(qingyu), saved: AtomicBool::new(false) });
+    let mut headers = HeaderMap::new();
+    headers.insert(WRITE_HEADER, "1".parse().unwrap());
+    let body = Save { id: "7d8b859a-e603-46df-a139-180124781409".into(), revision, changes: vec![
+        Change { path: "test.md".into(), value: Contents::File(STANDARD.encode("test")) },
+    ] };
+    let (locked, ready) = std::sync::mpsc::channel();
+    let (release, waiting) = std::sync::mpsc::channel();
+    let host = shared.clone();
+    let worker = std::thread::spawn(move || {
+        let _guard = host.qingyu.lock().unwrap();
+        locked.send(()).unwrap();
+        waiting.recv_timeout(Duration::from_secs(3)).unwrap();
+    });
+    ready.recv().unwrap();
+    assert!(save(State(shared.clone()), headers, Json(body)).await.is_ok());
+    assert!(shared.saved.load(Ordering::Relaxed));
+    release.send(()).unwrap();
+    worker.join().unwrap();
 }

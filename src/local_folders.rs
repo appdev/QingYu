@@ -8,12 +8,16 @@ use crate::l10n::tr;
 use gpui::*;
 use std::path::PathBuf;
 
-pub(crate) const fn single_workspace() -> bool { true }
-
-/// Folders to open: the system open panel, or a scripted answer.
+/// Folder to open as the single note library: the system open panel, or a scripted answer.
 pub(crate) fn pick(cx: &mut App) -> impl std::future::Future<Output = Option<Vec<PathBuf>>> + use<> {
     let picked = crate::devtools::take_pick();
-    let prompt = picked.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: true, prompt: Some(tr("添加到侧栏", "Add to Sidebar").into()), extensions: None }));
+    let prompt = picked.is_none().then(|| cx.prompt_for_paths(PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: Some(tr("选择笔记库", "Choose Note Library").into()),
+        extensions: None,
+    }));
     async move {
         match prompt {
             Some(p) => p.await.ok().and_then(Result::ok).flatten(),
@@ -22,9 +26,11 @@ pub(crate) fn pick(cx: &mut App) -> impl std::future::Future<Output = Option<Vec
     }
 }
 
-/// 添加文件夹…, as this build adds one: where it makes a folder instead (the web: `new_folder_dialog`), and
-/// on Android, where a picked folder is copied into the app (no lasting access to the folder itself, #740).
-pub(crate) fn add_folder_label() -> &'static str { if cfg!(target_family = "wasm") { tr("新建文件夹…", "New Folder…") } else if cfg!(target_os = "android") { tr("导入文件夹副本…", "Import a folder copy…") } else { tr("添加文件夹…", "Add folder…") } }
+/// Library-selection label.
+pub(crate) fn add_folder_label() -> &'static str {
+    if cfg!(target_os = "android") { tr("导入文件夹副本…", "Import a folder copy…") }
+    else { tr("选择笔记库…", "Choose Note Library…") }
+}
 
 #[cfg(test)]
 mod tests {

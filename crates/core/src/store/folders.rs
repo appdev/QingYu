@@ -2,17 +2,29 @@ use super::*;
 
 impl Store {
     /// Independent handle for background tree writes; begin_write reloads under the library lock.
-    /// It takes the parsed documents along, so its `list` reads only files that changed.
+    /// It takes the parsed documents along, so its `list` reads only files that changed (still being
+    /// read at launch: the reading goes along, `Deferred::hand_over`).
     pub fn tree_writer(&self) -> Self {
         Self { file_changes: vec![], top_dir: self.top_dir.clone(), index: self.index.clone(), foreign: self.foreign.clone(), trash: self.trash.clone(), flat: self.flat,
-            loaded: Default::default(), written: Default::default(), copied: Default::default(), comment_seen: Default::default(), parsed: self.parsed.clone(), checked: self.checked.clone(), inodes: self.inodes.clone(), inodes_due: Default::default(), writes: Default::default(), warnings: vec![], migrated: None, batch: Default::default(), view: Default::default(),
-            v5: self.v5, me: self.me.clone(), clock: self.clock.clone(), seen: self.seen.clone(), merged: self.merged.clone(), key: self.key.clone(), place_by_hand: self.place_by_hand, v6: self.v6, seen_trash: self.seen_trash.clone(), purging: Default::default(), synced: Default::default(), tables_kept: Default::default(), name_later: Default::default(), outside: Default::default(), marks: Default::default() , here: self.here.clone() , clean_due: None, v4_stars: self.v4_stars.clone() }
+            loaded: Default::default(), written: Default::default(), copied: Default::default(), reads_as: Default::default(), comment_seen: Default::default(), parsed: self.parsed.hand_over(), checked: self.checked.clone(), inodes: self.inodes.clone(), inodes_due: Default::default(), writes: Default::default(), warnings: vec![], migrated: None, batch: Default::default(), view: Default::default(),
+            v5: self.v5, me: self.me.clone(), clock: self.clock.clone(), seen: self.seen.clone(), merged: self.merged.clone(), key: self.key.clone(), place_by_hand: self.place_by_hand, v6: self.v6, seen_trash: self.seen_trash.clone(), purging: Default::default(), synced: Default::default(), tables_kept: Default::default(), name_later: Default::default(), saving: Default::default(), outside: Default::default(), marks: Default::default() , here: self.here.clone() , clean_due: None, v4_stars: self.v4_stars.clone() }
     }
 
     pub fn take_warnings(&mut self) -> Vec<String> { std::mem::take(&mut self.warnings) }
+    /// How many pages and folders the index knows: what a listing will go through.
+    pub fn indexed(&self) -> usize { self.index.len() }
 
     /// Where `id` would go in folder `parent`: its name there, numbered when taken.
-    pub(super) fn rel_in(&self, id: &str, parent: Option<&str>) -> String { self.rel_for(&self.index[id], parent) }
+    pub(super) fn rel_in(&self, id: &str, parent: Option<&str>) -> String {
+        let m = &self.index[id];
+        let dir = parent.and_then(|p| self.index.get(p)).map(|p| p.rel.clone()).unwrap_or_default();
+        let name = base_name(&m.rel);
+        let ext = m.folder.is_none().then(|| ext_of(m));
+        let stem = if ext.is_some() { stem_of(name) } else { name };
+        // A folder's or Markdown file's name is its title: 「报告 (2).md」 stays that.
+        let base = if m.folder.is_some() || m.named_by_file() { stem } else { layout::unnumbered(stem) };
+        join_rel(&dir, &self.free_name(&dir, base, ext, None))
+    }
 
     pub(super) fn validate_folder(&self, id: Option<&str>, parent: Option<&str>) -> Result<()> {
         let mut seen = std::collections::HashSet::new();
@@ -163,6 +175,8 @@ impl Store {
             self.create_markdown_in(&doc, &front, parent)?
         } else { self.create_from_in(&doc, parent)? };
         if let Some(w) = m.width { self.set_width(&new, w)?; }
+        // What it shows from the original's own folder, copied into the copy's (store/doc_assets.rs).
+        if let Err(e) = self.adopt_files(&new) { self.warnings.push(format!("未能复制文档的图片：{e}")); }
         copies.push((id.to_string(), new.clone()));
         Ok(new)
     }

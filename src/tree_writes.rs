@@ -46,9 +46,6 @@ impl TreeWrite {
 /// What a writer brings back from the background.
 pub(crate) struct Written { pub(crate) result: anyhow::Result<()>, pub(crate) entries: Option<Vec<Entry>>, pub(crate) changes: Vec<FileDelta>, pub(crate) writer: Store, pub(crate) warnings: Vec<String> }
 
-/// What a move into another top-level folder brings back: each library's writer and what it listed.
-pub(crate) struct Crossed { pub(crate) result: anyhow::Result<()>, pub(crate) lists: Vec<(String, u64, Store, Vec<Entry>)>, pub(crate) changes: Vec<FileDelta>, pub(crate) warnings: Vec<String> }
-
 pub(crate) fn move_failed(e: &anyhow::Error) -> String { crate::lock_ui::message(e).unwrap_or_else(|| crate::localized_format!("移动失败：{}", "Moving the document failed: {}", crate::l10n::diagnostic(&e.to_string()))) }
 pub(crate) fn rename_failed(e: &anyhow::Error) -> String { crate::lock_ui::message(e).unwrap_or_else(|| crate::localized_format!("重命名失败：{}", "Renaming failed: {}", crate::l10n::diagnostic(&e.to_string()))) }
 pub(crate) fn name_not_followed(e: &anyhow::Error) -> String { crate::localized_format!("按标题重命名文件失败：{}", "Renaming the file after its title failed: {}", crate::l10n::diagnostic(&e.to_string())) }

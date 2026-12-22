@@ -14,6 +14,20 @@ use crate::prefs::apply;
 use crate::settings::{NAV, PENDING_DOC, Page, THEMES_DIR, apply_appearance, check_fonts, sync_dark};
 use crate::settings::view::{SettingsAsk, SettingsView};
 
+pub(crate) fn follow_look(cx: &mut App) {
+    let old = prefs();
+    let look = crate::store::Store::look_at(&crate::store::Store::active_dir());
+    let defaults = crate::prefs::Preferences::default();
+    let mut new = old.clone();
+    new.theme = look.theme.unwrap_or(defaults.theme);
+    new.feishu = look.feishu.unwrap_or(defaults.feishu);
+    new.doc_family = look.doc_family.unwrap_or(defaults.doc_family);
+    new.doc_size = look.doc_size.unwrap_or(defaults.doc_size);
+    if (new.theme.as_str(), new.feishu, &new.doc_family, &new.doc_size) == (old.theme.as_str(), old.feishu, &old.doc_family, &old.doc_size) { return }
+    crate::prefs::apply(new.clone());
+    cx.set_global(crate::prefs::Changed { old, new });
+}
+
 /// Another top-level folder came to the front: its own look (theme, document font,
 /// themes folder) takes over in every window. Changing look between top-level folders is
 /// meant (W21).
@@ -27,7 +41,7 @@ pub(crate) fn top_switched(cx: &mut App) {
     themes::load(&now.theme_id(), themes::all_loaded(), || cx.text_system().all_font_names());
     check_fonts(cx);
     for w in cx.windows() {
-        if let Some(h) = w.downcast::<Workspace>() { let _ = h.update(cx, |ws, _, cx| { crate::settings::view::HISTORY_LIMIT.store(ws.store.history_limit(), std::sync::atomic::Ordering::Relaxed); refresh_all(ws, cx) }); }
+        if let Some(h) = crate::app::Win::of(w, cx) { let _ = h.update(cx, |ws, _, cx| { crate::settings::view::HISTORY_LIMIT.store(ws.store.history_limit(), std::sync::atomic::Ordering::Relaxed); refresh_all(ws, cx) }); }
     }
 }
 /// A downloadable font arrived or failed (`font_downloads::Changed`, every
@@ -39,7 +53,7 @@ pub fn font_changed(cx: &mut App) {
     let Some(e) = fd::entry(&c.id) else { return };
     let pending = { let mut p = PENDING_DOC.lock().unwrap(); if p.as_deref() == Some(c.id.as_str()) { p.take() } else { None } };
     let uses = prefs().doc_family.eq_ignore_ascii_case(&e.family);
-    let ws = cx.active_window().or_else(|| cx.windows().first().copied()).and_then(|w| w.downcast::<Workspace>());
+    let ws = cx.active_window().or_else(|| cx.windows().first().copied()).and_then(|w| crate::app::Win::of(w, cx));
     // Picked from a cache that turned out damaged: download it after all.
     if !c.ok && c.error.is_none() && pending.is_some() {
         *PENDING_DOC.lock().unwrap() = pending;
@@ -64,7 +78,7 @@ pub fn font_changed(cx: &mut App) {
             crate::fonts::probe(&family, cx);
             themes::set_doc_font(&family);
             for w in cx.windows() {
-                if let Some(h) = w.downcast::<Workspace>() { let _ = h.update(cx, |ws, _, cx| refresh_all(ws, cx)); }
+                if let Some(h) = crate::app::Win::of(w, cx) { let _ = h.update(cx, |ws, _, cx| refresh_all(ws, cx)); }
             }
         }
     }
@@ -94,9 +108,9 @@ pub(crate) fn prefs_changed(cx: &mut App) {
     if p.fallback_family != old.fallback_family { crate::fonts::probe(&p.fallback_family, cx); }
     let spelling_changed = (p.spell_check, p.grammar_check, &p.spell_lang) != (old.spell_check, old.grammar_check, &old.spell_lang);
     if spelling_changed { crate::spelling::bump(); }
-    let redraw = p.theme_id() != old.theme_id() || p.lang() != old.lang() || p.doc_family != old.doc_family || p.doc_size != old.doc_size || p.line_height != old.line_height || p.para_gap != old.para_gap || p.title_size != old.title_size || p.page_width != old.page_width || p.code_family != old.code_family || p.fallback_family != old.fallback_family || p.ui_family != old.ui_family || spelling_changed || sync_dark(cx);
+    let redraw = p.theme_id() != old.theme_id() || p.lang() != old.lang() || p.doc_family != old.doc_family || p.doc_size != old.doc_size || p.line_height != old.line_height || p.para_gap != old.para_gap || p.first_line_indent != old.first_line_indent || p.title_size != old.title_size || p.page_width != old.page_width || p.code_family != old.code_family || p.fallback_family != old.fallback_family || p.ui_family != old.ui_family || spelling_changed || sync_dark(cx);
     for w in cx.windows() {
-        let Some(h) = w.downcast::<Workspace>() else { continue };
+        let Some(h) = crate::app::Win::of(w, cx) else { continue };
         let _ = h.update(cx, |ws, _, cx| {
             if let Some(ed) = ws.editor.clone() {
                 if (p.vim, p.vim_ime) != (old.vim, old.vim_ime) { ed.update(cx, |e, cx| e.vim_pref_changed(cx)); }
@@ -108,7 +122,7 @@ pub(crate) fn prefs_changed(cx: &mut App) {
     }
     if redraw {
         for w in cx.windows() {
-            if let Some(h) = w.downcast::<Workspace>() { let _ = h.update(cx, |ws, _, cx| refresh(ws, cx)); }
+            if let Some(h) = crate::app::Win::of(w, cx) { let _ = h.update(cx, |ws, _, cx| refresh(ws, cx)); }
         }
         crate::app::set_menus(cx);
         cx.refresh_windows();
@@ -131,7 +145,7 @@ pub(crate) fn refresh_all(this: &mut Workspace, cx: &mut Context<Workspace>) {
     // `is_active` first, which is None for a window on the update stack.
     let me = cx.entity_id();
     for w in cx.windows() {
-        if let Some(h) = w.downcast::<Workspace>()
+        if let Some(h) = crate::app::Win::of(w, cx)
             && h.is_active(cx).is_some()
             && h.entity(cx).is_ok_and(|e| e.entity_id() != me)
         {
@@ -159,7 +173,7 @@ pub(crate) fn watch_themes(cx: &mut Context<Workspace>) {
         let now = cx.background_executor().spawn(async { themes::stamp() }).await;
         if now == last { continue }
         last = now;
-        cx.update(|cx| for w in cx.windows().into_iter().filter_map(|w| w.downcast::<Workspace>()) { let _ = w.update(cx, |w, _, cx| w.reload_themes(cx)); });
+        cx.update(|cx| for w in crate::app::workspaces(cx).into_iter() { let _ = w.update(cx, |w, _, cx| w.reload_themes(cx)); });
     }).detach();
 }
 
@@ -202,7 +216,6 @@ impl Workspace {
         let host = crate::settings::view::Host {
             nav: std::rc::Rc::new(move |_, cx| nav_ws.update(cx, |w, cx| w.tabs.corner.get().then(|| w.header_navigation(cx))).ok().flatten()),
             track,
-            cloud: std::rc::Rc::new(move |act, window, cx| { let _ = me.update(cx, |w, cx| w.cloud_act(act, window, cx)); }),
             sync_sections: std::rc::Rc::new(move |window, cx| sync_ws.update(cx, |w, cx| vec![w.sync_page(window, cx)]).unwrap_or_default()),
             changes_page: std::rc::Rc::new(move |cx| changes_ws.update(cx, |w, cx| w.changes_page(cx)).unwrap_or_else(|_| div().into_any_element())),
             flow_title: std::rc::Rc::new(move |cx| {
@@ -254,7 +267,7 @@ impl Workspace {
         let switching = self.view != View::Settings || self.settings.read(cx).settings_page != page;
         if self.view != View::Settings { self.show_view(View::Settings, cx); }
         self.settings.update(cx, |s, cx| s.open(page, switching, cx));
-        if page == Page::Sync && !cfg!(target_family = "wasm") && (cfg!(mobile) || crate::local_folders::single_workspace()) { self.measure_local_workspace(cx); }
+        if page == Page::Sync && !cfg!(target_family = "wasm") { self.measure_local_workspace(cx); }
         if page == Page::Changes { self.load_changes(cx); }
         cx.notify();
     }
@@ -337,6 +350,176 @@ impl Workspace {
         // back to an open 画板: the keys are its again (its tool letters waited for a click on it)
         if back == View::Doc && let Some(b) = self.editor.as_ref().and_then(|e| e.read(cx).board_view()) { b.update(cx, |b, cx| { b.refocus = true; cx.notify() }); }
         self.show_view(back, cx);
+    }
+
+    pub(crate) fn sync_page(&self, _window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(target_family = "wasm")]
+        {
+            #[cfg(feature = "web-library")]
+            if crate::web::server_library() { return self.qingyu_tab_body(cx).into_any_element() }
+            #[cfg(not(feature = "web-library"))]
+            let _ = cx;
+            div().into_any_element()
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            use crate::design::{Segment, Segmented, geo};
+            use crate::l10n::tr;
+            use crate::qingyu::{QingYu, ui::SyncTab};
+            // 登录、注册、解锁密钥：这一步占满页面，标题和返回由设置页换掉
+            if let Some(form) = self.qy_flow_form(false, _window, cx) { return form.into_any_element() }
+            let sync_tabs = |selected: SyncTab, cx: &mut Context<Self>| {
+                div().w_full().flex().justify_center().child(Segmented::new("sync-server")
+                    .child(Segment::new(("sync-server", 0usize), tr("轻羽云", "QingYu Cloud")).selected(selected == SyncTab::QingYu)
+                        .on_click(cx.listener(|w, _, _, cx| { w.qingyu.tab = Some(SyncTab::QingYu); cx.notify(); })))
+                    .child(Segment::new(("sync-server", 1usize), tr("自定义 S3 服务器", "Custom S3 Server")).selected(selected == SyncTab::CustomS3)
+                        .on_click(cx.listener(|w, _, _, cx| { w.qingyu.tab = Some(SyncTab::CustomS3); cx.notify(); }))))
+            };
+            let body = div().w_full().flex().flex_col().gap(px(geo().section_gap));
+            #[cfg(mobile)]
+            {
+                use crate::design::{Button, ButtonSize, Notice, mobile};
+                let v = QingYu::view(cx).clone();
+                let storage = self.mobile_storage_group(cx);
+                if v.profile.is_none() && v.bucket.is_none() {
+                    return body
+                        .when_some(v.error, |d, err| d.child(Notice::new(err).action(
+                            Button::outline("qy-dismiss-err").sized(ButtonSize::Sm).label(tr("知道了", "OK"))
+                                .on_click(cx.listener(|_, _, _, cx| QingYu::dismiss_message(cx))))))
+                        .child(div().w_full().flex().flex_col().gap(px(12.))
+                            .child(mobile::section_footer(tr("用轻羽云在手机和电脑之间同步笔记，端到端加密，也能和轻羽 App 互通。",
+                                "Sync notes between your phone and computer with QingYu Cloud, end-to-end encrypted and shared with the QingYu app."))
+                                .px(px(mobile::ROW_PX)).pt(px(0.)))
+                            .child(self.qy_choices(true, cx)))
+                        .child(storage)
+                        .into_any_element();
+                }
+                let master = self.qy_master_switch_group(cx);
+                if !v.sync_enabled {
+                    return body.child(master).child(storage).into_any_element();
+                }
+                let tab = self.qingyu.tab.unwrap_or(if v.active == Some(crate::qingyu::SyncBackend::S3) || v.profile.is_none() { SyncTab::CustomS3 } else { SyncTab::QingYu });
+                let panel = match tab {
+                    SyncTab::QingYu => self.qingyu_tab_body(cx),
+                    SyncTab::CustomS3 => self.custom_s3_page(_window, cx),
+                };
+                body.child(master).child(sync_tabs(tab, cx)).child(panel).child(storage).into_any_element()
+            }
+            #[cfg(not(mobile))]
+            {
+                let v = QingYu::view(cx).clone();
+                let storage = Some(self.local_workspace_group(cx));
+                let master = self.qy_master_switch_group(cx);
+                if !v.sync_enabled {
+                    return body.child(master).children(storage).into_any_element();
+                }
+                let tab = self.qingyu.tab.unwrap_or_else(|| if v.active == Some(crate::qingyu::SyncBackend::S3) { SyncTab::CustomS3 } else { SyncTab::QingYu });
+                let panel = match tab {
+                    SyncTab::QingYu => self.qingyu_tab_body(cx),
+                    SyncTab::CustomS3 => self.custom_s3_page(_window, cx),
+                };
+                body.child(master).child(sync_tabs(tab, cx)).child(panel).children(storage).into_any_element()
+            }
+        }
+    }
+
+    pub(crate) fn measure_local_workspace(&mut self, cx: &mut Context<Self>) {
+        self.local_storage_usage = None;
+        let Some(path) = self.store.shown_tops().into_iter().next().map(|(_, _, path, _)| path) else { return; };
+        cx.spawn(async move |this, cx| {
+            let usage = cx.background_executor().spawn(async move { crate::store::Store::storage_usage(&path) }).await;
+            let _ = this.update(cx, |w, cx| { w.local_storage_usage = Some(usage); cx.notify(); });
+        }).detach();
+    }
+
+    #[cfg(mobile)]
+    pub(crate) fn mobile_storage_group(&self, cx: &mut Context<Self>) -> Div {
+        use crate::design::{chip, color, mobile::{self, ListGroup, ListRow}};
+        use crate::l10n::tr;
+        let top = self.store.top_folders().into_iter().next();
+        let usage = self.local_storage_usage.as_ref().and_then(|r| r.as_ref().ok());
+        let total = usage.map(|n| n.iter().sum::<u64>());
+        let total_label = total.map(crate::docinfo::format_size).unwrap_or_else(|| {
+            if top.as_ref().is_none_or(|t| t.3.is_some()) || self.local_storage_usage.is_some() { tr("无法读取", "Unavailable").into() }
+            else { tr("正在统计…", "Measuring…").into() }
+        });
+        let colors = [color::warning_foreground(), chip::colors(0).1, color::muted_foreground()];
+        let bar = div().mx(px(mobile::ROW_PX)).mb(px(14.)).h(px(6.)).rounded_full().overflow_hidden().bg(color::muted()).flex()
+            .children(usage.zip(total.filter(|n| *n > 0)).into_iter().flat_map(|(sizes, total)| {
+                sizes.iter().zip(colors).map(move |(&size, tone)| div().h_full().w(relative(size as f32 / total as f32)).bg(tone))
+            }));
+        let mut group = ListGroup::new("mobile-storage")
+            .child(div().w_full().flex().flex_col()
+                .child(ListRow::new("storage-total").passive().title(tr("存储用量", "Storage Usage")).detail(total_label))
+                .child(bar));
+        let labels = [tr("笔记与应用", "Notes & App Data"), tr("附件与文件", "Attachments & Files"), tr("废纸篓", "Trash")];
+        for (i, lbl) in labels.into_iter().enumerate() {
+            let val = usage.map(|sizes| crate::docinfo::format_size(sizes[i])).unwrap_or_else(|| "—".into());
+            group = group.child(ListRow::new(("storage-item", i)).passive()
+                .leading(div().size(px(8.)).rounded_full().bg(colors[i]))
+                .title(lbl).detail(val));
+        }
+        if let Some((_, _, root, None)) = top {
+            group = group.child(ListRow::new("workspace-unused").title(tr("检查未使用资源", "Check for Unused Assets")).chevron()
+                .on_click(cx.listener(move |w, _, _, cx| w.check_unused(root.clone(), cx))));
+        }
+        if !self.trash.is_empty() {
+            group = group.child(ListRow::new("workspace-empty-trash").destructive(true)
+                .title(crate::localized_format!("清空回收站（{}）", "Empty Trash ({})", self.trash.len()))
+                .on_click(cx.listener(|w, _, _, cx| { w.confirm = Some(crate::app::Confirm::EmptyTrash); cx.notify(); })));
+        }
+        div().w_full().flex().flex_col().child(mobile::section_header(tr("存储", "Storage"))).child(group)
+    }
+
+    #[cfg_attr(mobile, allow(dead_code))]
+    pub(crate) fn local_workspace_group(&self, cx: &mut Context<Self>) -> Div {
+        use crate::design::{Button, ButtonSize, chip, color, geo, rows::{desc, group, row}};
+        use crate::l10n::tr;
+        let top = self.store.top_folders().into_iter().next();
+        let path = top.as_ref().map(|(_, _, root, _)| {
+            if cfg!(target_os = "android") { crate::ui::tilde(root) }
+            else {
+                dirs::home_dir().and_then(|home| root.strip_prefix(home).ok().map(|p| format!("~/{}", p.display())))
+                    .unwrap_or_else(|| root.display().to_string())
+            }
+        });
+        let usage = self.local_storage_usage.as_ref().and_then(|r| r.as_ref().ok());
+        let total = usage.map(|n| n.iter().sum::<u64>());
+        let total_label = total.map(crate::docinfo::format_size).unwrap_or_else(|| {
+            if top.as_ref().is_none_or(|t| t.3.is_some()) || self.local_storage_usage.is_some() { tr("无法读取", "Unavailable").into() }
+            else { tr("正在统计…", "Measuring…").into() }
+        });
+        let colors = [color::warning_foreground(), chip::colors(0).1, color::muted_foreground()];
+        let mut rows = vec![div().flex().flex_col()
+            .child(row(tr("存储用量", "Storage Usage"), desc(tr("当前笔记库", "Current library")), div().text_size(px(crate::theme::ui_font())).text_color(color::muted_foreground()).child(total_label)))
+            .child(div().mx(px(geo().item_px)).mb(px(geo().item_py)).h(px(6.)).rounded_full().overflow_hidden().bg(color::muted()).flex()
+                .children(usage.zip(total.filter(|n| *n > 0)).into_iter().flat_map(|(sizes, total)| sizes.iter().zip(colors).map(move |(&size, tone)| div().h_full().w(relative(size as f32 / total as f32)).bg(tone)))))
+            .into_any_element()];
+        let labels = [tr("笔记与应用", "Notes & App Data"), tr("附件与文件", "Attachments & Files"), tr("废纸篓", "Trash")];
+        rows.extend(labels.into_iter().enumerate().map(|(i, label)| {
+            let value = usage.map(|sizes| crate::docinfo::format_size(sizes[i])).unwrap_or_else(|| "—".into());
+            div().relative().child(row(label, None, div().text_size(px(crate::theme::ui_font())).text_color(color::muted_foreground()).child(value)).pl(px(14.)))
+                .child(div().absolute().left(px(geo().item_px)).top_0().bottom_0().flex().items_center()
+                    .child(div().size(px(7.)).rounded_full().bg(colors[i]))).into_any_element()
+        }));
+        let change = crate::settings::button("workspace-change", tr("更改", "Change")).relative().children(crate::devtools::anchor_probe("workspace-change"))
+            .on_click(cx.listener(|w, _, window, cx| w.open_folder_dialog(window, cx)));
+        rows.push(row(tr("笔记位置", "Library Location"), Some(path.unwrap_or_else(|| tr("尚未打开笔记文件夹", "No note library is open").into()).into()), change).into_any_element());
+        let has_workspace = top.as_ref().is_some_and(|t| t.3.is_none());
+        let trash_count = self.trash.len();
+        let actions = div().flex().flex_wrap().justify_end().gap(px(8.))
+            .when_some(top.filter(|t| t.3.is_none()).map(|t| t.2), |d, root| d.child(crate::settings::button("workspace-unused", tr("检查未使用资源", "Check for Unused Assets"))
+                .relative().children(crate::devtools::anchor_probe("workspace-unused"))
+                .on_click(cx.listener(move |w, _, _, cx| w.check_unused(root.clone(), cx)))))
+            .when(trash_count > 0, |d| d.child(Button::outline("workspace-empty-trash").sized(ButtonSize::Sm)
+                .label(crate::localized_format!("清空回收站（{}）", "Empty Trash ({})", trash_count))
+                .on_click(cx.listener(|w, _, _, cx| { w.confirm = Some(crate::app::Confirm::EmptyTrash); cx.notify(); }))));
+        if has_workspace || trash_count > 0 {
+            rows.push(row(tr("存储维护", "Storage maintenance"), None, actions).into_any_element());
+        }
+        div().w_full().flex().flex_col().gap(px(28.))
+            .child(div().px(px(4.)).text_size(px(22.)).line_height(px(28.)).font_weight(FontWeight::SEMIBOLD).child(tr("存储", "Storage")))
+            .child(group("local-workspace", None, rows))
     }
 }
 

@@ -29,6 +29,7 @@ import java.io.FileNotFoundException
 class QuietDocumentsProvider : DocumentsProvider() {
     private val base: File get() = LibraryPlace.documents(context!!)
     private val appTitle: String get() = context!!.getString(R.string.app_name)
+    private val authority: String get() = "${context!!.packageName}.documents"
 
     private fun fileOf(id: String): File {
         if (id == ROOT) return base
@@ -71,7 +72,7 @@ class QuietDocumentsProvider : DocumentsProvider() {
         val dir = fileOf(parentDocumentId)
         val c = MatrixCursor(projection ?: DOC_COLUMNS)
         dir.listFiles()?.filter { shown(it) }?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))?.forEach { row(c, it) }
-        c.setNotificationUri(context!!.contentResolver, DocumentsContract.buildChildDocumentsUri(AUTHORITY, parentDocumentId))
+        c.setNotificationUri(context!!.contentResolver, DocumentsContract.buildChildDocumentsUri(authority, parentDocumentId))
         return c
     }
 
@@ -149,7 +150,7 @@ class QuietDocumentsProvider : DocumentsProvider() {
 
     private fun changed(dir: File?) {
         if (dir == null) return
-        runCatching { context!!.contentResolver.notifyChange(DocumentsContract.buildChildDocumentsUri(AUTHORITY, idOf(dir)), null) }
+        runCatching { context!!.contentResolver.notifyChange(DocumentsContract.buildChildDocumentsUri(authority, idOf(dir)), null) }
     }
 
     private fun row(c: MatrixCursor, f: File) {
@@ -173,7 +174,6 @@ class QuietDocumentsProvider : DocumentsProvider() {
 
     companion object {
         const val ROOT = "root"
-        const val AUTHORITY = "com.s1dashu.quietmd.documents"
         private val ROOT_COLUMNS = arrayOf(Root.COLUMN_ROOT_ID, Root.COLUMN_DOCUMENT_ID, Root.COLUMN_TITLE, Root.COLUMN_SUMMARY, Root.COLUMN_ICON, Root.COLUMN_FLAGS, Root.COLUMN_MIME_TYPES, Root.COLUMN_AVAILABLE_BYTES)
         private val DOC_COLUMNS = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED, Document.COLUMN_FLAGS, Document.COLUMN_ICON)
 

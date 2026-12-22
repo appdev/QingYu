@@ -127,7 +127,11 @@ The `qingyu` command line tool lets an AI agent (Claude Code, Codex and others) 
 | **Linux** (x86_64, experimental) | [QingYu-x86_64.AppImage](https://qynotes.com/#download) | glibc 2.35 or later (Ubuntu 22.04 and newer) |
 | **macOS** (Intel) | [QingYu-macos-x86_64.dmg](https://qynotes.com/#download) | macOS 13 or later |
 
-- **macOS**: open the `.dmg` and drag QingYu onto the Applications shortcut beside it, then open it from Applications. The app and the disk image are signed and notarized by Apple. The `.zip` on the Releases page holds the same app; it is what in-app updates download. Or install it with Homebrew: `brew install --cask quiet-md` (this also puts `qingyu` on your PATH).
+- **macOS**: install with Homebrew (recommended). It clears the first-launch block for you and puts `qingyu` on your PATH:
+  ```sh
+  brew install --cask appdev/tap/qingyu
+  ```
+  Upgrade with `brew upgrade --cask qingyu`, or let the app update itself; remove it with `brew uninstall --cask qingyu`. To install by hand, download the `.dmg` for your chip, open it and drag the app onto the Applications shortcut beside it. The app is not notarized by Apple yet, so if macOS refuses to open it the first time, run `xattr -dr com.apple.quarantine /Applications/Quiet.app` once in Terminal; versions installed by the in-app updater don't need this. The `.zip` on the Releases page holds the same app; it is what in-app updates download.
 - **Windows**: run the installer. By default it installs for the current user only, and uninstalling never deletes your notes. If SmartScreen appears on first launch, click **More info → Run anyway**.
 - **Linux** (experimental): `chmod +x QingYu-*.AppImage` and run it; without FUSE, add `--appimage-extract-and-run`. AppImage 0.1.10 and later support in-app updates; older Linux versions need a one-time manual install. Interactive testing so far covers Omarchy on Wayland; see the [Linux notes](CONTRIBUTING.md#linux-experimental).
 
@@ -147,7 +151,7 @@ The [QingYu skill](skills/qingyu/SKILL.md) teaches your agent to work with your 
    npx skills add appdev/QingYu
    ```
 
-2. **For local CLI access**, put `qingyu` on your PATH. On macOS, Settings › Agent › Install Command (设置 › Agent › 安装命令行工具) links `qingyu` into `~/.local/bin`. On Windows, open a new terminal after installation. On Linux, use `bin/qingyu` in the `.tar.gz` or a link named `qingyu` to the AppImage.
+2. **For local CLI access**, put `qingyu` on your PATH. On macOS, a Homebrew install already has it; otherwise Settings › Agent › Install Command (设置 › Agent › 安装命令行工具) links `qingyu` into `~/.local/bin`. On Windows, open a new terminal after installation. On Linux, use `bin/qingyu` in the `.tar.gz` or a link named `qingyu` to the AppImage.
 
 3. **Check the connection** with `qingyu help` or list the tools on your QingYu MCP server. In a new session, try asking your agent to find unfinished tasks in this week's meeting notes and cite the source notes.
 

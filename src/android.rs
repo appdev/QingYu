@@ -27,7 +27,6 @@ pub extern "system" fn Java_org_holool_gpui_GpuiNative_start(mut env: JNIEnv, _:
         if let Some(tmp) = dir(&mut env, &activity, "getCacheDir") { unsafe { std::env::set_var("TMPDIR", &tmp) } }
         documents(&mut env, &activity);
         for (k, v) in env_extras(&mut env, &activity) { unsafe { std::env::set_var(k, v) } }
-        keystore(&mut env, &activity);
         if let Some(m) = string(&mut env, &activity, "deviceName") { fdl_core::device::set_device_name(&m) }
         gpui_android::initialize(&mut env, activity, surface, width, height, scale)?;
         crate::main();
@@ -77,18 +76,6 @@ fn env_extras(env: &mut JNIEnv, activity: &JObject) -> Vec<(String, String)> {
     string(env, activity, "launchEnv").unwrap_or_default().lines()
         .filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim().to_string(), v.to_string()))
         .filter(|(k, _)| k.starts_with("QUIET_")).collect()
-}
-
-/// The cloud session goes in the Android Keystore (SharedPreferences encrypted with a key
-/// that never leaves it); without it, the core falls back to a file only this app can read.
-fn keystore(env: &mut JNIEnv, activity: &JObject) {
-    let Ok(ctx) = env.call_method(activity, "getApplicationContext", "()Landroid/content/Context;", &[]).and_then(|v| v.l()) else { let _ = env.exception_clear(); return };
-    let store = android_native_keyring_store::AndroidContext::new(env, &ctx).map_err(|e| e.to_string())
-        .and_then(|c| android_native_keyring_store::Store::new_with_context(c, Default::default()).map_err(|e| e.to_string()));
-    match store {
-        Ok(s) => keyring_core::set_default_store(s),
-        Err(e) => crate::logging::write(&format!("android keystore unavailable: {e}")),
-    }
 }
 
 /// Runs `f` with this thread's JNI env and the Activity (any thread; app classes are reached

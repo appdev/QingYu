@@ -46,10 +46,9 @@ impl Workspace {
         use std::hash::{Hash, Hasher};
         let w = self.sidebar_w(window);
         let mut h = std::hash::DefaultHasher::new();
-        let mut open: Vec<&String> = self.sidebar.read(cx).expanded.iter().chain(self.sidebar.read(cx).folded_tops.iter()).collect();
+        let mut open: Vec<&String> = self.sidebar.read(cx).expanded.iter().collect();
         open.sort();
         (self.list_key(), open, &self.current, &self.folder_current, self.view == View::Doc, self.sidebar.read(cx).folded, self.sidebar_open, w.to_bits(), theme::dark(), theme::ui_font().to_bits()).hash(&mut h);
-        format!("{:?}", crate::cloud::Cloud::status(cx).account).hash(&mut h);
         let size = window.viewport_size();
         let mouse = window.mouse_position();
         let away = !self.sidebar_open || f32::from(mouse.x) > w + 16. || mouse.y < px(0.) || mouse.y > size.height;
@@ -100,11 +99,10 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The window's header over the sidebar (macOS Notes): clear of the traffic lights, then
+    /// The window's header over the sidebar (macOS Finder and Notes): the toggle that hides the
+    /// sidebar right after the traffic lights, where it waits with the sidebar hidden too, then
     /// room to drag the window by, and at the sidebar's right end `first` (添加文件夹; 设置's and
-    /// 回收站's 返回) and the toggle that hides the sidebar, HEADER_ACTIONS_GAP apart like a folder
-    /// page's header buttons. The toggle sits in the same spot in every sidebar; hidden, it waits
-    /// by the traffic lights.
+    /// 回收站's 返回). The toggle sits in the same spot in every sidebar.
     /// Windows and Linux have no traffic lights (their caption buttons are at the right): the
     /// toggle starts the row at the window's left padding, where it also waits with the sidebar
     /// hidden, 添加文件夹 after it, the 更新 pill after that. A phone's drawer has no `first`.
@@ -127,13 +125,19 @@ impl Workspace {
                 .children(crate::app::settings::update_pill(cx).map(|p| div().ml(px(crate::design::HEADER_ACTIONS_GAP)).flex().child(p)))
                 .child(div().flex_1());
         }
+        // macOS: the toggle right after the traffic lights (Finder, Notes), the very spot where the
+        // page's 展开侧栏 waits with the sidebar hidden (`sidebar_opener`, 4 past the lights), so it
+        // stays put as the sidebar opens and closes; `first` keeps the sidebar's right end.
+        let toggle = crate::ui::sidebar_opener("collapse-sidebar").ml(px(4.)).icon(toggle_glyph(true))
+            .tip(crate::l10n::tr("收起侧栏", "Hide sidebar"), Some(crate::shortcuts::hint("workspace::ToggleSidebar", "⌘ + ⌥ + B")))
+            .on_click(cx.listener(|w, _, _, cx| w.set_sidebar(false, cx)));
         head.pl(px(theme::traffic_lights_w()))
             .pr(px(SB_X + 4.))
+            .child(toggle)
             .child(div().flex_1())
             .children(crate::app::settings::update_pill(cx))
             .child(div().flex_none().flex().items_center().gap(px(crate::design::HEADER_ACTIONS_GAP))
-                .children(first)
-                .child(toggle))
+                .children(first))
     }
 
     /// Width handle: a 15px hit strip straddling the sidebar edge (6px inside,
@@ -207,7 +211,7 @@ impl Workspace {
                     .on_mouse_up(MouseButton::Left, cx.listener(move |ws, _, _, cx| end(ws, cx)))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(move |ws, _, _, cx| end(ws, cx))),
             )
-            .with_priority(4)
+            .with_priority(crate::design::layer::LIFT)
             .into_any_element(),
         )
     }

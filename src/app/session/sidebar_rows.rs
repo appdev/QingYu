@@ -19,6 +19,44 @@ impl Workspace {
     /// Scrolls the list so row `i` shows whole.
     pub(crate) fn tree_reveal(&self, i: usize, cx: &App) { self.sidebar.read(cx).reveal_row(i, &self.drag_rows(cx)) }
 
+    // Rows are in display order, with collapsed descendants already removed.
+    // Stay below the focused row's parent, including expanded siblings' children.
+    fn selection_rows<'a>(&self, rows: &'a [Row], cx: &App) -> &'a [Row] {
+        let sidebar = self.sidebar.read(cx);
+        let batch = self.batch.read(cx);
+        let find = |id: &String| rows.iter().position(|r| &r.entry.id == id || r.entry.note.as_ref() == Some(id));
+        let at = sidebar.cursor.as_ref().and_then(find)
+            .or_else(|| rows.iter().position(|r| batch.has(&r.entry.id)))
+            .or_else(|| self.current.as_ref().and_then(find))
+            .or_else(|| self.folder_current.as_ref().and_then(find));
+        let Some(at) = at else { return &[] };
+        let depth = rows[at].depth;
+        let start = if crate::shared_store::top_of_row(&rows[at].entry.id).is_some() {
+            at + 1
+        } else {
+            let Some(parent) = rows[..at].iter().rposition(|r| r.depth < depth) else { return &[] };
+            parent + 1
+        };
+        let parent_depth = rows[start - 1].depth;
+        let rest = &rows[start..];
+        &rest[..rest.iter().position(|r| r.depth <= parent_depth).unwrap_or(rest.len())]
+    }
+
+    pub(crate) fn sidebar_scope(&self, cx: &App) -> Vec<String> {
+        let batch = self.batch.read(cx);
+        self.selection_rows(&self.drag_rows(cx), cx).iter().filter(|r| batch.accepts(&r.entry)).map(|r| r.entry.id.clone()).collect()
+    }
+
+    pub(crate) fn sidebar_all_checked(&self, cx: &App) -> bool {
+        let batch = self.batch.read(cx);
+        let mut n = 0;
+        for r in self.selection_rows(&self.drag_rows(cx), cx).iter().filter(|r| batch.accepts(&r.entry)) {
+            if !batch.has(&r.entry.id) { return false }
+            n += 1;
+        }
+        n > 0 && n == batch.len()
+    }
+
     fn drag_rows(&self, cx: &App) -> Rc<Vec<Row>> {
         let page = self.folder_page.read(cx);
         self.sidebar.read(cx).rows(&self.entries, self.list_key(), page.order(), page.overrides().clone())
@@ -133,42 +171,27 @@ impl Workspace {
         self.tabs.doc_drop = None;
         if self.sidebar.read(cx).drag.pins.active.is_some() { return self.end_pin_drag(cancel, cx); }
         let rows = self.drag_rows(cx);
-        // 自动排序 decides the order among siblings: a drop that only reorders them springs back.
-        let sorted = self.folder_page.read(cx).order().field != crate::folder_page::PageSort::Manual;
         let Some((id, parent, index, at, started)) = self.sidebar.read(cx).drag.active.as_ref().map(|d| (d.id.clone(), d.parent.clone(), d.index, d.at, d.started)) else { return };
         let held = self.entries.iter().find(|e| e.id == id).map(|e| e.meta.parent.clone());
         if !started { self.sidebar.update(cx, |s, _| s.drag.active = None); cx.notify(); return; }
         let b = self.sidebar.read(cx).list_scroll.bounds();
         let cancel = cancel || at.x < b.left() || at.x > b.right() || at.y < b.top() || at.y > b.bottom();
         let top = crate::shared_store::top_of_row(&id).map(str::to_string);
-        // 自动排序 decides the order of the top-level folders' rows as well as of siblings.
-        let reorder = !cancel && sorted && held.as_ref() == Some(&parent);
+        // 自动排序 (the global one, or the folder's own) decides the order among siblings, the
+        // top-level folders' rows too: a drop that only reorders them springs back, saying why.
+        let reorder = !cancel && held.as_ref() == Some(&parent) && self.level_order(parent.as_deref(), cx).field != crate::folder_page::PageSort::Manual;
+        let level = parent.clone();
         let before = rows.get(index).filter(|r| r.entry.meta.parent == parent).map(|r| r.entry.id.clone());
-        // A top-level folder: the order of the headings, written to folders.json under 手动排序
-        // (`reorder` cancels it first); the same order again means nothing to write.
-        let tops = top.as_ref().map(|k| {
-            let was: Vec<String> = self.store.top_folders().into_iter().map(|t| t.0).collect();
-            let mut now: Vec<String> = was.iter().filter(|x| *x != k).cloned().collect();
-            let at = before.as_deref().and_then(crate::shared_store::top_of_row).and_then(|b| now.iter().position(|x| x == b)).unwrap_or(now.len());
-            now.insert(at, k.clone());
-            (was, now)
-        });
-        let cancel = cancel || reorder || tops.as_ref().is_some_and(|(was, now)| was == now);
+        let cancel = cancel || reorder || top.is_some();
         // 锁定: a locked page (or one in a locked folder) goes back where it was, and so does one dropped into a locked folder
-        let cancel = cancel || (top.is_none()
-            && (crate::lock_ui::refuse(&self.store, &id, self.window, cx) || crate::lock_ui::refuse_folder(&self.store, parent.as_deref(), self.window, cx)));
+        let cancel = cancel || (crate::lock_ui::refuse(&self.store, &id, self.window, cx) || crate::lock_ui::refuse_folder(&self.store, parent.as_deref(), self.window, cx));
         let Some((_, index)) = self.sidebar.update(cx, |s, _| s.land(cancel, &rows)) else { return };
         let mut movement = PendingMove { id, parent, before, history: 0, joined: false };
-        if !cancel && let Some((was, now)) = tops {
-            match self.store.arrange_tops(&now) {
-                Ok(()) => self.remember_places(crate::file_history::Places { pins: vec![], tops: Some((was, now)) }, crate::l10n::tr("拖拽移动", "Drag move")),
-                Err(e) => self.show_toast_kind(crate::ui::ToastKind::Error, &e.to_string(), cx),
-            }
-            self.tops_changed(cx);
-        } else if !cancel && let Some(sel) = self.batch.read(cx).ids.clone().filter(|b| b.len() > 1 && b.contains(&movement.id)) {
+        if !cancel && let Some(sel) = self.batch.read(cx).ids.clone().filter(|b| b.len() > 1 && b.contains(&movement.id)) {
             // the checked rows go together, in the list's order, before the first sibling there not among them
             let before = rows.iter().skip(index).filter(|r| r.entry.meta.parent == movement.parent).map(|r| r.entry.id.clone()).find(|id| !sel.contains(id));
-            self.place_docs(&sel, movement.parent.clone(), before, crate::l10n::tr("拖拽移动", "Drag move"), cx);
+            let checked = self.batch.read(cx).checked(&self.entries);
+            self.place_docs(&checked, movement.parent.clone(), before, crate::l10n::tr("拖拽移动", "Drag move"), cx);
         } else if !cancel {
             if let Some(parent) = &movement.parent { self.sidebar.update(cx, |s, _| s.expanded.insert(parent.clone())); }
             let file_before = self.entries.to_vec();
@@ -177,8 +200,7 @@ impl Workspace {
             self.queue_tree_write(TreeWrite::Move(movement), cx);
             self.sync_sub_pages(cx);
         }
-        if reorder { self.show_toast_with(crate::design::Toast::new(crate::ui::ToastKind::Info, crate::l10n::tr("当前按自动顺序排列", "Pages are sorted automatically"))
-            .description(crate::l10n::tr("在文件夹页的「显示」里选「手动排序」后可以拖动", "Choose Manual order in a folder's View menu to drag them")), cx); }
+        if reorder { self.placed_by_hand(level.as_deref(), cx); }
         cx.notify();
     }
 
@@ -250,10 +272,24 @@ impl Workspace {
             return;
         }
         if self.entries.iter().any(|e| e.id == id && e.meta.folder.is_some()) {
+            let locked_root = crate::shared_store::top_of_row(id).is_some();
+            if locked_root {
+                self.open_in(id, crate::shell::OpenIn::Here, window, cx);
+                if !self.sidebar.read(cx).expanded.contains(id) {
+                    self.sidebar.update(cx, |s, _| {
+                        crate::folder_page::release_visits(Some(id));
+                        s.expanded.insert(id.to_string());
+                        s.drag.kick(id, 3.5);
+                    });
+                    cx.notify();
+                }
+                return;
+            }
             let shown = self.view == crate::shell::View::Folder && self.folder_current.as_deref() == Some(id);
             let (open_page, fold) = folder_click(on_icon, shown, self.sidebar.read(cx).expanded.contains(id), crate::prefs::prefs().folder_name_unfolds);
             if open_page && !self.open_in(id, crate::shell::OpenIn::Here, window, cx) { return; }
             let Some(opening) = fold else { cx.notify(); return };
+            if !opening && crate::shared_store::top_of_row(id).is_some() { return; }
             let folders: Vec<String> = if on_icon && alt {
                 crate::tree::Tree::new(&self.entries).subtree(id).into_iter()
                     .filter(|k| self.entries.iter().any(|e| &e.id == k && e.meta.folder.is_some())).collect()
@@ -276,8 +312,17 @@ impl Workspace {
     /// The row pressed and not yet dragged: the one a release now clicks.
     pub(crate) fn pressed_row(&self, cx: &App) -> Option<String> { self.sidebar.read(cx).pressed().map(str::to_string) }
 
+    fn click_tree_row(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar_click(id, window, cx);
+        if !self.drawer(window) && self.sidebar_open && self.confirm.is_none() && self.rename.is_none() {
+            self.sidebar.update(cx, |s, _| s.cursor = Some(id.to_string()));
+            self.batch.update(cx, |b, _| b.tree_focus = true);
+            window.focus(&self.focus, cx);
+        }
+    }
+
     pub(crate) fn finish_sidebar_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.pressed_row(cx) { self.sidebar.update(cx, |s, _| s.drag.active = None); self.sidebar_click(&id, window, cx); }
+        if let Some(id) = self.pressed_row(cx) { self.sidebar.update(cx, |s, _| s.drag.active = None); self.click_tree_row(&id, window, cx); }
     }
 
     pub(crate) fn render_folder_drag_overlay(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -296,7 +341,7 @@ impl Workspace {
                 w.move_folder_drag(ev.position, window, cx);
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|w, _, window, cx| {
-                if let Some(id) = w.pressed_row(cx) { w.sidebar.update(cx, |s, _| s.drag.active = None); w.sidebar_click(&id, window, cx); }
+                if let Some(id) = w.pressed_row(cx) { w.sidebar.update(cx, |s, _| s.drag.active = None); w.click_tree_row(&id, window, cx); }
                 else { w.let_go_folder_drag(window, cx); }
             }))
             .children(self.render_doc_drop(false, window));
@@ -309,6 +354,6 @@ impl Workspace {
                     .bg(Theme::sidebar_drop_slot()).text_size(px(11.)).text_color(Theme::sidebar_text()).font_weight(FontWeight::MEDIUM)
                     .opacity(a).child(inside.to_string()))));
         }
-        Some(deferred(layer.children(self.render_doc_drop(true, window))).with_priority(5).into_any_element())
+        Some(deferred(layer.children(self.render_doc_drop(true, window))).with_priority(crate::design::layer::PAGE).into_any_element())
     }
 }

@@ -163,25 +163,6 @@ fn items_are_placed_among_their_siblings() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
-/// Into another top-level folder: the file goes over with its id, mentions of it keep working.
-#[test]
-fn moving_across_top_level_folders() {
-    let (dirs, file, _base) = top_folders(&["Work", "Home"]);
-    tops_ok(&file, &["new", "Target", "--in", "Work"]);
-    tops_ok(&file, &["new", "Source", "--in", "Work", "--md", "see [[Target]]"]);
-    tops_ok(&file, &["mkdir", "Box", "--in", "Home"]);
-    let dry = tops_ok(&file, &["mv", "Work/Target", "Home/Box", "--dry-run"]);
-    assert!(dry.contains("would move Work/Target.xml → Home/Box") && dirs[0].join("Target.xml").is_file(), "{dry}");
-    let out = tops_ok(&file, &["mv", "Work/Target", "Home/Box"]);
-    assert!(out.contains("moved across Home/Box/Target.xml"), "{out}");
-    assert!(dirs[1].join("Box/Target.xml").is_file() && !dirs[0].join("Target.xml").exists());
-    let links: Value = serde_json::from_slice(&tops(&file, &["--json", "links", "Work/Source"]).stdout).unwrap();
-    assert_eq!(links["out"][0]["to"], "Home/Box/Target.xml", "{links}");
-    // A folder with what it holds.
-    tops_ok(&file, &["mv", "Home/Box/", "Work"]);
-    assert!(dirs[0].join("Box/Target.xml").is_file());
-}
-
 /// 新建子文档: under a document, which becomes a folder holding it as its 正文.
 #[test]
 fn child_pages() {
@@ -198,17 +179,18 @@ fn child_pages() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
-/// The sidebar's top-level folders: renamed on disk, put in order.
+/// The active workspace folder: renamed on disk, and refused when the target name is taken.
 #[test]
-fn top_level_folders_rename_and_order() {
-    let (dirs, file, _base) = top_folders(&["Alpha", "Beta"]);
+fn workspace_folder_rename() {
+    let (dirs, file, _base) = top_folders(&["Alpha"]);
+    let taken = dirs[0].with_file_name("Taken");
+    std::fs::create_dir_all(&taken).unwrap();
     let out = tops_ok(&file, &["folders", "rename", "Alpha", "Gamma"]);
     assert!(out.contains("renamed Alpha → Gamma") && dirs[0].with_file_name("Gamma").is_dir() && !dirs[0].exists(), "{out}");
-    tops_ok(&file, &["folders", "order", "Beta"]);
     let list: Value = serde_json::from_slice(&tops(&file, &["--json", "folders"]).stdout).unwrap();
     let names: Vec<&str> = list["folders"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["Beta", "Gamma"]);
-    let o = tops(&file, &["--json", "folders", "rename", "Beta", "Gamma"]);
+    assert_eq!(names, ["Gamma"]);
+    let o = tops(&file, &["--json", "folders", "rename", "Gamma", "Taken"]);
     assert!(String::from_utf8_lossy(&o.stderr).contains("\"exists\""), "{}", String::from_utf8_lossy(&o.stderr));
 }
 
@@ -265,10 +247,11 @@ fn info_props_and_convert() {
     ok(&lib, &["props", "Plan", "--icon", "📝", "--cover", pic.to_str().unwrap(), "--width", "wide", "--reading", "on", "--refs", "off"]);
     let p = json(&lib, &["props", "Plan"]);
     assert_eq!((p["icon"].as_str(), p["width"].as_str(), p["reading"].as_bool(), p["refs"].as_bool()), (Some("📝"), Some("wide"), Some(true), Some(false)), "{p}");
-    // A loaded page holds its pictures as paths on this system (`\` on Windows); the file writes `.assets/…`, checked below.
-    assert!(std::path::Path::new(p["cover"]["src"].as_str().unwrap()).components().any(|c| c.as_os_str() == ".assets"), "{p}");
+    // A loaded page holds its pictures as paths on this system (`\` on Windows), beside it in its own folder
+    // (图片存放位置 › 跟随文档); the file writes `Plan.assets/…`, checked below.
+    assert!(std::path::Path::new(p["cover"]["src"].as_str().unwrap()).components().any(|c| c.as_os_str() == "Plan.assets"), "{p}");
     let xml = std::fs::read_to_string(lib.join("Plan.xml")).unwrap();
-    assert!(xml.contains("icon=\"📝\"") && xml.contains("cover=\".assets/"), "{xml}");
+    assert!(xml.contains("icon=\"📝\"") && xml.contains("cover=\"Plan.assets/"), "{xml}");
     assert_eq!(fails(&lib, &["props", "Plan", "--icon", "word"]).0, "bad_args");
     // An icon is lost as Markdown: --force says go ahead.
     assert_eq!(fails(&lib, &["convert", "Plan", "--to", "md"]).0, "confirm");

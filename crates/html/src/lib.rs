@@ -23,6 +23,7 @@ pub trait Appearance {
     fn named(&self, kind: &str, name: &str) -> Option<Hsla>;
     fn callout_border(&self, name: &str) -> Option<Hsla>;
     fn syntax(&self, key: &str) -> Hsla { self.color(key).unwrap_or_else(|| color::hex(0x8d9096)) }
+    fn first_line_indent(&self) -> bool { false }
 }
 
 /// The asset resolver accepts an image (empty name), a named attachment, or a link (no name).
@@ -32,6 +33,7 @@ pub type Link<'a> = dyn Fn(&str, Option<&str>) -> Option<String> + 'a;
 pub struct PrintAssets<'a> {
     pub table: &'a dyn Fn(&TableRef) -> Vec<Vec<String>>,
     pub board: &'a dyn Fn(&Board) -> String,
+    pub mermaid: &'a dyn Fn(BlockId) -> Option<(f32, String)>,
 }
 
 pub struct Labels<'a> {
@@ -256,6 +258,7 @@ impl Values<'_> {
 
     /// Values `CSS` leaves to the browser (or sets once for every level), written out where the theme or the reader's settings differ from craft's.
     fn extra(&self, out: &mut String) {
+        if self.st.first_line_indent() { out.push_str(".indent { text-indent: 2em; } .quote .indent, .callout .indent, table .indent { text-indent: 0; }\n"); }
         let (st, base) = (self.st, self.base);
         let len = |k: &str| st.len(st.num(k));
         let body = st.doc_font("page.font");
@@ -375,7 +378,12 @@ impl<'a> Writer<'a> {
                     // `[TOC]`: the page's headings, as the page shows them
                     for (level, text) in &self.toc { let _ = write!(out, "<div class=\"b\" dir=\"auto\" style=\"padding-inline-start:{}em\">{}</div>", css_num(((*level).max(1) - 1) as f32 * 1.5), esc(text)); }
                 } else {
-                    let _ = write!(out, "<div class=\"b\" dir=\"auto\"{align}>{}</div>", self.inline(&b.text));
+                    let indent = if depth == 0 && self.opts.style.first_line_indent()
+                        && matches!(b.align, Align::Left | Align::Justify)
+                        && !b.text.text.starts_with(char::is_whitespace) && !b.is_toc()
+                        && !b.text.text.split('\n').next().unwrap_or_default().chars().any(is_rtl)
+                    { " indent" } else { "" };
+                    let _ = write!(out, "<div class=\"b{indent}\" dir=\"auto\"{align}>{}</div>", self.inline(&b.text));
                 }
                 self.kids(b, depth, out);
             }
@@ -409,12 +417,16 @@ impl<'a> Writer<'a> {
                 out.push_str("</div></div>");
             }
             BlockKind::Code { lang, caption, .. } => {
-                out.push_str("<pre dir=\"ltr\">");
-                if lang != "Plain Text" {
-                    let _ = write!(out, "<div class=\"lang\">{}</div>", esc(lang));
+                if let Some((width, svg)) = self.opts.print_assets.as_ref().and_then(|a| (a.mermaid)(b.id)) {
+                    let _ = write!(out, r#"<div class="img" style="text-align:center;break-inside:avoid"><img alt="Mermaid" style="width:{width}px;max-height:240mm;object-fit:contain" src="data:image/svg+xml;base64,{svg}"></div>"#);
+                } else {
+                    out.push_str("<pre dir=\"ltr\">");
+                    if lang != "Plain Text" {
+                        let _ = write!(out, "<div class=\"lang\">{}</div>", esc(lang));
+                    }
+                    out.push_str(&code(lang, &b.text.text, self.opts.style, self.sharing()));
+                    out.push_str("</pre>");
                 }
-                out.push_str(&code(lang, &b.text.text, self.opts.style, self.sharing()));
-                out.push_str("</pre>");
                 if let Some(c) = caption.as_ref().filter(|c| !c.is_empty()) {
                     let _ = write!(out, "<div class=\"cap\" dir=\"auto\">{}</div>", esc(c));
                 }
@@ -488,6 +500,9 @@ impl<'a> Writer<'a> {
                 out.push_str("</div>");
             }
             BlockKind::Column { .. } => self.blocks(&b.children, depth, out),
+            // 嵌入: its mention, as 链接视图 shows it
+            BlockKind::Embed { .. } => { let _ = write!(out, "<div class=\"b\" dir=\"auto\"{align}>{}</div>", self.inline(&b.text)); }
+            BlockKind::Html(HtmlBlock { source, .. }) => { let _ = write!(out, "<pre><code>{}</code></pre>", esc(source)); }
             BlockKind::File(f) => {
                 let _ = write!(out, "<div class=\"b\"{align}>{}</div>", self.file(f));
             }

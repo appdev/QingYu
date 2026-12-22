@@ -24,6 +24,8 @@ struct Shared {
     trash: Vec<(String, Vec<TrashEntry>)>,
     /// `Store::set_place_by_hand` for every top-level folder, also those opened later.
     place_by_hand: bool,
+    new_first: bool,
+    auto_folders: Rc<crate::page_order::FolderSorts>,
     /// The first listing is still running off the main thread (`loading`):
     /// listing here reads no document, and whether anything was listed
     /// (after a write) meanwhile.
@@ -31,8 +33,6 @@ struct Shared {
     listed_meanwhile: bool,
     /// `begin_relist` until `end_relist`.
     relisting: bool,
-    /// Top-level folders that moved with a folder of another (`follow`), for the windows (`take_moved`).
-    moved: Vec<String>,
 }
 
 /// What the window's rows are made from: `entries` (its `entries_gen`), all of them or only the
@@ -57,35 +57,15 @@ pub fn top_row(key: &str) -> String { format!("{TOP_ROW}{key}") }
 /// The top-level folder whose row `id` is.
 pub fn top_of_row(id: &str) -> Option<&str> { id.strip_prefix(TOP_ROW) }
 
-/// `SharedStore::top_hint` for the folder at `path` among `tops` (each one's name and path).
-fn top_hint(tops: &[(String, PathBuf)], path: &Path) -> Option<String> {
-    let name = &tops.iter().find(|t| t.1 == path)?.0;
-    let same: Vec<&Path> = tops.iter().filter(|t| t.0.to_lowercase() == name.to_lowercase()).map(|t| t.1.as_path()).collect();
-    if same.len() < 2 { return None; }
-    // The last `n` folders of a parent's path, written as the system writes paths.
-    let tail = |p: &Path, n: usize| -> String {
-        let parts: Vec<_> = p.parent().map(|d| d.components().collect()).unwrap_or_default();
-        parts[parts.len().saturating_sub(n)..].iter().collect::<PathBuf>().display().to_string()
-    };
-    let mut n = 1;
-    loop {
-        let mine = tail(path, n);
-        let longest = same.iter().map(|p| p.components().count()).max().unwrap_or(0);
-        if same.iter().filter(|p| **p != path).all(|p| tail(p, n) != mine) || n >= longest { return Some(mine); }
-        n += 1;
-    }
-}
-/// Whether the windows' rows show `id` in top-level folder `key` (`entries`, as last listed).
-fn shown_in(entries: &[(String, Vec<Entry>)], id: &str, key: &str) -> bool { entries.iter().any(|(k, v)| k == key && v.iter().any(|e| e.id == id)) }
-
 /// Said when something needs a top-level folder and none is open (or can be).
 pub fn no_folder() -> anyhow::Error { anyhow::anyhow!("{}", crate::l10n::tr("还没有打开任何文件夹", "No folder is open yet")) }
 
 impl gpui::Global for SharedStore {}
 impl SharedStore {
-    pub fn open() -> Self { Self::with_top_folders(if crate::local_folders::single_workspace() { TopFolders::load_workspace() } else { TopFolders::load() }) }
+    pub fn open() -> Self { Self::with_top_folders(TopFolders::load_workspace()) }
+    pub(crate) fn same_store(&self, other: &Self) -> bool { Rc::ptr_eq(&self.0, &other.0) }
     pub fn with_top_folders(tops: TopFolders) -> Self {
-        let s = Self(Rc::new(RefCell::new(Shared { tops, active: None, entries: vec![], entries_gen: 0, rows: None, trash: vec![], place_by_hand: true, loading: false, listed_meanwhile: false, relisting: false, moved: vec![] })), Arc::new(AtomicBool::new(false)));
+        let s = Self(Rc::new(RefCell::new(Shared { tops, active: None, entries: vec![], entries_gen: 0, rows: None, trash: vec![], place_by_hand: true, new_first: false, auto_folders: Default::default(), loading: false, listed_meanwhile: false, relisting: false })), Arc::new(AtomicBool::new(false)));
         if let Some(r) = s.0.borrow().tops.first() { Store::set_active_dir(&r.path); }
         s.folders_changed();
         s
@@ -103,12 +83,8 @@ impl SharedStore {
     pub fn top_folders(&self) -> Vec<(String, String, PathBuf, Option<String>)> {
         self.0.borrow().tops.folders.iter().map(|r: &TopFolder| (r.key.clone(), r.name(), r.path.clone(), r.error.clone())).collect()
     }
-    /// Which of `entries` are the same file again through a nested top-level folder (`TopFolders::twins`):
-    /// what lists every top-level folder at once shows each file once, `prefer`'s first.
-    pub fn twins(&self, entries: &[Entry], prefer: &str) -> Vec<bool> { self.0.borrow().tops.twins(entries, prefer) }
-    /// Whether `dir` may be added as a top-level folder (`TopFolders::check`); nothing changes.
+    /// Whether `dir` may be opened as the workspace (`TopFolders::check`); nothing changes.
     pub fn check_folder(&self, dir: &Path) -> std::result::Result<PathBuf, AddError> { self.0.borrow().tops.check(dir) }
-    pub fn add_folder(&self, dir: &Path) -> std::result::Result<String, AddError> { let r = self.0.borrow_mut().tops.add(dir); self.folders_changed(); r }
     #[allow(dead_code)]
     pub(crate) fn workspace_busy(&self) -> bool {
         let sh = self.0.borrow();
@@ -123,45 +99,14 @@ impl SharedStore {
         sh.entries_gen += 1;
         sh.rows = None;
         sh.trash.clear();
-        sh.moved.clear();
         if let Some(folder) = sh.tops.first() { Store::set_active_dir(&folder.path); }
         drop(sh);
         self.folders_changed();
         Ok(())
     }
-    pub fn remove_folder(&self, key: &str) -> Result<()> {
-        let mut sh = self.0.borrow_mut();
-        if let Some(s) = sh.tops.store(key) { let _ = s.flush_view_state(); }
-        sh.tops.remove(key)?;
-        if sh.active.as_deref() == Some(key) {
-            sh.active = None;
-            if let Some(r) = sh.tops.first() { Store::set_active_dir(&r.path); }
-        }
-        drop(sh);
-        self.folders_changed();
-        Ok(())
-    }
     pub fn retry_folder(&self, key: &str) { self.0.borrow_mut().tops.retry(key); crate::disk_watch::look_again(); }
-    /// `folders.json` as it is now against the list here: top-level folders another program
-    /// (the `quiet` CLI) added there, and the keys of those it removed (`TopFolders::changed_elsewhere`).
-    pub fn changed_elsewhere(&self, now: &[fdl_core::top_folders::TopFolderEntry]) -> (Vec<fdl_core::top_folders::TopFolderEntry>, Vec<String>) { self.0.borrow().tops.changed_elsewhere(now) }
-    /// Top-level folders another program added to the list, opened here; their keys.
-    pub fn adopt_folders(&self, added: Vec<fdl_core::top_folders::TopFolderEntry>) -> Vec<String> {
-        let keys = added.iter().map(|e| e.key.clone()).collect();
-        for e in added { self.0.borrow_mut().tops.adopt(e); }
-        self.folders_changed();
-        keys
-    }
-    /// The top-level folders the window shows: those open (one gone from the disk is not shown).
+    /// The workspace folder the window shows (one gone from the disk is not shown).
     pub fn shown_tops(&self) -> Vec<(String, String, PathBuf, Option<String>)> { self.top_folders().into_iter().filter(|r| r.3.is_none()).collect() }
-    /// What tells top-level folder `key` from others of the same name (several `Notes`): the
-    /// end of its parent's path, as few folders of it as tell them apart, as VS Code's tabs do
-    /// (#561). None when no other has its name.
-    pub fn top_hint(&self, key: &str) -> Option<String> {
-        let tops: Vec<(String, PathBuf)> = self.shown_tops().into_iter().map(|t| (t.1, t.2)).collect();
-        let key_path = self.shown_tops().into_iter().find(|t| t.0 == key)?.2;
-        top_hint(&tops, &key_path)
-    }
     /// `.quiet/format.json` say: what an older release would have to read (更新日志's 回滚).
     #[allow(dead_code)]
     pub fn library_format(&self) -> u32 {
@@ -215,18 +160,6 @@ impl SharedStore {
         crate::disk_watch::look_again();
         r
     }
-    /// The top-level folders in the order of `keys` (`TopFolders::arrange`); the one in front stays in front.
-    pub fn arrange_tops(&self, keys: &[String]) -> Result<()> {
-        let mut sh = self.0.borrow_mut();
-        let r = sh.tops.arrange(keys);
-        let front = sh.active.clone().and_then(|k| sh.tops.folder(&k).filter(|r| r.store.is_some()).map(|r| r.path.clone())).or_else(|| sh.tops.first().map(|r| r.path.clone()));
-        if let Some(p) = front { Store::set_active_dir(&p); }
-        r
-    }
-    /// Top-level folder `key` is at `path` now, moved by someone else (the web's sync worker
-    /// following a library renamed elsewhere): it follows (`TopFolders::moved_elsewhere`).
-    #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
-    pub fn moved_elsewhere(&self, key: &str, path: &Path) { self.0.borrow_mut().tops.moved_elsewhere(key, path); }
     pub fn can_rename_folder_top(&self, key: &str) -> bool { self.0.borrow().tops.can_rename(key) }
     pub fn folder_top_keeps_name(&self, key: &str) -> bool { self.0.borrow().tops.keeps_name(key) }
     /// Where a 快速笔记 goes: the top-level folder picked in Settings while it is open, else the first open one.
@@ -266,75 +199,10 @@ impl SharedStore {
 
     /// `f` on the library `id` is in.
     fn on<R>(&self, id: &str, f: impl FnOnce(&mut Store) -> R) -> Option<R> {
-        let r = self.0.borrow_mut().tops.store_of(id).map(f);
-        self.follow();
-        r
+        self.0.borrow_mut().tops.store_of(id).map(f)
     }
-    /// What one of two nested top-level folders moved on disk, carried into the other before it
-    /// looks (`TopFolders::follow_moves`); a top-level folder moved along waits for the windows.
-    pub fn follow(&self) {
-        let mut sh = self.0.borrow_mut();
-        let moved = sh.tops.follow_moves();
-        if moved.is_empty() { return }
-        crate::disk_watch::look_again();
-        if let Some(p) = sh.active.clone().filter(|k| moved.contains(k)).and_then(|k| sh.tops.folder(&k).map(|r| r.path.clone())) { Store::set_active_dir(&p); }
-        for k in moved { if !sh.moved.contains(&k) { sh.moved.push(k); } }
-    }
-    /// The top-level folders that moved with a folder of another since last asked (renamed through the one holding them).
-    pub fn take_moved(&self) -> Vec<String> { std::mem::take(&mut self.0.borrow_mut().moved) }
-    /// Whether one open top-level folder is inside another.
-    pub fn nests(&self) -> bool { self.0.borrow().tops.nests() }
-    /// Whether `a` and `b` are one file: the same id, or the same file listed through two nested top-level folders.
-    pub fn same_file(&self, a: &str, b: &str) -> bool {
-        if a == b { return true }
-        let mut sh = self.0.borrow_mut();
-        if top_of_row(a).is_some() || top_of_row(b).is_some() || !sh.tops.nests() { return false }
-        let mut at = |id: &str| sh.tops.store_of(id).and_then(|s| s.file_path(id)).map(|p| fdl_core::vfs::plain(p.fs_canonicalize().unwrap_or(p)));
-        let x = at(a);
-        x.is_some() && x == at(b)
-    }
-    /// The ids of `id`'s file in the other top-level folders nested with its own (none when none nest).
-    pub fn twin_ids(&self, id: &str) -> Vec<String> {
-        let mut sh = self.0.borrow_mut();
-        if top_of_row(id).is_some() || !sh.tops.nests() { return vec![] }
-        let Some(path) = sh.tops.store_of(id).and_then(|s| s.file_path(id)) else { return vec![] };
-        let path = fdl_core::vfs::plain(path.fs_canonicalize().unwrap_or(path));
-        let mut out = vec![];
-        for r in sh.tops.folders.iter() {
-            let Some(s) = r.store.as_ref() else { continue };
-            // Both as the system names them (`\\?\` left off on Windows, links followed): a path, not text.
-            let top = fdl_core::vfs::plain(s.top_dir().fs_canonicalize().unwrap_or_else(|_| s.top_dir().to_path_buf()));
-            let Ok(rel) = path.strip_prefix(&top) else { continue };
-            let rel = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
-            out.extend(s.ids_at(&rel).into_iter().filter(|k| k != id));
-        }
-        out
-    }
-    /// `id` was just saved: its twins' editors (`twin_ids`) show the same text, so that file is their baseline now.
-    pub fn saved(&self, id: &str) {
-        for t in self.twin_ids(id) { let _ = self.on(&t, |s| s.follow_saved(&t)); }
-    }
-    /// The open top-level folders inside folders `dirs` (deleted through the one holding them),
-    /// off the sidebar; what `put_back` takes to bring them back.
-    pub fn take_tops_within(&self, dirs: &[PathBuf]) -> Vec<fdl_core::top_folders::TopFolderEntry> {
-        let taken = self.0.borrow_mut().tops.take_within(dirs);
-        if taken.is_empty() { return taken }
-        let mut sh = self.0.borrow_mut();
-        sh.entries.retain(|(k, _)| !taken.iter().any(|e| e.key == *k)); sh.entries_gen += 1;
-        if sh.active.as_ref().is_some_and(|a| taken.iter().any(|e| e.key == *a)) { sh.active = None; if let Some(r) = sh.tops.first() { Store::set_active_dir(&r.path); } }
-        drop(sh);
-        self.folders_changed();
-        taken
-    }
-    /// `take_tops_within`'s top-level folders back (their folders are back, 撤销).
-    pub fn put_back(&self, entries: Vec<fdl_core::top_folders::TopFolderEntry>) {
-        self.0.borrow_mut().tops.put_back(entries);
-        self.folders_changed();
-    }
-    /// The top-level folders at or under one of folders `dirs`: (key, name).
-    pub fn tops_within(&self, dirs: &[PathBuf]) -> Vec<(String, String)> {
-        self.0.borrow().tops.folders.iter().filter(|r| dirs.iter().any(|d| r.path.starts_with(d))).map(|r| (r.key.clone(), r.name())).collect()
-    }
+    /// Whether `a` and `b` refer to the same document.
+    pub fn same_file(&self, a: &str, b: &str) -> bool { a == b }
     fn on_res<R>(&self, id: &str, f: impl FnOnce(&mut Store) -> Result<R>) -> Result<R> {
         self.on(id, f).unwrap_or_else(|| Err(anyhow::anyhow!("文档或文件夹不存在")))
     }
@@ -349,7 +217,30 @@ impl SharedStore {
         f(s, real)
     }
     /// Whether new pages get a hand-order number: only under 手动排序.
-    pub fn set_place_by_hand(&self, on: bool) { self.0.borrow_mut().place_by_hand = on; }
+    pub(crate) fn set_new_order(&self, manual: bool, first: bool, overrides: Rc<crate::page_order::FolderSorts>) {
+        let mut sh = self.0.borrow_mut();
+        sh.place_by_hand = manual;
+        sh.new_first = first;
+        sh.auto_folders = overrides;
+    }
+
+    /// A 新建 command only: imports, copies and drops keep their own placement.
+    fn put_new(&self, parent: Option<&str>, make: impl FnOnce(&mut Store, Option<&str>) -> Result<String>) -> Result<String> {
+        let (global, first, auto) = {
+            let sh = self.0.borrow();
+            (sh.place_by_hand, sh.new_first, sh.auto_folders.clone())
+        };
+        let top = if parent.is_none() { self.active_top().map(|k| top_row(&k)) } else { None };
+        let manual = global && (auto.is_empty() || crate::page_order::sort_owner(&auto, parent.or(top.as_deref()), &self.listed_rows()).is_none());
+        self.put(parent, |s, real| {
+            s.set_place_by_hand(false);
+            let made = make(s, real);
+            s.set_place_by_hand(global);
+            let id = made?;
+            if manual { s.position_new(&id, first); }
+            Ok(id)
+        })
+    }
     /// `f` on the library `id` is in, else (no id) the active top-level folder's.
     pub fn with<R>(&self, id: Option<&str>, f: impl FnOnce(&mut Store) -> Result<R>) -> Result<R> {
         match id { Some(id) => self.on_res(id, f), None => self.put(None, |s, _| f(s)) }
@@ -365,9 +256,7 @@ impl SharedStore {
             let mut sh = self.0.borrow_mut();
             let parse = !sh.loading;
             sh.listed_meanwhile |= !parse;
-            // Of an id two top-level folders come to hand out, the one the rows show it in keeps it.
-            let Shared { tops, entries, .. } = &mut *sh;
-            let all = tops.list_keeping(parse, |id, k| shown_in(entries, id, k));
+            let all = sh.tops.list_with(parse);
             let keys: Vec<String> = sh.tops.folders.iter().map(|r| r.key.clone()).chain([LOOSE_KEY.to_string()]).collect();
             let mut by: Vec<(String, Vec<Entry>)> = keys.into_iter().map(|k| (k, vec![])).collect();
             for e in all { if let Some(g) = by.iter_mut().find(|g| g.0 == e.top) { g.1.push(e); } }
@@ -401,7 +290,6 @@ impl SharedStore {
     /// Writers to list top-level folders `keys` again off the main thread, each with
     /// its library's `Store::writes` now; `None` while another listing runs.
     pub fn begin_relist(&self, keys: &[String]) -> Option<Vec<(String, u64, Store)>> {
-        self.follow();
         let mut sh = self.0.borrow_mut();
         if sh.relisting || sh.loading { return None }
         sh.relisting = true;
@@ -417,7 +305,7 @@ impl SharedStore {
                 let mut sh = self.0.borrow_mut();
                 match sh.tops.store(&key) { Some(s) if s.writes() == n => { s.adopt(w); Some(entries) } Some(s) => Some(s.list()), None => None }
             };
-            if let Some(e) = fresh { if !self.separate(&key) { self.replace_entries(&key, e); } replaced = true; }
+            if let Some(e) = fresh { self.replace_entries(&key, e); replaced = true; }
         }
         if replaced { self.rows(true) } else { self.listed_rows() }
     }
@@ -468,37 +356,8 @@ impl SharedStore {
     /// Every top-level folder's entries, top-level folder `key`'s replaced by `fresh` (a background
     /// writer's list of that top-level folder).
     pub fn merge_entries(&self, key: &str, fresh: Vec<Entry>) -> Rows {
-        if !self.separate(key) { self.replace_entries(key, fresh); }
+        self.replace_entries(key, fresh);
         self.rows(true)
-    }
-
-    /// After top-level folder `key` was listed off the main thread (files arrived by sync, or
-    /// from the Finder): ids it shares with another top-level folder get new ones
-    /// (`TopFolders::separate`) and the folders whose ids changed are listed again here.
-    /// Of each id, the folder the rows already show it in keeps it (the open page, its rows,
-    /// its next save stay with their file): run before `key`'s new list replaces its rows.
-    /// True when `key` itself was listed again (its new list is out of date).
-    /// Not while a writer off the main thread holds a copy: the next listing does it.
-    fn separate(&self, key: &str) -> bool {
-        let keys = {
-            let mut sh = self.0.borrow_mut();
-            if sh.relisting || sh.loading || self.file_task_busy() { return false }
-            let Shared { tops, entries, .. } = &mut *sh;
-            tops.separate(key, |id, k| shown_in(entries, id, k))
-        };
-        for k in &keys {
-            let fresh = self.0.borrow_mut().tops.store(k).map(|s| s.list());
-            if let Some(e) = fresh { self.replace_entries(k, e); }
-        }
-        keys.iter().any(|k| k == key)
-    }
-    /// `separate` for every top-level folder, before what writers listed is shown (the first
-    /// listing): true when ids changed, so those lists are out of date.
-    #[cfg(not(target_family = "wasm"))]
-    pub fn separate_all(&self) -> bool {
-        let mut sh = self.0.borrow_mut();
-        let Shared { tops, entries, .. } = &mut *sh;
-        tops.separate_all(|id, k| shown_in(entries, id, k))
     }
 
     fn replace_entries(&self, key: &str, mut fresh: Vec<Entry>) {
@@ -531,16 +390,22 @@ impl SharedStore {
     pub fn load(&self, id: &str) -> Result<Document> { self.on_res(id, |s| s.load(id)) }
     /// The file of `id` while it is still only in iCloud (#406).
     pub fn cloud_only(&self, id: &str) -> Option<std::path::PathBuf> { self.on(id, |s| s.cloud_only(id)).flatten() }
+    pub fn loaded_html(&self, id: &str) -> Option<std::sync::Arc<str>> { self.on(id, |s| s.loaded_html(id)).flatten() }
     pub fn load_for_edit(&self, id: &str, shared: bool) -> Result<Document> { self.on_res(id, |s| s.load_for_edit(id, shared)) }
+    pub fn preview_load(&self, id: &str) -> Option<crate::store::PreviewLoad> { self.on(id, |s| s.preview_load(id)).flatten() }
+    pub fn finish_preview(&self, id: &str, read: crate::store::ReadPreview) -> Result<Document> { self.on_res(id, |s| s.finish_preview(id, read)) }
     pub fn markdown_load(&self, id: &str) -> Option<crate::store::MarkdownLoad> { self.on(id, |s| s.markdown_load(id)).flatten() }
-    pub fn finish_markdown_load(&self, id: &str, read: crate::store::ReadMarkdown, shared: bool) -> Result<Document> {
-        self.on_res(id, |s| s.finish_markdown_load(id, read, shared))
+    pub fn finish_markdown_load(&self, id: &str, read: crate::store::ReadMarkdown, shared: bool, wait: bool) -> Result<(Document, Option<crate::store::MarkdownRest>)> {
+        self.on_res(id, |s| s.finish_markdown_load(id, read, shared, wait))
     }
     pub fn forget_loaded(&self, id: &str) { self.on(id, |s| s.forget_loaded(id)); }
     pub fn recover_later(&self, doc: &Document) -> Result<()> { self.put(None, |s, _| s.recover_later(doc)) }
     pub fn save(&mut self, id: &str, doc: &Document) -> Result<Meta> { self.on_res(id, |s| s.save(id, doc)).map(|m| self.as_row(id, m)) }
-    pub fn create(&mut self) -> Result<(String, Document)> { self.put(None, |s, _| s.create()) }
-    pub fn create_from(&mut self, doc: &Document) -> Result<String> { self.put(None, |s, _| s.create_from(doc)) }
+    pub fn create(&mut self) -> Result<(String, Document)> {
+        let doc = Document::default();
+        self.create_from(&doc).map(|id| (id, doc))
+    }
+    pub fn create_from(&mut self, doc: &Document) -> Result<String> { self.put_new(None, |s, _| s.create_from(doc)) }
     pub fn size_of(&self, id: &str, doc: &Document) -> u64 { self.on(id, |s| s.size_of(id, doc)).unwrap_or(0) }
     pub fn list_trash(&mut self) -> Vec<TrashEntry> {
         let mut sh = self.0.borrow_mut();
@@ -588,6 +453,12 @@ impl SharedStore {
     pub fn set_catalogue(&mut self, id: &str, pinned: bool) -> Result<()> { self.on_res(id, |s| s.set_catalogue(id, pinned)) }
     /// 应用级 settings: this computer's, the same whatever top-level folder is in front.
     pub fn settings(&self) -> Settings { Store::app_settings() }
+    pub fn folder_preferences(&self, id: &str) -> (Option<FolderSort>, Option<serde_json::Value>) {
+        self.put((!id.is_empty()).then_some(id), |s, folder| Ok(s.folder_preferences(folder))).unwrap_or_default()
+    }
+    pub fn set_folder_preferences(&self, id: &str, sort: Option<FolderSort>, view: Option<serde_json::Value>, migrate: bool) -> Result<()> {
+        self.put((!id.is_empty()).then_some(id), |s, folder| s.set_folder_preferences(folder, sort, view, migrate))
+    }
     pub fn save_settings(&self, s: &Settings) -> Result<()> { Store::save_app_settings(s) }
     /// 版本历史's snapshots kept per document: the top-level folder in front's (文件夹级, 2.1).
     pub fn history_limit(&self) -> u32 { self.put(None, |s, _| Ok(s.settings().history_limit())).unwrap_or_else(|_| fdl_core::versions::default_history_limit()) }
@@ -618,6 +489,30 @@ impl SharedStore {
         self.each(|s| { let mut v = s.settings(); v.set_trash_days(n); if let Err(e) = s.save_settings(&v) { out = Err(e) } });
         out
     }
+    /// 图片存放位置 (#833): the top-level folder in front's; set on every one, as the setting is one.
+    pub fn assets_beside(&self) -> bool { self.put(None, |s, _| Ok(s.assets_beside())).unwrap_or(true) }
+    pub fn set_assets_beside(&self, on: bool) -> Result<()> {
+        let mut out = Ok(());
+        self.each(|s| { let mut v = s.settings(); v.set_assets_beside(on); if let Err(e) = s.save_settings(&v) { out = Err(e) } });
+        out
+    }
+    /// Where page `id`'s new pictures and attachments go (`Store::assets_dir_for`), made; the
+    /// top-level folder in front's `.assets/` when the page is not in a library (or the store is
+    /// busy: never waited on here).
+    pub fn assets_dir_for(&self, id: &str) -> std::path::PathBuf {
+        let d = self.0.try_borrow_mut().ok().and_then(|mut sh| sh.tops.store_of(id).map(|s| s.assets_dir_for(id))).unwrap_or_else(Store::assets_dir);
+        let _ = fdl_core::vfs::create_dir_all(&d);
+        d
+    }
+    /// `blocks`, going into page `id`, showing files in another page's own folder: those copied
+    /// into `id`'s (`Store::adopt_into`). Left as they are when the store is busy.
+    pub fn adopt_files(&self, id: &str, blocks: &mut Vec<fdl_core::model::Block>) {
+        let Ok(mut sh) = self.0.try_borrow_mut() else { return };
+        let Some(s) = sh.tops.store_of(id) else { return };
+        let mut doc = fdl_core::model::Document { blocks: std::mem::take(blocks), ..Default::default() };
+        s.adopt_into(id, &mut doc, &mut Default::default());
+        *blocks = doc.blocks;
+    }
     pub fn scroll_top(&self, id: &str) -> Option<(usize, f32)> { self.on(id, |s| s.scroll_top(id)).flatten() }
     pub fn remember_scroll(&self, id: &str, top: Option<(usize, f32)>) { self.on(id, |s| s.remember_scroll(id, top)); }
     pub fn flush_view_state(&self) -> Result<()> {
@@ -634,7 +529,7 @@ impl SharedStore {
     pub fn save_version_now(&self, id: &str) -> Result<bool> { self.on_res(id, |s| s.save_version_now(id)) }
     pub fn convert(&mut self, id: &str, markdown: bool) -> Result<()> { self.on_res(id, |s| s.convert(id, markdown)) }
     pub fn touch(&mut self, id: &str) -> Option<Meta> { self.on(id, |s| s.touch(id)).flatten().map(|m| self.as_row(id, m)) }
-    pub fn create_folder(&mut self, title: &str, parent: Option<&str>) -> Result<String> { self.put(parent, |s, parent| s.create_folder(title, parent)) }
+    pub fn create_folder(&mut self, title: &str, parent: Option<&str>) -> Result<String> { self.put_new(parent, |s, parent| s.create_folder(title, parent)) }
     /// `Store::folder_at` in `parent`'s top-level folder; `parent` itself for an empty path.
     pub fn folder_at(&mut self, parent: Option<&str>, path: &[&str]) -> Result<Option<String>> {
         let here = parent.map(str::to_string);
@@ -670,7 +565,6 @@ impl SharedStore {
     /// `tree_writer` for a write of the tree made ahead on screen (`tree_writes.rs`), with
     /// its library's `Store::writes` now, for `adopt_written`.
     pub fn tree_writer_at(&self, id: &str) -> Option<(String, u64, Store)> {
-        self.follow();
         let key = self.top_of(id)?;
         let mut sh = self.0.borrow_mut();
         let s = sh.tops.store(&key)?;
@@ -680,50 +574,15 @@ impl SharedStore {
     /// here meanwhile, else lists itself (reading what the writer left). The window's rows.
     pub fn adopt_written(&self, key: &str, n: u64, writer: Store, entries: Vec<Entry>) -> Rows {
         let fresh = match self.0.borrow_mut().tops.store(key) { Some(s) if s.writes() == n => { s.adopt(writer); entries } Some(s) => s.list(), None => entries };
-        let out = self.merge_entries(key, fresh);
-        self.follow();
-        out
-    }
-    /// The top-level folders a move of `id` into folder `parent` (as the window's rows have
-    /// it) goes from and to, when they differ. A top-level folder's own row never moves.
-    pub fn crossing(&self, id: &str, parent: Option<&str>) -> Option<(String, String)> {
-        if top_of_row(id).is_some() { return None; }
-        let (from, to) = (self.top_of(id)?, self.top_of(parent?)?);
-        (from != to).then_some((from, to))
-    }
-    /// `Store::move_across` on the window's thread: `id` from top-level folder `from` into folder
-    /// `parent` of `to` (as that library sees it).
-    pub fn move_across(&self, from: &str, to: &str, id: &str, parent: Option<&str>, place: Place) -> Result<()> {
-        let mut sh = self.0.borrow_mut();
-        let (a, b) = sh.tops.pair(from, to).ok_or_else(no_folder)?;
-        let r = a.move_across(b, id, parent, place);
-        sh.tops.forget_owners();
-        r
-    }
-    /// Pages went from one top-level folder to another (taken over from writers): which holds what is looked up again.
-    pub fn moved_across(&self) { self.0.borrow_mut().tops.forget_owners(); }
-    /// The open document `id` went from top-level folder `from` to `to`: its editor's baseline
-    /// goes along. `fresh`: what its file holds now (an editor with edits not saved yet, whose
-    /// save writes over it); else the one it had, so the next look (`refresh_external`) takes
-    /// in what the move rewrote (pictures, links).
-    pub fn hand_loaded(&self, from: &str, to: &str, id: &str, fresh: bool) {
-        let mut sh = self.0.borrow_mut();
-        let Some(old) = sh.tops.store(from).and_then(|s| s.take_loaded(id)) else { return };
-        if let Some(s) = sh.tops.store(to) { s.give_loaded(id, (!fresh).then_some(old)); }
+        self.merge_entries(key, fresh)
     }
     /// Writers of top-level folders `keys`, each with its library's `Store::writes` now (`adopt_written`).
     pub fn writers(&self, keys: &[String]) -> Vec<(String, u64, Store)> {
-        self.follow();
         let mut sh = self.0.borrow_mut();
         keys.iter().filter_map(|k| { let s = sh.tops.store(k)?; Some((k.clone(), s.writes(), s.tree_writer())) }).collect()
     }
     /// `tree_writer` for top-level folder `key`.
-    pub fn top_writer(&self, key: &str) -> Option<Store> { self.follow(); self.0.borrow_mut().tops.store(key).map(|s| s.tree_writer()) }
-    pub fn set_parent(&mut self, id: &str, parent: Option<&str>) -> Result<Meta> {
-        self.same_top(id, parent)?;
-        let parent = self.real_parent(parent);
-        self.on_res(id, |s| s.set_parent(id, parent)).map(|m| self.as_row(id, m))
-    }
+    pub fn top_writer(&self, key: &str) -> Option<Store> { self.0.borrow_mut().tops.store(key).map(|s| s.tree_writer()) }
     /// A drop in the tree, inside one top-level folder.
     pub fn move_in_tree(&mut self, id: &str, parent: Option<&str>, before: Option<&str>) -> Result<()> {
         self.same_top(id, parent)?;
@@ -757,15 +616,15 @@ impl SharedStore {
     }
     pub fn is_markdown(&self, id: &str) -> bool { self.on(id, |s| s.is_markdown(id)).unwrap_or(false) }
     pub fn kind(&self, id: &str) -> crate::doc_kind::DocKind { self.on(id, |s| s.kind(id)).unwrap_or_default() }
-    pub fn create_markdown(&mut self, doc: &Document, front: &str) -> Result<String> { self.put(None, |s, _| s.create_markdown(doc, front)) }
-    pub fn create_markdown_in(&mut self, doc: &Document, front: &str, parent: Option<&str>) -> Result<String> { self.put(parent, |s, parent| s.create_markdown_in(doc, front, parent)) }
-    pub fn create_from_in(&mut self, doc: &Document, parent: Option<&str>) -> Result<String> { self.put(parent, |s, parent| s.create_from_in(doc, parent)) }
+    pub fn create_markdown(&mut self, doc: &Document, front: &str) -> Result<String> { self.put_new(None, |s, _| s.create_markdown(doc, front)) }
+    pub fn create_markdown_in(&mut self, doc: &Document, front: &str, parent: Option<&str>) -> Result<String> { self.put_new(parent, |s, parent| s.create_markdown_in(doc, front, parent)) }
+    pub fn create_from_in(&mut self, doc: &Document, parent: Option<&str>) -> Result<String> { self.put_new(parent, |s, parent| s.create_from_in(doc, parent)) }
     /// A child page of document `id` (#357): `id` becomes its folder's 正文, in its own top-level folder.
-    pub fn create_child(&mut self, id: &str, doc: &Document) -> Result<String> { self.on_res(id, |s| s.create_child(id, doc)) }
+    pub fn create_child(&mut self, id: &str, doc: &Document) -> Result<String> { self.put_new(Some(id), |s, _| s.create_child(id, doc)) }
     /// A top-level folder's own row is a folder, never a 正文: it takes no child page this way.
     pub fn can_have_children(&self, id: &str) -> bool { top_of_row(id).is_none() && self.on(id, |s| s.can_have_children(id)).unwrap_or(false) }
     /// 从模板新建: template `id` copied into `parent` (both in one top-level folder), filled at `now`.
-    pub fn from_template(&mut self, id: &str, parent: Option<&str>, now: u64, zh: bool) -> Result<String> { self.put(parent, |s, parent| s.from_template(id, parent, now, zh)) }
+    pub fn from_template(&mut self, id: &str, parent: Option<&str>, now: u64, zh: bool) -> Result<String> { self.put_new(parent, |s, parent| s.from_template(id, parent, now, zh)) }
     /// The templates of the top-level folder a new entry in `parent` goes to, and that folder's key.
     pub fn templates_for(&self, parent: Option<&str>) -> (Option<String>, Vec<String>) {
         let key = match parent.and_then(top_of_row) { Some(k) => Some(k.to_string()), None => match parent { Some(p) => self.top_of(p), None => self.active_top() } };
@@ -776,9 +635,9 @@ impl SharedStore {
     pub fn templates_folder(&self, parent: Option<&str>, make: Option<&str>) -> Result<Option<String>> { self.put(parent, |s, _| s.templates_folder(make)) }
     /// 存为模板: `id` copied into its own top-level folder's templates folder.
     pub fn save_as_template(&mut self, id: &str, folder_name: &str) -> Result<String> { self.on_res(id, |s| s.save_as_template(id, folder_name)) }
-    pub fn create_board_in(&mut self, title: &str, board: &crate::whiteboard::Board, parent: Option<&str>) -> Result<String> { self.put(parent, |s, parent| s.create_board_in(title, board, parent)) }
+    pub fn create_board_in(&mut self, title: &str, board: &crate::whiteboard::Board, parent: Option<&str>) -> Result<String> { self.put_new(parent, |s, parent| s.create_board_in(title, board, parent)) }
     #[cfg(any(not(target_family = "wasm"), feature = "web-library"))]
-    pub fn create_table_in(&mut self, title: &str, base: &crate::table::Base, parent: Option<&str>) -> Result<String> { self.put(parent, |s, parent| s.create_table_in(title, base, parent)) }
+    pub fn create_table_in(&mut self, title: &str, base: &crate::table::Base, parent: Option<&str>) -> Result<String> { self.put_new(parent, |s, parent| s.create_table_in(title, base, parent)) }
     #[cfg(all(target_family = "wasm", not(feature = "web-library")))]
     pub fn create_table_in(&mut self, _title: &str, _base: &crate::table::Base, _parent: Option<&str>) -> Result<String> { anyhow::bail!("unsupported") }
     #[cfg(any(not(target_family = "wasm"), feature = "web-library"))]
@@ -830,55 +689,26 @@ mod tests {
     use super::*;
     use crate::model::{Block, BlockKind, RichText};
 
-    /// Outer holding Inner, both top-level folders, each with a page of its own and one shared (`inner/<name>`).
-    fn nested(name: &str, body: &str) -> (fdl_core::vfs::TestDir, SharedStore) {
+    fn single_lib(name: &str, body: &str) -> (fdl_core::vfs::TestDir, SharedStore) {
         let o = fdl_core::vfs::TestDir::new("quiet-shared").canonical();
-        fdl_core::vfs::create_dir_all(o.join("inner")).unwrap();
-        fdl_core::vfs::write(o.join("inner").join(name), body).unwrap();
+        fdl_core::vfs::create_dir_all(&o).unwrap();
+        fdl_core::vfs::write(o.join(name), body).unwrap();
         let mut tops = TopFolders::transient();
-        tops.add(&o).unwrap(); tops.add(&o.join("inner")).unwrap();
+        tops.switch_workspace(&o).unwrap();
         (o, SharedStore::with_top_folders(tops))
     }
 
-    fn ids(s: &mut SharedStore, rel_end: &str) -> (String, String) {
-        let list = s.list();
-        let mut v: Vec<&Entry> = list.iter().filter(|e| e.meta.rel.ends_with(rel_end)).collect();
-        v.sort_by_key(|e| e.meta.rel.len());
-        assert_eq!(v.len(), 2, "{:?}", list.iter().map(|e| &e.meta.rel).collect::<Vec<_>>());
-        (v[1].id.clone(), v[0].id.clone())
-    }
-
-    /// The same page through both, edited in turn as the windows do (the editors show one
-    /// document, `sync_document`; each save then follows through `saved`): every edit on disk.
-    fn alternate(name: &str, body: &str) {
-        let (o, mut s) = nested(name, body);
-        let (outer, inner) = ids(&mut s, name);
-        assert!(s.same_file(&outer, &inner) && s.twin_ids(&outer) == [inner.clone()] && s.twin_ids(&inner) == [outer.clone()]);
-        let mut d = s.load_for_edit(&outer, false).unwrap();
-        s.load_for_edit(&inner, false).unwrap();
-        for i in 0..6 {
-            let id = if i % 2 == 0 { &outer } else { &inner };
-            d.blocks.push(Block::new(BlockKind::Text, RichText::plain(format!("typed{i}"))));
-            s.with(Some(id), |st| st.save_editor_naming_later(id, &d)).unwrap_or_else(|e| panic!("save {i}: {e}"));
-            s.saved(id);
-        }
-        let text = fdl_core::vfs::read_to_string(o.join("inner").join(name)).unwrap();
-        for i in 0..6 { assert!(text.contains(&format!("typed{i}")), "typed{i} lost: {text}"); }
-    }
-
-    /// #520: with no top-level folder open a Markdown file still opens where it is, kept by the
-    /// app's own library (nothing made beside it), edited in place, and opens as the same page again;
-    /// a top-level folder added later leaves it there and takes new ones.
     #[test]
-    fn same_named_top_folders_show_where_they_are() {
-        let p = |s: &str| PathBuf::from(if cfg!(windows) { format!("C:{s}") } else { s.to_string() });
-        let tops = vec![("Notes".to_string(), p("/work/a/Notes")), ("notes".into(), p("/home/b/Notes")), ("Docs".into(), p("/work/Docs")), ("Notes".into(), p("/home/a/Notes"))];
-        let hint = |path: &str| super::top_hint(&tops, &p(path));
-        // one parent folder each where it tells them apart, two where the parents share a name
-        assert_eq!(hint("/home/b/Notes").as_deref(), Some("b"));
-        assert_eq!(hint("/work/a/Notes"), Some(["work", "a"].iter().collect::<PathBuf>().display().to_string()));
-        assert_eq!(hint("/home/a/Notes"), Some(["home", "a"].iter().collect::<PathBuf>().display().to_string()));
-        assert_eq!(hint("/work/Docs"), None);
+    fn empty_folder_preferences_are_the_active_top_row() {
+        let (_dir, store) = single_lib("one.md", "one");
+        let row = top_row(&store.active_top().unwrap());
+        let sort = FolderSort { sort: Some("title".into()), dir: None };
+        let grid = serde_json::json!({"view":"grid"});
+        store.set_folder_preferences("", Some(sort.clone()), Some(grid.clone()), false).unwrap();
+        assert_eq!(store.folder_preferences(&row), (Some(sort.clone()), Some(grid)));
+        let list = serde_json::json!({"view":"list"});
+        store.set_folder_preferences(&row, None, Some(list.clone()), false).unwrap();
+        assert_eq!(store.folder_preferences(""), (Some(sort), Some(list)));
     }
 
     #[test]
@@ -903,8 +733,9 @@ mod tests {
         assert!(fdl_core::vfs::read_to_string(&file).unwrap().contains("typed"));
         let names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(names.len(), 2, "{names:?}");
-        // a folder added afterwards: the file stays where it is kept, a new one goes with the folder
-        let key = s.add_folder(&dir.join("lib")).unwrap();
+        // a workspace switched in afterwards: the file stays where it is kept, a new one goes with the workspace
+        s.switch_workspace(&dir.join("lib")).unwrap();
+        let key = s.top_folders()[0].0.clone();
         assert_eq!(s.open_local(&file).unwrap(), id);
         let other = dir.join("other.md");
         fdl_core::vfs::write(&other, "other\n").unwrap();
@@ -914,84 +745,11 @@ mod tests {
     }
 
     #[test]
-    fn a_markdown_page_typed_into_through_both_keeps_everything() { alternate("note.md", "# Note\n\nfirst\n"); }
-
-    #[test]
-    fn a_page_typed_into_through_both_keeps_everything() { alternate("Note.xml", "<title>Note</title>\n<p>first</p>\n"); }
-
-    /// Without `saved` the second library's save of the same DocxXML text finds a file it did not load:
-    /// it merges the two rather than writing over it (docs/design/agent-safety-net.md).
-    #[test]
-    fn without_following_the_save_the_other_merges() {
-        let (_o, mut s) = nested("Note.xml", "<title>Note</title>\n<p>first</p>\n");
-        let (outer, inner) = ids(&mut s, "Note.xml");
-        let mut d = s.load_for_edit(&outer, false).unwrap();
-        s.load_for_edit(&inner, false).unwrap();
-        d.blocks.push(Block::new(BlockKind::Text, RichText::plain("a")));
-        s.with(Some(&outer), |st| st.save_editor_naming_later(&outer, &d)).unwrap();
-        d.blocks.push(Block::new(BlockKind::Text, RichText::plain("b")));
-        s.with(Some(&inner), |st| st.save_editor_naming_later(&inner, &d)).unwrap();
-        let m = s.with(Some(&inner), |st| Ok(st.take_outside_merge(&inner))).unwrap().expect("merged");
-        assert_eq!(m.conflicts, 0);
-        assert!(m.doc.plain_text().contains('a') && m.doc.plain_text().contains('b'));
-    }
-    /// Two top-level folders come to hand out one id while the windows show the first (a file
-    /// put in the second, found by the 2 s look's background listing): the rows stay one per page
-    /// (the sidebar places rows by id), the open page keeps its id, and a save through either id
-    /// reaches its own file alone, whichever library would keep the id by itself.
-    #[test]
-    fn an_id_two_folders_hand_out_keeps_its_rows_and_writes_apart() {
-        let dir = |n: &str| { let d = fdl_core::vfs::TestDir::new(&format!("quiet-shared-{n}")); fdl_core::vfs::create_dir_all(&d).unwrap(); d };
-        let (a, b) = (dir("same-a"), dir("same-b"));
-        let mut tops = TopFolders::transient();
-        let (ka, kb) = (tops.add(&a).unwrap(), tops.add(&b).unwrap());
-        // The second's library sorts first: by itself it would keep the id.
-        for (top, id) in [(&a, "ffffffff-sorts-last"), (&b, "00000000-sorts-first")] {
-            let f = top.join(".quiet").join("format.json");
-            let mut v: serde_json::Value = serde_json::from_slice(&fdl_core::vfs::read(&f).unwrap()).unwrap();
-            v["id"] = id.into();
-            fdl_core::vfs::write(&f, serde_json::to_vec(&v).unwrap()).unwrap();
-        }
-        fdl_core::vfs::write(a.join("notes.md"), "# a\n").unwrap();
-        let mut s = SharedStore::with_top_folders(tops);
-        let shown = s.list();
-        let open = shown.iter().find(|e| e.meta.rel == "notes.md").unwrap().id.clone();
-        fdl_core::vfs::write(b.join("notes.md"), "# b\n").unwrap();
-        let writers = s.begin_relist(std::slice::from_ref(&kb)).unwrap();
-        let done = writers.into_iter().map(|(k, n, mut w)| { let e = w.list(); (k, n, w, e) }).collect();
-        let rows = s.end_relist(done);
-        let ids: std::collections::HashSet<&String> = rows.iter().map(|e| &e.id).collect();
-        assert_eq!(ids.len(), rows.len(), "one row per id");
-        let at = |k: &str| rows.iter().find(|e| e.top == k && e.meta.rel == "notes.md").map(|e| e.id.clone()).unwrap();
-        assert_eq!(at(&ka), open, "the page the windows know keeps its id");
-        assert_eq!(s.top_of(&open).as_deref(), Some(ka.as_str()));
-        assert_eq!(s.top_of(&at(&kb)).as_deref(), Some(kb.as_str()));
-        // Each save lands in its own file.
-        let mut d = s.load_for_edit(&open, false).unwrap();
-        d.blocks = vec![Block::new(BlockKind::Text, RichText::plain("edited in a"))];
-        s.save(&open, &d).unwrap();
-        let other = at(&kb);
-        let mut d = s.load_for_edit(&other, false).unwrap();
-        d.blocks = vec![Block::new(BlockKind::Text, RichText::plain("edited in b"))];
-        s.save(&other, &d).unwrap();
-        let (ta, tb) = (fdl_core::vfs::read_to_string(a.join("notes.md")).unwrap(), fdl_core::vfs::read_to_string(b.join("notes.md")).unwrap());
-        assert!(ta.contains("edited in a") && !ta.contains("edited in b"), "{ta}");
-        assert!(tb.contains("edited in b") && !tb.contains("edited in a"), "{tb}");
-        // Listed again on the window's thread: nothing moves.
-        let again = s.list();
-        assert_eq!(again.iter().find(|e| e.top == ka && e.meta.rel == "notes.md").unwrap().id, open);
-        assert_eq!(again.iter().find(|e| e.top == kb && e.meta.rel == "notes.md").unwrap().id, other);
-    }
-
-    /// A top-level folder's row sorts by time like any other row (`folder_page::Order::cmp`), so it
-    /// carries the times of what is in it: the newest 修改 / 访问, and the oldest 创建 — which is
-    /// when the folder came to hold anything, and the 创建时间 its own cell shows. An empty folder
-    /// has no time of its own and keeps 0.
-    #[test]
     fn a_top_row_carries_the_times_of_what_is_in_it() {
-        let dir = |n: &str| { let d = fdl_core::vfs::TestDir::new(&format!("quiet-shared-{n}")); fdl_core::vfs::create_dir_all(&d).unwrap(); d };
+        let dir = fdl_core::vfs::TestDir::new("quiet-shared-times");
+        fdl_core::vfs::create_dir_all(&dir).unwrap();
         let mut tops = TopFolders::transient();
-        let (ka, kb, kc) = (tops.add(&dir("times-a")).unwrap(), tops.add(&dir("times-b")).unwrap(), tops.add(&dir("times-c")).unwrap());
+        let ka = tops.switch_workspace(&dir).unwrap();
         let s = SharedStore::with_top_folders(tops);
         let entry = |key: &str, id: &str, created: u64, modified: u64, opened: u64| Entry {
             id: id.into(), meta: Meta { created, modified, opened, ..Default::default() }, title: id.into(), icon: None,
@@ -999,13 +757,10 @@ mod tests {
         };
         let rows = s.with_top_rows(vec![
             entry(&ka, "a1", 30, 100, 0), entry(&ka, "a2", 10, 200, 50), entry(&ka, "a3", 0, 0, 0),
-            entry(&kb, "b1", 70, 20, 5),
         ]);
-        let row = |k: &str| rows.iter().find(|e| e.id == top_row(k)).unwrap();
-        let times = |k: &str| { let m = &row(k).meta; (m.created, m.modified, m.opened) };
-        assert_eq!(times(&ka), (10, 200, 50), "the oldest created, the newest of the other two");
-        assert_eq!(times(&kb), (70, 20, 5));
-        assert_eq!(times(&kc), (0, 0, 0), "an empty folder has no time of its own");
-        assert_eq!((row(&ka).meta.top_order, row(&kc).meta.top_order), (Some(1), Some(3)), "folders.json's order");
+        let row = rows.iter().find(|e| e.id == top_row(&ka)).unwrap();
+        let m = &row.meta;
+        assert_eq!((m.created, m.modified, m.opened), (10, 200, 50));
+        assert_eq!(m.top_order, Some(1));
     }
 }

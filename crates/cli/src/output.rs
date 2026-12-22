@@ -17,7 +17,9 @@ fn one_line(t: &str, n: usize) -> String {
 fn block_line(b: &Value) -> String {
     let kind = match (s(b, "kind").as_str(), b.get("done").and_then(Value::as_bool)) { ("todo", Some(true)) => "todo[x]".to_string(), ("todo", _) => "todo[ ]".to_string(), (k, _) => k.to_string() };
     let indent = "  ".repeat(b.get("depth").and_then(Value::as_u64).unwrap_or(0) as usize);
-    format!("{:<12} {indent}{kind:<8} {}\n", s(b, "ref"), one_line(&s(b, "text"), 160))
+    // (a block in a table's cell has no ref: its table's and its cell)
+    let cell = if b.get("table").is_some() { format!("  (in table {}, row {}, column {})", s(b, "table"), s(b, "row"), s(b, "col")) } else { String::new() };
+    format!("{:<12} {indent}{kind:<8} {}{cell}\n", s(b, "ref"), one_line(&s(b, "text"), 160))
 }
 
 fn onoff(v: &Value) -> &'static str { if v.as_bool() == Some(true) { "on" } else { "off" } }
@@ -163,7 +165,7 @@ pub fn text(op: &str, v: &Value) -> String {
         "path" => o += &format!("{}\n", s(v, if s(v, "print") == "relative" { "relative" } else { "file" })),
         "trash_purge" => for t in list(v, "purge") { o += &format!("deleting for good: {}/{}  ({})\n", s(t, "folder"), s(t, "title"), s(t, "id")); },
         "settings" => {
-            for f in list(v, "folders") { o += &format!("{}  trash kept {} days, {} versions kept per document\n", s(f, "folder"), s(f, "trash_days"), s(f, "history_limit")); }
+            for f in list(v, "folders") { o += &format!("{}  trash kept {} days, {} versions kept per document, pictures {}\n", s(f, "folder"), s(f, "trash_days"), s(f, "history_limit"), if s(f, "pictures") == "top" { "in its .assets" } else { "beside each document" }); }
             if v["quick_note_folder"].is_string() { o += &format!("quick notes go to {}\n", s(v, "quick_note_folder")); }
             if let Some(e) = v["editing"].as_object() {
                 o += "editing\n";

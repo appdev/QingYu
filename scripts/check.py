@@ -94,12 +94,11 @@ changed = set(git("diff", "--name-only", base).splitlines()) | set(git("ls-files
 changed.discard("")
 
 ALL = ["fdl_core", "fdl_document", "fdl_html", "quiet_md", "quiet_cli", "quiet_web_server"]
-crates, guides, wasm, cloud, vendor_sync, layering = set(), False, False, False, False, False
+crates, guides, wasm, vendor_sync, layering = set(), False, False, False, False
 for f in changed:
     top = f.split("/")[0]
     if top == "shared-mock": crates |= {"quiet_md", "fdl_core"}; guides = True  # build.rs embeds the guides
     elif f.endswith(".md") or top in ("docs", "site", "services", ".github", "marketing"): pass
-    elif top == "cloud": cloud = True
     elif f.startswith(("crates/core/", "crates/document/", "crates/html/")): crates |= set(ALL); guides = wasm = True
     elif f.startswith("crates/cli/"): crates.add("quiet_cli")
     elif f.startswith("crates/web-server/"): crates.add("quiet_web_server")
@@ -112,7 +111,7 @@ for f in changed:
         crates |= set(ALL); guides = wasm = True
     else: crates |= {"quiet_md", "fdl_core", "quiet_cli"}  # anything else may be compiled in (packaging/, skills/, web/fonts/…)
 print(f"check: {len(changed)} files changed since {base[:8]} → {', '.join(sorted(crates)) or 'no Rust'}"
-      + (", guides" if guides else "") + (", cloud" if cloud else ""), file=sys.stderr)
+      + (", guides" if guides else ""), file=sys.stderr)
 
 # The `quick` profile (Cargo.toml): the workspace at opt-level 1 and incremental, dependencies optimised.
 profile = ["--profile", "quick"]
@@ -137,10 +136,4 @@ if wasm and wasm_installed():
     if "quiet_md" in crates: cargo("clippy", "--locked", "--target", "wasm32-unknown-unknown", "--bin", "quiet_md")
 if vendor_sync:
     cargo("test", "--locked", "--manifest-path", "tools/vendor-sync/Cargo.toml", "--target-dir", "target/tools", "--no-fail-fast")
-# The cloud service's tests (vitest in workerd, seconds); `npm ci` first where they were never installed.
-if cloud:
-    try:
-        if Path("cloud/node_modules").is_dir() or run(["npm", "ci", "--silent", "--no-audit", "--no-fund"], cwd="cloud"):
-            run(["npm", "test", "--silent"], cwd="cloud")
-    except OSError: print("Skipping the cloud tests: no npm", file=sys.stderr)
 report()

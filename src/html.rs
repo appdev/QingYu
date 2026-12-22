@@ -1,5 +1,5 @@
 //! The app's PDF and print inputs for the shared HTML renderer.
-use crate::model::Document;
+use crate::model::{BlockId, BlockKind, Document};
 use crate::themes::{self, Style, html_color};
 use fdl_core::vfs::PathExt as _;
 use fdl_html::{Appearance, Labels, color::Hsla, theme::LineStyle};
@@ -24,13 +24,30 @@ impl Appearance for PrintStyle<'_> {
     fn named(&self, kind: &str, name: &str) -> Option<Hsla> { self.0.named(kind, name).map(html_color) }
     fn callout_border(&self, name: &str) -> Option<Hsla> { self.0.callout_border(name).map(html_color) }
     fn syntax(&self, key: &str) -> Hsla { html_color(themes::active().color(key).unwrap_or_else(|| crate::theme::c(0x8d9096))) }
+    fn first_line_indent(&self) -> bool { themes::first_line_indent() }
 }
 
+type Diagrams = rustc_hash::FxHashMap<BlockId, crate::mermaid::Diagram>;
+type Pictures = rustc_hash::FxHashMap<String, Option<String>>;
+
+fn normalize_export_link(src: &str) -> Option<String> {
+    // The editor also follows scheme-less www addresses and mailboxes.
+    // Keep the same export allowlist after normalising the destination.
+    let url = src.trim();
+    let normalized;
+    let url = if (url.starts_with("www.") || url.contains('@')) && crate::urls::is_link_input(url) {
+        normalized = crate::urls::normalize(url);
+        normalized.as_str()
+    } else { url };
+    (crate::paste::link_ok(url) && !url.chars().any(char::is_control)).then(|| url.to_owned())
+}
+
+#[cfg(test)]
 fn print_link(src: &str, name: Option<&str>) -> Option<String> {
     match name {
         Some("") => data_uri(src),
         Some(_) => None,
-        None => crate::paste::link_ok(src).then(|| src.to_owned()),
+        None => normalize_export_link(src),
     }
 }
 
@@ -38,16 +55,69 @@ fn html_lang(lang: crate::l10n::Lang) -> &'static str {
     match lang { crate::l10n::Lang::Zh => "zh-CN", l => l.code() }
 }
 
+/// Draw on a worker, from the export snapshot (never a stale editor preview).
+pub async fn print_html(doc: &Document, opts: &Options<'_>, cx: &mut gpui::AsyncApp) -> String {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let mut sources = Vec::new();
+        let mut images = rustc_hash::FxHashSet::default();
+        if let Some(c) = &doc.cover { images.insert(c.src.clone()); }
+        doc.for_each_block(|b| {
+            if let BlockKind::Image { src, .. } = &b.kind { images.insert(src.clone()); }
+            if matches!(&b.kind, BlockKind::Code { lang, show_code: false, .. } if lang == crate::mermaid::LANG) {
+                sources.push((b.id, b.text.text.clone()));
+            }
+        });
+        if !sources.is_empty() || !images.is_empty() {
+            // Snapshot the library before yielding: switching windows while a
+            // large export runs must not resolve relative images in another one.
+            let root = crate::store::Store::active_dir();
+            let renderer = cx.update(|cx| cx.svg_renderer());
+            let style = crate::theme::light(crate::mermaid::style);
+            let frame = crate::mermaid::Frame::new(640.);
+            let (diagrams, pictures) = cx.background_executor().spawn(async move {
+                let pictures: Pictures = images.into_iter().map(|src| {
+                    let uri = data_uri_in(&src, &root);
+                    (src, uri)
+                }).collect();
+                let diagrams: Diagrams = sources.into_iter().filter_map(|(id, src)| crate::mermaid::draw(&src, &style, frame, &renderer).ok().map(|d| (id, d))).collect();
+                (diagrams, pictures)
+            }).await;
+            return page(doc, opts, &diagrams, &pictures);
+        }
+    }
+    #[cfg(target_family = "wasm")]
+    let _ = cx;
+    to_html(doc, opts)
+}
+
 pub fn to_html(doc: &Document, opts: &Options) -> String {
+    page(doc, opts, &Default::default(), &Default::default())
+}
+
+fn page(doc: &Document, opts: &Options, diagrams: &Diagrams, pictures: &Pictures) -> String {
+    use base64::Engine as _;
     let library = crate::store::Store::active_dir();
     let lang = html_lang(crate::l10n::lang());
+    let link = |src: &str, name: Option<&str>| match name {
+        Some("") => match pictures.get(src) {
+            Some(uri) => uri.clone(),
+            None => data_uri_in(src, &library),
+        },
+        Some(_) => None,
+        None => normalize_export_link(src),
+    };
+    let mermaid = |id: BlockId| {
+        diagrams.get(&id).map(|d| (d.size.0, base64::engine::general_purpose::STANDARD.encode(d.image.bytes())))
+    };
     crate::theme::light(|| fdl_html::page(doc, &fdl_html::Options {
         sub_pages: opts.sub_pages, style: &PrintStyle(opts.style), base: &PrintStyle(&Style::plain(false)),
         print_assets: Some(fdl_html::PrintAssets {
             table: &|table| fdl_core::table::block_grid(&library, table),
             board: &|board| fdl_core::whiteboard::svg_in(board, &library),
+            mermaid: &mermaid,
         }),
-        link: &print_link,
+        link: &link,
         labels: Labels {
             image: crate::l10n::tr("图片", "Picture"),
             image_unavailable: crate::l10n::tr("图片不可用", "Image unavailable"),
@@ -60,7 +130,10 @@ pub fn to_html(doc: &Document, opts: &Options) -> String {
 
 /// An image source as a data URI: local files, and remote images already
 /// downloaded for display. Other remote images stay links.
-fn data_uri(src: &str) -> Option<String> {
+#[cfg(test)]
+fn data_uri(src: &str) -> Option<String> { data_uri_in(src, &crate::store::Store::active_dir()) }
+
+fn data_uri_in(src: &str, root: &std::path::Path) -> Option<String> {
     use base64::Engine;
     if src.starts_with("data:") {
         let encoded = ["data:image/png;base64,", "data:image/jpeg;base64,", "data:image/jpg;base64,", "data:image/gif;base64,", "data:image/webp;base64,", "data:image/bmp;base64,"]
@@ -73,11 +146,11 @@ fn data_uri(src: &str) -> Option<String> {
     // In the library, as written; else where the page finds it (#751: another top folder, a picture a
     // .md links outside its vault, a path written on another computer), a picture's bytes alone.
     let (bytes, inside) = if remote {
-        (crate::editor::image::cached_remote(src).and_then(read), true)
+        (read(fdl_core::library_paths::assets_in(root).join("remote").join(crate::editor::image::remote_name(src))), true)
     } else {
-        match crate::store::export_path(src).and_then(read) {
+        match fdl_core::library_paths::export_path_in(root, src).and_then(read) {
             Some(b) => (Some(b), true),
-            None => (crate::store::image_path(src).filter(|p| p.fs_is_file()).and_then(read), false),
+            None => (fdl_core::library_paths::image_path_in(root, src).filter(|p| p.fs_is_file()).and_then(read), false),
         }
     };
     let Some(bytes) = bytes else { return remote.then(|| src.replace('"', "%22")) };
@@ -166,6 +239,8 @@ mod tests {
     /// Craft exports as the page always has; another theme fills in its own values, the feishu base drawing its checkbox unfilled.
     #[test]
     fn export_css_follows_the_theme() {
+        // Another test may have picked a document font (themes' global); the sheets here are the default's.
+        themes::set_doc_font("");
         let literal = |s: &str| { let mut out = String::new(); for (i, part) in s.split('$').enumerate() { out.push_str(if i % 2 == 1 { part.split_once(':').map_or(part, |p| p.1) } else { part }) } out };
         assert_eq!(crate::theme::light(|| sheet(&Style::plain(false))), literal(CSS));
         let (craft, _, _) = themes::parse(fdl_html::theme::BUNDLED[0].1, &[]).unwrap();

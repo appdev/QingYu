@@ -180,7 +180,7 @@ impl Workspace {
             });
         let panel = div().relative().w(width).child(panel).child(share_pointer(pointer, above));
         Some(deferred(anchored().anchor(anchor).position(at).snap_to_window_with_margin(px(8.)).child(panel))
-            .with_priority(2).into_any_element())
+            .with_priority(crate::design::layer::MENU).into_any_element())
     }
 
     fn share_send(&self, cx: &mut Context<Self>) -> Div {

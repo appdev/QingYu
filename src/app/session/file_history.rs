@@ -3,7 +3,7 @@
 use crate::{app::Workspace, shell::View, store::{Entry, FileState, FileDelta}};
 use gpui::*;
 use std::collections::HashMap;
-use crate::file_history::{Across, Places, Record, files_take_undo, rows_only};
+use crate::file_history::{Places, Record, files_take_undo};
 
 impl Workspace {
     pub(crate) fn remember_files(&mut self, journal: crate::store::FileChanges, label: &'static str) -> u64 {
@@ -48,33 +48,6 @@ impl Workspace {
         if let Some(record) = self.file_history.undo.iter_mut().chain(self.file_history.redo.iter_mut()).find(|r| r.token == token) { record.changes = merged; record.entries = entries; }
     }
 
-    /// A move into another top-level folder landed: what the target wrote (`changes`) stands for
-    /// what the rows recorded. `id`'s own change becomes a move between the two (undone by
-    /// moving it back); the target's pages numbered anew stay changes of that one.
-    pub(crate) fn cross_tree_history(&mut self, token: u64, from: &str, to: &str, id: &str, changes: Vec<FileDelta>) {
-        let Some(mut merged) = self.file_history.undo.iter().chain(self.file_history.redo.iter()).find(|r| r.token == token).map(|r| r.changes.clone()) else { return };
-        let mut across = None;
-        merged.retain(|c| c.id != id);
-        for delta in changes {
-            if delta.id == id {
-                if let (Some(before), Some(after)) = (delta.before, delta.after) { across = Some(Across { id: id.to_string(), from: from.to_string(), to: to.to_string(), before, after }); }
-                continue;
-            }
-            match merged.iter_mut().find(|c| c.id == delta.id) {
-                Some(c) if rows_only(c) => *c = delta,
-                Some(c) => c.after = delta.after,
-                None => merged.push(delta),
-            }
-        }
-        // What only the rows recorded (a place under a top-level folder's row): the libraries wrote it, in their own terms, above.
-        merged.retain(|c| c.before != c.after && !rows_only(c));
-        let entries = self.file_record_entries(&merged);
-        if let Some(record) = self.file_history.undo.iter_mut().chain(self.file_history.redo.iter_mut()).find(|r| r.token == token) {
-            record.changes = merged; record.entries = entries;
-            if let Some(a) = across { record.across.retain(|x| x.id != a.id); record.across.push(a); }
-        }
-    }
-
     pub(crate) fn remember_tree_move(&mut self, before: Vec<Entry>, label: &'static str) -> u64 {
         let old: HashMap<_, _> = before.into_iter().map(|e| (e.id.clone(), e)).collect();
         let new: HashMap<_, _> = self.entries.iter().map(|e| (e.id.clone(), e.clone())).collect();
@@ -100,7 +73,7 @@ impl Workspace {
         if changes.is_empty() { return 0; }
         self.file_history.next += 1;
         let token = self.file_history.next;
-        self.file_history.undo.push(Record { token, label, changes, entries, across: vec![], tops: vec![], places: Places::default() });
+        self.file_history.undo.push(Record { token, label, changes, entries, places: Places::default() });
         if self.file_history.undo.len() > 100 { self.file_history.undo.remove(0); }
         self.file_history.redo.clear();
         token
@@ -108,26 +81,22 @@ impl Workspace {
 
     /// A step that only places things (`Places`): undone and redone at once, without the libraries' file history.
     pub(crate) fn remember_places(&mut self, places: Places, label: &'static str) {
-        if places.pins.is_empty() && places.tops.is_none() { return; }
+        if places.pins.is_empty() { return; }
         self.file_history.next += 1;
         let token = self.file_history.next;
-        self.file_history.undo.push(Record { token, label, changes: vec![], entries: vec![], across: vec![], tops: vec![], places });
+        self.file_history.undo.push(Record { token, label, changes: vec![], entries: vec![], places });
         if self.file_history.undo.len() > 100 { self.file_history.undo.remove(0); }
         self.file_history.redo.clear();
     }
 
     /// `Places` back (undo) or again (redo): a pin no longer pinned stays as it is.
-    fn apply_places(&mut self, p: &Places, redo: bool, cx: &mut Context<Self>) -> anyhow::Result<()> {
+    fn apply_places(&mut self, p: &Places, redo: bool) -> anyhow::Result<()> {
         let mut result = Ok(());
         for (id, before, after) in &p.pins {
             let key = if redo { after } else { before };
             let Some(e) = self.entries.edit().iter_mut().find(|e| &e.id == id && e.meta.pinned) else { continue };
             e.meta.pin_order = key.clone();
             if let Err(err) = self.store.set_pin(id, Some(key.clone())) { result = Err(err); }
-        }
-        if let Some((before, after)) = &p.tops {
-            if let Err(err) = self.store.arrange_tops(if redo { after } else { before }) { result = Err(err); }
-            self.tops_changed(cx);
         }
         result
     }
@@ -144,11 +113,6 @@ impl Workspace {
         let entries = self.file_record_entries(&merged);
         let record = self.file_history.undo.last_mut().unwrap();
         record.changes = merged; record.entries = entries;
-    }
-
-    /// Step `token` also took top-level folders `tops` off the sidebar (`delete_docs`).
-    pub(crate) fn file_change_took_tops(&mut self, token: u64, tops: Vec<fdl_core::top_folders::TopFolderEntry>) {
-        if let Some(r) = self.file_history.undo.iter_mut().find(|r| r.token == token) { r.tops = tops; }
     }
 
     pub(crate) fn forget_file_change(&mut self, token: u64) {
@@ -185,6 +149,24 @@ impl Workspace {
         self.run_file_history(window, cx);
     }
 
+    /// A toast can outlive its undo step. Never undo a later edit or the focused editor.
+    pub(crate) fn undo_deletion(&mut self, token: u64, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.file_history.busy || self.store.file_task_busy() || self.tree_writes_pending()
+            || !self.file_history.requests.is_empty() {
+            return self.show_toast(crate::l10n::tr("可在回收站中恢复文档", "You can restore the document from Trash"), cx)
+        }
+        if self.file_history.undo.last().is_none_or(|r| r.token != token) {
+            // Other pages may have gone since. Restore this one only if the same deletion still stands.
+            if self.trash.iter().any(|t| t.id == id)
+                && self.file_history.undo.iter().rev().find(|r| r.changes.iter().any(|c| c.id == id)).is_some_and(|r| r.token == token) {
+                self.restore_doc(id, cx);
+            }
+            return
+        }
+        self.file_history.requests.push_back(false);
+        self.run_file_history(window, cx);
+    }
+
     fn run_file_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.file_history.busy || self.file_history.requests.is_empty() { return; }
         if self.tree_writes_pending() {
@@ -202,8 +184,8 @@ impl Workspace {
         let redo = self.file_history.requests.pop_front().unwrap();
         let record = if redo { self.file_history.redo.last() } else { self.file_history.undo.last() }.cloned();
         let Some(record) = record else { self.file_history.requests.clear(); return; };
-        if record.changes.is_empty() && record.across.is_empty() && record.tops.is_empty() {
-            let done = self.apply_places(&record.places, redo, cx);
+        if record.changes.is_empty() {
+            let done = self.apply_places(&record.places, redo);
             if redo { self.file_history.redo.pop(); self.file_history.undo.push(record.clone()); }
             else { self.file_history.undo.pop(); self.file_history.redo.push(record.clone()); }
             match done {
@@ -247,26 +229,14 @@ impl Workspace {
             let Some(k) = self.store.top_of(&c.id).or_else(|| self.store.trash_top(&c.id)).or_else(|| first.clone()) else { continue };
             match groups.iter_mut().find(|g| g.0 == k) { Some(g) => g.1.push(c.clone()), None => groups.push((k, vec![c.clone()])) }
         }
-        let across = record.across.clone();
-        let mut keys: Vec<String> = groups.iter().map(|g| g.0.clone()).chain(across.iter().flat_map(|a| [a.from.clone(), a.to.clone()])).collect();
-        keys.dedup();
-        let keys: Vec<String> = keys.iter().enumerate().filter(|(i, k)| !keys[..*i].contains(k)).map(|(_, k)| k.clone()).collect();
+        let keys: Vec<String> = groups.iter().map(|g| g.0.clone()).collect();
         let writers = self.store.writers(&keys);
         if writers.is_empty() || writers.len() != keys.len() { self.file_history.busy = false; self.entries.set(previous); self.file_history.requests.clear(); return; }
         let task = cx.background_executor().spawn(async move {
             let mut ws = writers;
             let at = |ws: &[(String, u64, crate::store::Store)], k: &str| ws.iter().position(|w| w.0 == k).unwrap();
-            // A move between two top-level folders, back (undo) or again (redo), to the numbers it had there.
-            let cross = |ws: &mut [(String, u64, crate::store::Store)], a: &Across| -> anyhow::Result<()> {
-                let (from, to, place) = if redo { (&a.from, &a.to, &a.after) } else { (&a.to, &a.from, &a.before) };
-                let (i, j) = (at(ws, from), at(ws, to));
-                let (x, y) = if i < j { let (l, r) = ws.split_at_mut(j); (&mut l[i], &mut r[0]) } else { let (l, r) = ws.split_at_mut(i); (&mut r[0], &mut l[j]) };
-                x.2.move_across(&mut y.2, &a.id, place.parent.as_deref(), crate::store::Place::At(place.order, place.top_order))
-            };
             let mut result = Ok(());
-            if redo { for a in &across { result = result.and_then(|_| cross(&mut ws, a)); } }
             for (k, changes) in &groups { let i = at(&ws, k); result = result.and_then(|_| ws[i].2.apply_file_history(changes, redo)); }
-            if !redo { for a in across.iter().rev() { result = result.and_then(|_| cross(&mut ws, a)); } }
             let lists: Vec<(String, u64, crate::store::Store, Vec<Entry>)> = ws.into_iter().map(|(k, n, mut w)| { let e = w.list(); (k, n, w, e) }).collect();
             (result, lists)
         });
@@ -275,21 +245,9 @@ impl Workspace {
             let _ = this.update_in(cx, |w, window, cx| {
                 let mut entries = Default::default();
                 for (key, n, writer, listed) in lists { entries = w.store.adopt_written(&key, n, writer, listed); }
-                w.tops_moved(cx);
-                if !record.across.is_empty() {
-                    w.store.moved_across();
-                    for a in &record.across { let (from, to) = if redo { (&a.from, &a.to) } else { (&a.to, &a.from) }; w.moved_open_document(&a.id, from, to); }
-                }
                 w.file_history.busy = false;
                 match result {
                     Ok(()) => {
-                        // Top-level folders deleted with a folder of another: back with it, or off again.
-                        if !record.tops.is_empty() {
-                            if redo { let dirs: Vec<std::path::PathBuf> = record.tops.iter().map(|t| t.path.clone()).collect(); let _ = w.store.take_tops_within(&dirs); }
-                            else { w.store.put_back(record.tops.clone()); }
-                            w.tops_changed(cx);
-                        }
-                        let entries = if record.tops.is_empty() { entries } else { w.store.list() };
                         w.entries.set(entries);
                         if redo { w.file_history.redo.pop(); w.file_history.undo.push(record.clone()); }
                         else { w.file_history.undo.pop(); w.file_history.redo.push(record.clone()); }

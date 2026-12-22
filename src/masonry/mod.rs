@@ -14,8 +14,8 @@
 //! places instead of jumping, the card at the top of the view holding still. A picture opens
 //! in the viewer (`viewer.rs`) by growing out of its card, and shrinks back into it.
 //!
-//! Each folder's view and settings are this computer's (`folder-views.json` beside the app's
-//! settings); a folder never set opens as 瀑布流 when it holds mostly pictures (`AUTO`).
+//! Each folder's view lives in its library metadata, falling back to the old local
+//! `folder-views.json`. Unset folders of mostly pictures open as 瀑布流 (`AUTO`).
 
 pub(crate) mod layout;
 pub(crate) mod scan;
@@ -169,6 +169,7 @@ pub(crate) struct Masonry {
     pub(crate) subs_scroll: ScrollHandle,
     pub(crate) bar: Rc<design::ScrollBar>,
     looks: RefCell<Option<HashMap<String, Look>>>,
+    store: RefCell<Option<crate::shared_store::SharedStore>>,
     pub(crate) scans: RefCell<HashMap<(PathBuf, bool), Scan>>,
     pub(crate) motion: RefCell<Motion>,
     pub(crate) viewer: RefCell<Option<viewer::Viewer>>,
@@ -186,7 +187,7 @@ pub(crate) struct Masonry {
 impl Default for Masonry {
     fn default() -> Self {
         Masonry { scroll: ScrollHandle::new(), subs_scroll: ScrollHandle::new(), bar: Rc::new(design::ScrollBar::corners(crate::design::HEADER_H, design::scroll::WINDOW_R)), looks: Default::default(), scans: Default::default(),
-            motion: Default::default(), viewer: Default::default(), held: Cell::new(None), hover: Cell::new(None), origin: Default::default(), above: Default::default(), left: Default::default() }
+            store: Default::default(), motion: Default::default(), viewer: Default::default(), held: Cell::new(None), hover: Cell::new(None), origin: Default::default(), above: Default::default(), left: Default::default() }
     }
 }
 
@@ -257,20 +258,59 @@ impl Masonry {
         true
     }
 
+    pub(crate) fn follow(&self, store: &crate::shared_store::SharedStore, entries: &[Entry], sorts: &mut HashMap<String, crate::store::FolderSort>) {
+        self.follow_from(store, entries, sorts, Self::legacy_looks());
+    }
+
+    fn follow_from(&self, store: &crate::shared_store::SharedStore, entries: &[Entry], sorts: &mut HashMap<String, crate::store::FolderSort>, mut looks: HashMap<String, Look>) {
+        self.store.replace(Some(store.clone()));
+        let active = store.active_top().map(|k| crate::shared_store::top_row(&k));
+        if let Some(id) = &active {
+            if let Some(old) = looks.remove("") { looks.entry(id.clone()).or_insert(old); }
+            if let Some(old) = sorts.remove("") { sorts.entry(id.clone()).or_insert(old); }
+        }
+        let others = entries.iter().filter(|e| e.meta.folder.is_some() && Some(&e.id) != active.as_ref()).map(|e| &e.id);
+        for id in active.iter().chain(others) {
+            let (sort, view) = store.folder_preferences(id);
+            let old_sort = sort.is_none().then(|| sorts.get(id).cloned()).flatten();
+            let old_view = view.is_none().then(|| looks.get(id).and_then(|l| serde_json::to_value(l).ok())).flatten();
+            if (old_sort.is_some() || old_view.is_some()) && let Err(e) = store.set_folder_preferences(id, old_sort, old_view, true) {
+                eprintln!("无法迁移文件夹设置：{e}");
+            }
+            if let Some(s) = sort { sorts.insert(id.clone(), s); }
+            if let Some(l) = view.and_then(|v| serde_json::from_value(v).ok()) { looks.insert(id.clone(), l); }
+        }
+        if self.held.get().is_none() { self.looks.replace(Some(looks)); }
+    }
+
+    fn legacy_looks() -> HashMap<String, Look> {
+        fdl_core::vfs::read(looks_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
     fn with_looks<T>(&self, f: impl FnOnce(&mut HashMap<String, Look>) -> T) -> T {
         let mut l = self.looks.borrow_mut();
-        f(l.get_or_insert_with(|| std::fs::read(looks_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()))
+        f(l.get_or_insert_with(Self::legacy_looks))
     }
     /// Folder page `folder`'s 表格 views, as kept.
     pub(crate) fn table_views(&self, folder: &str) -> Option<String> { self.look(folder).table }
     pub(crate) fn set_table_views(&self, folder: &str, json: &str) { self.set_look(folder, true, |l| l.table = Some(json.to_string())) }
-    pub(crate) fn look(&self, folder: &str) -> Look { self.with_looks(|l| l.get(folder).cloned().unwrap_or_default()) }
+    // The default page and the active top row share one cache entry, including during a slider drag.
+    fn root_row(&self, folder: &str) -> Option<String> {
+        if !folder.is_empty() { return None }
+        self.store.borrow().as_ref()?.active_top().map(|k| crate::shared_store::top_row(&k))
+    }
+    pub(crate) fn look(&self, folder: &str) -> Look {
+        let row = self.root_row(folder);
+        self.with_looks(|l| l.get(row.as_deref().unwrap_or(folder)).cloned().unwrap_or_default())
+    }
     pub(crate) fn set_look(&self, folder: &str, save: bool, f: impl FnOnce(&mut Look)) {
+        let row = self.root_row(folder);
+        let folder = row.as_deref().unwrap_or(folder);
         self.with_looks(|l| {
             f(l.entry(folder.to_string()).or_default());
-            if save && let Ok(b) = serde_json::to_vec_pretty(l) {
-                let (path, tmp) = (looks_path(), looks_path().with_extension("json.tmp"));
-                if let Err(e) = std::fs::write(&tmp, b).and_then(|_| std::fs::rename(&tmp, &path)) { eprintln!("无法保存文件夹视图：{e}"); }
+            if save && let Some(store) = self.store.borrow().as_ref() && let Ok(v) = serde_json::to_value(&l[folder])
+                && let Err(e) = store.set_folder_preferences(folder, None, Some(v), false) {
+                eprintln!("无法保存文件夹视图：{e}");
             }
         })
     }
@@ -278,3 +318,20 @@ impl Masonry {
 
 /// A folder of its own (one with a 正文 is a page with child pages, a card like the others).
 pub(crate) fn is_subfolder(e: &Entry) -> bool { e.meta.folder.is_some() && e.note.is_none() }
+
+#[core::prelude::v1::test]
+fn empty_folder_view_migrates_and_tracks_the_top_row() {
+    let root = fdl_core::vfs::TestDir::new("root-view").canonical();
+    let mut tops = fdl_core::top_folders::TopFolders::transient();
+    let row = crate::shared_store::top_row(&tops.switch_workspace(&root).unwrap());
+    let store = crate::shared_store::SharedStore::with_top_folders(tops);
+    let masonry = Masonry::default();
+    let old = HashMap::from([(String::new(), Look { view: Some("masonry".into()), deep: true, ..Default::default() })]);
+    masonry.follow_from(&store, &[], &mut HashMap::new(), old.clone());
+    assert!(masonry.look("").deep && masonry.look(&row).deep);
+    assert_eq!(store.folder_preferences(&row).1.unwrap()["view"], "masonry");
+    masonry.set_look("", true, |l| l.view = Some("table".into()));
+    assert_eq!(masonry.look(&row).view.as_deref(), Some("table"));
+    masonry.follow_from(&store, &[], &mut HashMap::new(), old);
+    assert_eq!(masonry.look("").view.as_deref(), Some("table"));
+}

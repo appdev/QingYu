@@ -1,5 +1,7 @@
 # Editor performance benchmarks
 
+The performance goals, their status and how to work on them are in [performance/goals.md](performance/goals.md); this page keeps the detailed measurements of earlier rounds.
+
 Launch, opening, typing and scrolling for any build (shipped binaries included) are measured with [tools/perf/launch](../tools/perf/launch/README.md); the 0.1.14 and 0.2.1 baseline is in [performance/baseline-0.1.14-0.2.1.md](performance/baseline-0.1.14-0.2.1.md).
 
 The README reports results from this procedure. Use the same scripts to reproduce it on your own machine.
@@ -379,7 +381,7 @@ cargo build --release --locked --features devtools
 python3 tools/perf/gen_library.py --vault 15000 $TMPDIR/perf/vault
 python3 tools/perf/gen_gallery.py $TMPDIR/perf/vault
 python3 tools/perf/gen_scenarios.py $TMPDIR/perf/vault $TMPDIR/perf/work   # then the 数据库, as its docstring says
-# hover: frame log and the main thread meanwhile
+# hover: python3 tools/perf/hover_cards.py target/release/quiet_md [another] sums up the frames per binary; by hand, the frame log and the main thread meanwhile
 FDL_FRAMES=1 python3 tools/harness/run.py tools/harness/examples/hover-cards.txt $TMPDIR/perf/vault $TMPDIR/perf/hover &
 sleep 12; sample quiet_md 10 -file $TMPDIR/perf/hover.sample; wait
 grep -a 'frame-time\|busy' $TMPDIR/perf/hover/log

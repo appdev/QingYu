@@ -42,7 +42,7 @@ impl Workspace {
                 if let Err(err) = self.store.set_pin(&x, Some(Some(k.clone()))) { self.show_toast_kind(crate::ui::ToastKind::Error, &err.to_string(), cx); }
                 pins.push((x, was, Some(k)));
             }
-            self.remember_places(crate::file_history::Places { pins, tops: None }, crate::l10n::tr("拖拽移动", "Drag move"));
+            self.remember_places(crate::file_history::Places { pins }, crate::l10n::tr("拖拽移动", "Drag move"));
         }
         cx.notify();
     }
@@ -57,6 +57,6 @@ impl Workspace {
             .child(div().absolute().left(px(x - 3. * l)).top(px(y - l)).w(px(width + 6. * l)).h(px(crate::sidebar::ROW_H)).pr(px(6.)).rounded(px(crate::sidebar::ROW_R))
                 .bg(theme::raised(Theme::bg_body())).shadow(faded(crate::design::shadow::toast(), l.min(1.))).flex().items_center().text_color(Theme::text())
                 .child(row_face(e).flex_1().min_w_0().pl(px(6. + 3. * l))));
-        Some(deferred(layer).with_priority(5).into_any_element())
+        Some(deferred(layer).with_priority(crate::design::layer::PAGE).into_any_element())
     }
 }

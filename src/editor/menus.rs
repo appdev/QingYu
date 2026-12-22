@@ -21,12 +21,15 @@ pub enum SlashKind {
     Grid,
     Callout,
     Formula,
+    Html,
     Countdown,
     Button,
     File,
     Reminder,
     Board,
     DataTable,
+    /// 嵌入文档 (#831): the @ panel, its page as a preview.
+    Embed,
 }
 
 pub struct SlashItem {
@@ -152,6 +155,7 @@ pub const SLASH_ITEMS: &[SlashItem] = &[
         group: 1,
         keywords: &["视频", "文件", "附件", "shipinhuowenjian", "sphwj", "shipin", "wenjian", "fujian", "file", "video", "attachment"],
     },
+    SlashItem { kind: SlashKind::Embed, label: "嵌入文档", icon: "view-preview", color: WATHET, group: 1, keywords: &["嵌入", "同步块", "qianru", "qr", "qianruwendang", "qrwd", "embed", "transclude", "synced", "page"] },
     SlashItem { kind: SlashKind::Table, label: "表格", icon: "table", color: TEAL, group: 1, keywords: &["table", "biaoge", "bg"] },
     SlashItem {
         kind: SlashKind::Grid,
@@ -184,13 +188,14 @@ pub const SLASH_ITEMS: &[SlashItem] = &[
         group: 2,
         keywords: &["日期提醒", "riqitixing", "rqtx", "reminder", "tixing", "date"],
     },
+    SlashItem { kind: SlashKind::Html, label: "HTML 块", icon: "code", color: GREEN, group: 3, keywords: &["html", "html 块", "网页", "wangye", "embed"] },
     SlashItem { kind: SlashKind::Countdown, label: "倒计时", icon: "timer", color: ORANGE, group: 3, keywords: &["倒计时", "djs", "timer", "daojishi", "countdown"] },
 ];
 
 /// What a Markdown file can hold: blocks Markdown writes back as they are
 /// (an inline equation is `$…$` there, in a paragraph and a table cell alike).
 pub fn markdown_ok(kind: SlashKind) -> bool {
-    !matches!(kind, SlashKind::File | SlashKind::Grid | SlashKind::Callout | SlashKind::Button | SlashKind::Reminder | SlashKind::Countdown | SlashKind::Board | SlashKind::DataTable)
+    !matches!(kind, SlashKind::Html | SlashKind::File | SlashKind::Grid | SlashKind::Callout | SlashKind::Button | SlashKind::Reminder | SlashKind::Countdown | SlashKind::Board | SlashKind::DataTable | SlashKind::Embed)
 }
 
 /// Whether a basic-group item shows in the icon grid. 文本 shows only where
@@ -222,6 +227,7 @@ pub fn basic_tip(kind: SlashKind) -> (Option<&'static str>, Option<&'static str>
     }
     .unwrap_or((None, None))
 }
+
 /// Rank: item prefix > group prefix > item contains > group contains; ties
 /// keep table order. Returns indices into `SLASH_ITEMS`.
 /// 拼音 of the characters the menu's labels use, and only those (hand-written: no table of every
@@ -235,7 +241,7 @@ const PINYIN: &[(char, &str)] = &[
     ('日', "ri"), ('时', "shi"), ('有', "you"), ('期', "qi"), ('本', "ben"), ('板', "ban"), ('标', "biao"),
     ('栏', "lan"), ('格', "ge"), ('片', "pian"), ('用', "yong"), ('画', "hua"), ('码', "ma"), ('级', "ji"),
     ('线', "xian"), ('表', "biao"), ('视', "shi"), ('计', "ji"), ('醒', "xing"), ('钮', "niu"), ('链', "lian"),
-    ('隔', "ge"), ('频', "pin"), ('题', "ti"), ('高', "gao"),
+    ('隔', "ge"), ('频', "pin"), ('题', "ti"), ('高', "gao"), ('嵌', "qian"), ('入', "ru"), ('档', "dang"),
 ];
 
 /// A label in 拼音, lowercase (`表格` → `biaoge`); None when a character isn't in `PINYIN`.
@@ -427,8 +433,8 @@ mod tests {
         assert_eq!(SLASH_ITEMS[r[0]].label, "表格");
         let r = filter_slash("cy");
         assert!(r.iter().all(|i| SLASH_ITEMS[*i].group == 1));
-        // 子页面列表 left the menu with folders (pages no longer hold pages).
-        assert_eq!(r.len(), 10);
+        // 子页面列表 left the menu with folders (pages no longer hold pages); 嵌入文档 came (#831).
+        assert_eq!(r.len(), 11);
         assert!(filter_slash("zzz").is_empty());
         assert_eq!(SLASH_ITEMS[filter_slash("djs")[0]].label, "倒计时");
         let r = filter_slash("list");

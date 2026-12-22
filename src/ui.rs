@@ -113,6 +113,10 @@ pub(crate) fn window_controls(window: &Window) -> Option<Div> {
 /// How far in from a window's edge a press resizes it, and how far along from its corner both ways.
 const RESIZE_EDGE: f32 = 6.;
 const RESIZE_CORNER: f32 = 14.;
+/// The right and bottom edges, along which the scrollbars run flush (`scroll::BAR`, the thumb `PAD`
+/// to `LANE` in): only their outer points resize, the rest of the bar is the page's (#841; Windows
+/// 10's frameless window keeps the same, vendor patch 0092).
+const RESIZE_THIN: f32 = 3.;
 
 /// Linux: Quiet draws its own window frame (`WindowDecorations::Client`), so nothing round the window
 /// resized it (#704, GNOME on Wayland). Its edges do, unseen, over all the page has; not where the
@@ -128,28 +132,29 @@ pub(crate) fn resize_edges(window: &Window) -> Vec<Deferred> {
             ResizeEdge::TopRight | ResizeEdge::BottomLeft => CursorStyle::ResizeUpRightDownLeft,
         };
         deferred(div().id(("window-resize", i)).absolute().left(b.left()).top(b.top()).w(b.size.width).h(b.size.height).occlude().cursor(cursor)
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| { cx.stop_propagation(); window.start_window_resize(edge); })).with_priority(30)
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| { cx.stop_propagation(); window.start_window_resize(edge); })).with_priority(crate::design::layer::EDGE)
     }).collect()
 }
 
 /// The strips along a window's free edges, the corners' over the sides'.
 fn resize_zones(s: Size<Pixels>, held: Tiling) -> Vec<(ResizeEdge, Bounds<Pixels>)> {
-    let (e, c, w, h) = (px(RESIZE_EDGE), px(RESIZE_CORNER), s.width, s.height);
+    let (e, t, c, w, h) = (px(RESIZE_EDGE), px(RESIZE_THIN), px(RESIZE_CORNER), s.width, s.height);
     let at = |x, y, w, h| Bounds::new(point(x, y), size(w, h));
     let (top, left, right, bottom) = (!held.top, !held.left, !held.right, !held.bottom);
     let mut v = vec![];
     if top { v.push((ResizeEdge::Top, at(px(0.), px(0.), w, e))); }
-    if bottom { v.push((ResizeEdge::Bottom, at(px(0.), h - e, w, e))); }
+    if bottom { v.push((ResizeEdge::Bottom, at(px(0.), h - t, w, t))); }
     if left { v.push((ResizeEdge::Left, at(px(0.), px(0.), e, h))); }
-    if right { v.push((ResizeEdge::Right, at(w - e, px(0.), e, h))); }
+    if right { v.push((ResizeEdge::Right, at(w - t, px(0.), t, h))); }
     // A corner is an L along both its sides: a square would take the presses of what is in the corner.
     for (on, edge, right, bottom) in [(top && left, ResizeEdge::TopLeft, false, false), (top && right, ResizeEdge::TopRight, true, false),
         (bottom && left, ResizeEdge::BottomLeft, false, true), (bottom && right, ResizeEdge::BottomRight, true, true)] {
         if !on { continue }
         let x = |len: Pixels| if right { w - len } else { px(0.) };
         let y = |len: Pixels| if bottom { h - len } else { px(0.) };
-        v.push((edge, at(x(c), y(e), c, e)));
-        v.push((edge, at(x(e), y(c), e, c)));
+        let (ex, ey) = (if right { t } else { e }, if bottom { t } else { e });
+        v.push((edge, at(x(c), y(ey), c, ey)));
+        v.push((edge, at(x(ex), y(c), ex, c)));
     }
     v
 }
@@ -282,6 +287,13 @@ pub(crate) fn tilde(p: &std::path::Path) -> String {
 /// The breadcrumbs' size in every page header (a document's, a folder's): shadcn's
 /// Breadcrumb, text-sm.
 pub const CRUMB_SIZE: f32 = 14.;
+
+pub(crate) fn document_crumb(id: &'static str, title: String) -> crate::design::focus::Focusable {
+    use crate::design::Pointer;
+    crate::design::focus::focusable(div().id(id).no_drag().min_w(px(28.)).max_w(px(200.)).px(px(4.)).flex().items_center().rounded(px(4.)).cursor_control()
+        .text_color(crumb_ink()).hover(|s| s.text_color(crumb_page()))
+        .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(ui_text(title).optical())), 4.)
+}
 
 /// shadcn's Breadcrumb (the user's call, 2026-11-25): the crumbs before the page, their separators
 /// and the "…" in `muted-foreground` (BreadcrumbLink), `foreground` under the pointer; the current

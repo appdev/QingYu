@@ -6,11 +6,11 @@ pub use crate::store::{Entry, InfoRow, Store};
 
 pub mod doc_stats { pub use crate::doc_stats::{char_count, created, doc_text, word_count}; }
 pub mod guides { pub use crate::guides::{Language, files}; }
-pub mod library_paths { pub use crate::library_paths::{ASSETS, FORMAT, INTERNAL, assets_in, file_name_for, flat_at}; }
+pub mod library_paths { pub use crate::library_paths::{ASSETS, FORMAT, INTERNAL, asset_path, assets_in, file_name_for, flat_at, is_assets_dir}; }
 pub mod pins { pub use crate::pins::{keys_for, sorted, top_key}; }
 pub mod search { pub use crate::search::{Index, SearchOptions, pick_tag, tag_counts, tag_line, tag_prefix}; }
 pub mod shown { pub use crate::shown::{Survey, skips_dir, survey}; }
-pub mod store { pub use crate::store::{Entry, InfoRow, Locked, PageWidth, Place, Store, TRASH_DAYS, TrashEntry}; }
+pub mod store { pub use crate::store::{Entry, InfoRow, Locked, PageWidth, Store, TRASH_DAYS, TrashEntry}; }
 pub mod top_folders { pub use crate::top_folders::{AddError, RenameError, TopFolder, TopFolderEntry, TopFolders}; }
 pub mod versions { pub use crate::versions::{Version, clamp_limit}; }
 

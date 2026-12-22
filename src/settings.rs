@@ -5,7 +5,6 @@
 use crate::{theme, themes, ui};
 use crate::design::{Button, ButtonSize, Field, FieldSize};
 use crate::design::Pointer;
-use crate::input::TextField;
 use gpui::{prelude::FluentBuilder, *};
 use std::sync::{Arc, LazyLock};
 
@@ -65,7 +64,7 @@ fn effects(p: &crate::prefs::Preferences, resorted: bool) {
     themes::select(&p.theme_id());
     themes::set_doc_font(&p.doc_family);
     themes::set_doc_size(&p.doc_size);
-    themes::set_spacing(&p.line_height, &p.para_gap);
+    themes::set_spacing(&p.line_height, &p.para_gap, p.first_line_indent);
     themes::set_code_font(&p.code_family);
     themes::set_fallback_font(&p.fallback_family);
     theme::set_ui_family(&p.ui_family);
@@ -219,7 +218,7 @@ impl FontTarget {
 /// system's families (`crate::fonts`, read once per run); ↑ / ↓ walk the
 /// list, ↩ picks.
 pub struct FontMenu {
-    pub field: Entity<TextField>,
+    pub field: Entity<crate::design::Input>,
     pub(crate) target: FontTarget,
     /// The row the arrow keys or the pointer are on (a font can be listed
     /// twice: in 收藏 and in its section). Reset when the rows change.
@@ -561,6 +560,16 @@ pub(crate) fn popup_button(id: impl Into<ElementId>, label: impl Into<SharedStri
     Field::select(id).sized(FieldSize::Sm).max_w(px(220.)).open(open).child(div().min_w_0().truncate().child(ui::ui_text(label.into())))
 }
 
+/// Mobile picker sheet rows with iOS-style `tone::accent()` checkmarks and text-aligned rules.
+pub(crate) fn phone_sheet_list(id: &'static str, rows: Vec<crate::design::mobile::ListRow>) -> AnyElement {
+    let n = rows.len();
+    let mut list = div().id(id).min_h_0().overflow_y_scroll().pb(px(8.)).flex().flex_col();
+    for (i, r) in rows.into_iter().enumerate() {
+        list = list.child(r.rule(i + 1 < n));
+    }
+    list.into_any_element()
+}
+
 /// A short list of rows in a phone's sheet, scrolling when it runs long.
 pub(crate) fn sheet_rows(id: &'static str, rows: Vec<AnyElement>) -> AnyElement {
     // Rows keep their height: a short sheet scrolls rather than squeezing them.
@@ -574,7 +583,6 @@ pub(crate) fn pref_title(id: &str) -> &'static str {
         "quick-new" => tr("快捷新建默认类型", "Quick new"),
         "search-engine" => tr("网页搜索", "Web search"),
         "quick-note-folder" => tr("快速笔记保存到", "Quick notes go to"),
-        "qy-account-domain" => tr("邮箱后缀", "Email domain"),
         "spell-lang" => tr("语言", "Language"),
         "pref-start" => tr("启动时打开", "On launch"),
         "appearance" => tr("外观", "Appearance"),
@@ -589,8 +597,8 @@ pub(crate) fn pref_title(id: &str) -> &'static str {
 pub(crate) fn phone(window: &Window) -> bool { theme::compact(f32::from(window.viewport_size().width)) }
 
 /// 关于 › 官网 and 项目主页: the website and the source repository, opened in the 打开链接 browser.
-pub(crate) const SITE: &str = "https://quiet.md";
-pub(crate) const REPO: &str = "https://github.com/s1dashu/quiet-md";
+pub(crate) const SITE: &str = "https://qynotes.com";
+pub(crate) const REPO: &str = "https://github.com/appdev/QingYu";
 
 /// The app icon resampled once to 176px, its size at 88pt on a 2x screen.
 /// GPUI samples images bilinearly without mipmaps, so the 1024px file shrunk
@@ -618,7 +626,7 @@ pub(crate) fn phone_sheet<V: 'static>(id: &'static str, title: SharedString, tal
     let insets = window.insets();
     let (top, bottom, ime) = (f32::from(insets.safe_area.top), f32::from(insets.safe_area.bottom), f32::from(insets.ime.bottom));
     let (vw, vh) = (f32::from(vp.width), f32::from(vp.height));
-    let r = crate::design::R + 6.;
+    let r = crate::design::mobile::GROUP_R;
     let done = close.clone();
     // As iOS keeps a sheet: a tall one rests at half the screen or all of it, its grabber
     // drags it between the two, and pulled down a sheet goes away (`phone.rs`).
@@ -654,7 +662,7 @@ pub(crate) fn phone_sheet<V: 'static>(id: &'static str, title: SharedString, tal
         div().id(id).relative().w(px(vw)).h(px(vh))
             .child(div().id(SharedString::from(format!("{id}-scrim"))).absolute().inset_0().bg(crate::design::color::overlay()).opacity(dim).occlude()
                 .on_mouse_down(MouseButton::Left, cx.listener(move |w, _, window, cx| { cx.stop_propagation(); crate::phone::sheet_closed(id); close(w, window, cx) })))
-            .child(panel))).with_priority(2).into_any_element()
+            .child(panel))).with_priority(crate::design::layer::MENU).into_any_element()
 }
 
 #[cfg(test)]

@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="format-detection" content="telephone=no, address=no, email=no">
+  <title>Privacy Policy · QingYu</title>
+  <link rel="icon" href="/site/favicon.png">
+  <link rel="stylesheet" href="/legal/document.css">
+</head>
+<body>
+<header>
+  <span><img src="/site/icon.png" width="32" height="32" alt="">QingYu</span>
+  <a href="/legal/privacy/" hreflang="zh-CN" lang="zh-CN">简体中文</a>
+</header>
+<main>
+  <h1>Privacy Policy</h1>
+  <p class="updated">Effective December 19, 2026. If this translation differs from the <a href="/legal/privacy/">Chinese version</a>, the Chinese version prevails.</p>
+  <p class="updated">Updated <time datetime="2026-12-21">December 21, 2026</time></p>
+
+  <div class="summary">
+    <p><strong>In short.</strong> You can take notes locally without an account. QingYu Cloud sync encrypts notes on your device. If you publish a public link, anyone with the link can read the shared copy. We do not sell personal information, show ads or train models on your notes.</p>
+  </div>
+
+  <nav class="contents" aria-label="Contents">
+    <strong>Contents</strong>
+    <ul>
+      <li><a href="#scope">1. Scope</a></li>
+      <li><a href="#collect">2. What we collect</a></li>
+      <li><a href="#use">3. How we use it</a></li>
+      <li><a href="#storage">4. How data is stored and protected</a></li>
+      <li><a href="#share">5. Sharing with third parties</a></li>
+      <li><a href="#rights">6. Your rights: access, correction, deletion and account closure</a></li>
+      <li><a href="#retention">7. How long we keep data</a></li>
+      <li><a href="#children">8. Children</a></li>
+      <li><a href="#changes">9. Changes to this policy</a></li>
+      <li><a href="#contact">10. Contact</a></li>
+    </ul>
+  </nav>
+
+  <section id="scope">
+    <h2>1. Scope</h2>
+    <p>This policy explains how the QingYu developer ("we", "us") handles your personal information when you use the QingYu app, QingYu Cloud and the qynotes.com website. If you run the self-hosted Docker version, your data lives on your own server and is your responsibility; this policy covers only the parts we provide, such as anonymous usage analytics.</p>
+  </section>
+
+  <section id="collect">
+    <h2>2. What we collect</h2>
+    <h3>2.1 Using the app without an account</h3>
+    <ul>
+      <li><strong>Note content: not collected.</strong> Notes, images and attachments stay in the folder you choose and are never sent to us.</li>
+      <li><strong>Optional desktop analytics.</strong> The desktop app sends daily launch counts, date, version, operating system, processor architecture and a hashed random installation identifier. These exclude note content, file names and account information. You can turn them off in Settings → Network &amp; Privacy.</li>
+      <li><strong>Update checks.</strong> Desktop builds with automatic updates check download.qynotes.com for version information. Google Play manages updates to the Play version.</li>
+      <li><strong>Android.</strong> The current Android app does not send the desktop usage analytics described above. When it downloads web images, the image host receives your request and IP address. You can disable automatic downloads in Settings → Network &amp; Privacy.</li>
+      <li><strong>Custom S3.</strong> If you use your own storage provider, encrypted notes and attachments go to the endpoint you configure. Use HTTPS. HTTP does not encrypt traffic in transit.</li>
+    </ul>
+    <h3>2.2 Creating and using a QingYu account</h3>
+    <ul>
+      <li><strong>QR sign-in on Android.</strong> The app uses the camera only when you choose to scan and grant permission. It reads the QR code on your device and sends the device code for authentication. Camera frames stay on your device. You can also sign in with email and password.</li>
+      <li><strong>Account information:</strong> your email address, username, and a salted hash of your password (we never store it in plain text).</li>
+      <li><strong>Sign-in and security information.</strong> We use sessions, sign-in times and IP addresses for authentication, abuse prevention and rate limiting. QR sign-in sends your device name. QingYu Cloud uses a randomly generated device identifier to distinguish devices during sync.</li>
+      <li><strong>Sync data:</strong> the ciphertext of notes, images and attachments encrypted on your device with your sync password, plus metadata needed for syncing such as file sizes and modification times. Your sync password stays on your devices and is never uploaded.</li>
+      <li><strong>Public links.</strong> If you publish a note, we store a readable copy of its title, text, author name, images and included attachments so anyone with the link can view it.</li>
+      <li><strong>Order information:</strong> the plan purchased, amount, payment provider, order number and payment status. Card numbers and other payment credentials are handled by the payment provider and never reach us.</li>
+      <li><strong>Tickets:</strong> what you write when you open a support ticket.</li>
+      <li><strong>Share reports.</strong> We store the share identifier, reason, optional details, submission time and review status. We use your account identifier for signed-in reports and a hash of the IP address for anonymous reports to identify duplicates.</li>
+    </ul>
+    <h3>2.3 Visiting the website</h3>
+    <p>qynotes.com uses no advertising or cross-site tracking cookies. Our servers keep access logs (IP address, time, requested path and browser information) to troubleshoot problems and fend off attacks. When you sign in, the site uses necessary cookies or local storage to keep you signed in.</p>
+  </section>
+
+  <section id="use">
+    <h2>3. How we use it</h2>
+    <ul>
+      <li>to create and manage your account and send account messages such as verification codes and password resets;</li>
+      <li>to sync encrypted data between your devices and calculate your storage usage;</li>
+      <li>to host the share links you create;</li>
+      <li>to process orders, refunds and tickets;</li>
+      <li>to investigate reports, moderate shared content, handle appeals and prevent duplicate reports and abuse,</li>
+      <li>to prevent fraud, abuse and security attacks;</li>
+      <li>to learn from anonymous analytics which features are used, so we can improve the app.</li>
+    </ul>
+    <p>We do not sell your personal information, use it for advertising or profiling, or use your notes to train AI models. Before using your information for anything beyond the purposes above, we will ask for your consent.</p>
+  </section>
+
+  <section id="storage">
+    <h2>4. How data is stored and protected</h2>
+    <ul>
+      <li><strong>End-to-end encryption.</strong> Password-protected vaults encrypt note content and attachments on your device using AES-256-GCM. Your vault password protects the data key. Keep your recovery key safe. If you lose both keys and have no unlocked device, we cannot recover the content.</li>
+      <li><strong>Encryption in transit.</strong> QingYu Cloud uses HTTPS (TLS). Third-party image links and custom S3 endpoints using HTTP lack transport encryption.</li>
+      <li><strong>Access control:</strong> passwords are stored as salted hashes; only people who need to maintain the service can access the servers, and those actions are logged.</li>
+      <li><strong>Storage locations.</strong> We store account information on rented cloud servers and encrypted sync data in S3-compatible storage. The servers processing your data, including public shares and tickets, may be outside your country or region.</li>
+      <li><strong>Security incidents:</strong> if personal information is ever exposed, we will act promptly to contain it and notify you by email or on the website as the law requires.</li>
+    </ul>
+  </section>
+
+  <section id="share">
+    <h2>5. Sharing with third parties</h2>
+    <p>We share data only as far as needed to run the service, with the following providers, who may process it only for that purpose:</p>
+    <ul>
+      <li><strong>Cloud server and object storage providers:</strong> host the account database and sync ciphertext;</li>
+      <li><strong>Email delivery provider:</strong> sends verification codes and account messages, so it receives your email address and the message content;</li>
+      <li><strong>Payment providers (WeChat Pay, Alipay, Waffo):</strong> process payments and refunds; they receive the order number and amount and collect what they need to complete the payment;</li>
+      <li><strong>TelemetryDeck:</strong> receives the app usage analytics described in section 2.1. The in-app switch controls app analytics. The website home pages also send anonymous page-view analytics, without cookies. Repeat visitors are recognized within a day.</li>
+    </ul>
+    <p>We may also disclose personal information with your explicit consent, when required by law or a lawful order, or when necessary to protect people or property. We cannot decrypt the content of password-protected vaults. Public copies you publish are readable.</p>
+  </section>
+
+  <section id="rights">
+    <h2>6. Your rights: access, correction, deletion and account closure</h2>
+    <h3>Delete specific data and keep your account</h3>
+    <p>When you delete a note in the app, its encrypted copy is deleted from the cloud at the next sync. You can stop sharing any link at any time. For help deleting specific data, email <a href="mailto:service@run.ci?subject=Delete%20specific%20data%20and%20keep%20my%20account">service@run.ci</a> from your registered address. Say you want to keep your account and specify which data to delete. Do not send note contents, passwords or keys.</p>
+    <h3>Request deletion of your QingYu account and associated data</h3>
+    <p><a href="/en/legal/delete-account/">Request account deletion</a>. Email <a href="mailto:service@run.ci">service@run.ci</a> from your registered address with the subject “Delete QingYu account”. No installation or sign-in is needed. Contact us if you no longer have access to that address.</p>
+    <p>Once deletion is complete, you cannot recover your account, cloud sync data, public shares, tickets or replies. Access sessions are revoked. Local notes and your own S3 storage are unaffected. Section 7 describes retention of transaction records, security audit records and share reports.</p>
+    <h3>Other rights</h3>
+    <ul>
+      <li><strong>Access and export.</strong> You can view and export notes on your device. Contact us for your account details, storage usage or order history.</li>
+      <li><strong>Correction.</strong> Email us if you need help correcting your account details.</li>
+      <li><strong>Withdrawing consent:</strong> turn off anonymous analytics in Settings, or sign out and stop using QingYu Cloud.</li>
+    </ul>
+    <p>If you cannot do something yourself, or want to know what information we hold about you, email <a href="mailto:service@run.ci">service@run.ci</a>. We will respond within 15 business days after verifying your identity.</p>
+  </section>
+
+  <section id="retention">
+    <h2>7. How long we keep data</h2>
+    <ul>
+      <li>Account information and sync data: until you delete the data or your account;</li>
+      <li>Shared content: until you stop sharing or delete your account;</li>
+      <li>Order records: for as long as applicable law requires transaction records to be kept;</li>
+      <li>Access and security logs: only as long as needed to troubleshoot and prevent abuse, then deleted;</li>
+      <li>We retain share reports for moderation, appeals and abuse prevention. There is currently no fixed automatic deletion period. Account deletion does not automatically clear reports you submitted, their account identifiers, duplicate detection keys or optional details. To request deletion of these records, email <a href="mailto:service@run.ci">service@run.ci</a>.</li>
+      <li>Tickets and replies are kept for a reasonable time after resolution and deleted when account deletion is complete.</li>
+    </ul>
+  </section>
+
+  <section id="children">
+    <h2>8. Children</h2>
+    <p>QingYu is not designed for children. Users under 14 should register only with the consent and guidance of a parent or guardian. If we learn we have collected a child's personal information without such consent, we will delete it promptly. Parents and guardians can also contact us by email.</p>
+  </section>
+
+  <section id="changes">
+    <h2>9. Changes to this policy</h2>
+    <p>We may update this policy as the service changes. Updates are posted on this page with a new effective date. If a change expands what we collect or changes how data is used, we will notify you on the website or by email before it takes effect.</p>
+  </section>
+
+  <section id="contact">
+    <h2>10. Contact</h2>
+    <p>For questions, concerns or complaints about this policy or your personal information:</p>
+    <ul>
+      <li>Email <a href="mailto:service@run.ci">service@run.ci</a> for privacy questions or if you cannot sign in.</li>
+    </ul>
+    <p>See also our <a href="/en/legal/terms/">Terms of Service</a>.</p>
+  </section>
+</main>
+<nav class="related" aria-label="Related documents">
+    <a href="/en/legal/terms/">Terms of Service</a>
+    <a href="/en/legal/delete-account/">Delete your QingYu account</a>
+</nav>
+</body>
+</html>

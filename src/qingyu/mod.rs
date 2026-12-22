@@ -196,7 +196,7 @@ impl QingYu {
     /// 收下新的状态。提示（`notice`）不留在页面上：新的一句弹成 toast，存下来的 view 里不带它。
     pub(crate) fn set(cx: &mut App, mut view: View) {
         if let Some(msg) = view.notice.take() {
-            let windows: Vec<_> = cx.windows().into_iter().filter(|w| w.downcast::<crate::app::Workspace>().is_some()).collect();
+            let windows: Vec<_> = cx.windows().into_iter().filter(|w| crate::app::Win::of(*w, cx).is_some()).collect();
             let target = cx.active_window().filter(|w| windows.contains(w)).or_else(|| windows.first().copied());
             if let Some(window) = target { crate::design::toast::show(window, crate::design::Toast::new(crate::design::ToastTone::Success, msg), cx); }
         }

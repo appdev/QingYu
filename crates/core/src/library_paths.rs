@@ -8,6 +8,22 @@ use std::path::{Path, PathBuf};
 
 /// The hidden folder holding the library's own data.
 pub const INTERNAL: &str = ".quiet";
+
+/// The shared part of .quiet, used by both the library poll and sync.
+pub(crate) fn shared_state(path: &str) -> bool {
+    let parts: Vec<_> = path.split('/').collect();
+    let name = parts[parts.len() - 1];
+    if name.starts_with('.') || matches!(name, "Thumbs.db" | "desktop.ini")
+        || [".bak", ".single", ".lock", ".sqlite-journal"].iter().any(|s| name.ends_with(s))
+        || parts.iter().any(|p| p.ends_with(".tmp") || p.contains(".corrupt-")) { return false }
+    match parts[..] {
+        [".quiet", "format.json"] => true,
+        [".quiet", "meta", file] | [".quiet", "meta" | "comments", _, file] => file.ends_with(".json"),
+        [".quiet", "trash", "index.json" | "index.json.v5"] => false,
+        [".quiet", "trash" | "themes", _, ..] => true,
+        _ => false,
+    }
+}
 /// The hidden folder holding pasted and inserted images and attachments.
 pub const ASSETS: &str = ".assets";
 
@@ -34,6 +50,17 @@ pub fn legacy(root: &Path) -> bool {
 
 /// Whether the library at `root` is still laid out as before real folders.
 pub fn flat_at(root: &Path) -> bool { !root.join(INTERNAL).join("format.json").fs_is_file() && legacy(root) }
+
+/// Whether folder `name` is a page's own pictures and attachments (`<name>.assets`, store/doc_assets.rs;
+/// Typora names a Markdown file's so too): never shown in a folder, as `.assets` is not, and always
+/// synced. Not `.assets` itself, the top-level folder's.
+pub fn is_assets_dir(name: &str) -> bool { name.len() > 7 && !name.starts_with('.') && name.get(name.len() - 7..).is_some_and(|e| e.eq_ignore_ascii_case(".assets")) }
+
+/// A file the asset sweep names (`Store::unused_assets_at`: `x.png` in `.assets/`, or `工作/周报.assets/x.png`
+/// in a page's own folder) as its path from the top-level folder.
+pub fn asset_path(name: &str) -> String {
+    if name.split('/').rev().skip(1).any(is_assets_dir) { name.to_string() } else { format!("{ASSETS}/{name}") }
+}
 
 /// Where images and attachments are in library `root`.
 pub fn assets_in(root: &Path) -> PathBuf { root.join(if flat_at(root) { "assets" } else { ASSETS }) }

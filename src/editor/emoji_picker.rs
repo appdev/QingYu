@@ -254,8 +254,9 @@ impl Editor {
                             .tip(e.name, None)
                             .child(e.char)
                             .when(searching, |d| {
-                                d.on_hover(cx.listener(move |ed, hovered: &bool, _, cx| {
-                                    if *hovered && let Some(Menu::Emoji { selected, .. }) = &mut ed.menu {
+                                // a move, not `on_hover`: the tooltip takes the element's one hover listener
+                                d.on_mouse_move(cx.listener(move |ed, _: &MouseMoveEvent, _, cx| {
+                                    if let Some(Menu::Emoji { selected, .. }) = &mut ed.menu && *selected != i {
                                         *selected = i;
                                         cx.notify();
                                     }
@@ -431,7 +432,7 @@ impl Editor {
                 .child(div().absolute().left_0().right_0().bottom_0().pb(px(if ime > 0. { ime } else { bottom })).bg(color::popover())
                     .rounded_t(px(crate::design::R + 6.)).shadow(crate::design::shadow::dialog()).occlude()
                     .child(picker.w_full().rounded_none().rounded_t(px(crate::design::R + 6.)).shadow_none())),
-        )).with_priority(3).into_any_element()
+        )).with_priority(crate::design::layer::DIALOG).into_any_element()
     }
 }
 

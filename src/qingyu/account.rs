@@ -2,7 +2,7 @@
 
 use super::{AccountHttp, QingYu, account_api, ui::{QingYuDialog, qy_text}};
 use crate::app::Workspace;
-use crate::design::{Button, Field, FieldGroup, Label, Notice, Spinner, color, geo};
+use crate::design::{Button, Field, FieldGroup, Label, Notice, Select, SelectEvent, SelectItem, Spinner, color, geo};
 use crate::input::{TextField, TextFieldEvent};
 use crate::l10n::tr;
 use fdl_core::remote::qingyu::api::{ApiClient, ApiError};
@@ -16,6 +16,7 @@ pub struct AccountForm {
     code: Option<Entity<TextField>>,
     domains: Vec<String>,
     domain: usize,
+    pub(super) domain_open: Option<usize>,
     resend_at: Option<Instant>,
     busy: bool,
     error: Option<String>,
@@ -77,7 +78,7 @@ impl Workspace {
             }).detach();
         }
         self.qingyu.dialog = Some(QingYuDialog::Account(AccountForm {
-            email, password, confirm, code, domains: vec![], domain: 0, resend_at: None, busy: false, error: None,
+            email, password, confirm, code, domains: vec![], domain: 0, domain_open: None, resend_at: None, busy: false, error: None,
         }));
         if !reset { self.load_qy_signup_domains(window, cx); }
         cx.notify();
@@ -96,7 +97,6 @@ impl Workspace {
     }
 
     pub(super) fn close_qy_account(&mut self, cx: &mut Context<Self>) {
-        self.settings.update(cx, |s, _| s.pref_menu = None);
         self.qingyu.dialog = None;
         cx.notify();
     }
@@ -180,7 +180,7 @@ impl Workspace {
         }
         form.busy = true;
         form.error = None;
-        self.settings.update(cx, |s, _| s.pref_menu = None);
+        form.domain_open = None;
         let address = email.clone();
         self.qy_account_request(window, cx, move |api| match code {
             Some(code) => api.reset_password(&address, &code, &password),
@@ -213,7 +213,7 @@ impl Workspace {
         let reset = form.code.is_some();
         let busy = form.busy;
         let cooldown = form.resend_at.is_some_and(|at| Instant::now() < at);
-        let phone = self.settings.read(cx).settings_phone.get() || cfg!(mobile);
+        let phone = crate::theme::compact(f32::from(window.viewport_size().width)) || cfg!(mobile);
         let domain_w = if phone { 132. } else { 158. };
         let mut email_row = div().flex_none().flex().items_end().gap(px(8.))
             .child(field("qy-account-email", tr("邮箱", "Email"), &form.email, window, cx).flex_1().min_w_0());
@@ -224,16 +224,27 @@ impl Workspace {
                     .disabled(busy).on_click(cx.listener(|w, _, window, cx| w.load_qy_signup_domains(window, cx))))
             } else {
                 let ws = cx.entity().downgrade();
-                let labels: Vec<String> = form.domains.iter().map(|d| format!("@{d}")).collect();
-                let picker = self.settings.update(cx, |s, scx| s.select("qy-account-domain", labels, form.domain, move |_, i, cx| {
+                let labels: Vec<SharedString> = form.domains.iter().map(|d| SharedString::from(format!("@{d}"))).collect();
+                let value = labels.get(form.domain).cloned().unwrap_or_default();
+                let items = labels.iter().enumerate().map(|(i, l)| SelectItem::new(format!("qy-account-domain-opt-{i}"), l.clone())).collect();
+                let picker = Select::new("qy-account-domain", value, move |e, _, cx| {
                     let _ = ws.update(cx, |w, cx| {
-                        if let Some(QingYuDialog::Account(form)) = &mut w.qingyu.dialog {
-                            form.domain = i;
-                            form.error = None;
-                            cx.notify();
+                        let Some(QingYuDialog::Account(form)) = &mut w.qingyu.dialog else { return };
+                        match e {
+                            SelectEvent::Open => form.domain_open = Some(form.domain),
+                            SelectEvent::Close => form.domain_open = None,
+                            SelectEvent::Highlight(i) => form.domain_open = Some(i),
+                            SelectEvent::Pick(i) => {
+                                form.domain = i;
+                                form.domain_open = None;
+                                form.error = None;
+                            }
                         }
+                        cx.notify();
                     });
-                }, scx));
+                })
+                .items(items).picked(Some(form.domain)).open(form.domain_open.is_some()).lit(form.domain_open)
+                .list_id("qy-account-domain-menu").sheet(phone);
                 email_row.child(if phone {
                     div().h(px(44.)).px(px(8.)).flex().items_center().child(picker)
                 } else {
@@ -241,6 +252,25 @@ impl Workspace {
                 })
             };
         }
+        let domain_sheet = (phone && !reset && form.domain_open.is_some() && !form.domains.is_empty()).then(|| {
+            let rows: Vec<crate::design::mobile::ListRow> = form.domains.iter().enumerate().map(|(i, d)| {
+                crate::design::mobile::ListRow::new(SharedString::from(format!("qy-account-domain-opt-{i}")))
+                    .title(format!("@{d}"))
+                    .when(i == form.domain, |r| r.child(crate::design::icon("check", 18., crate::design::mobile::tone::accent())))
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        if let Some(QingYuDialog::Account(form)) = &mut w.qingyu.dialog {
+                            form.domain = i;
+                            form.domain_open = None;
+                            form.error = None;
+                            cx.notify();
+                        }
+                    }))
+            }).collect();
+            crate::settings::phone_sheet("qy-account-domain-menu", tr("邮箱后缀", "Email domain").into(), false,
+                crate::settings::phone_sheet_list("qy-account-domain-list", rows),
+                |w, _, cx| { if let Some(QingYuDialog::Account(form)) = &mut w.qingyu.dialog { form.domain_open = None; cx.notify(); } },
+                window, cx)
+        });
         let title = if reset { tr("找回轻羽账号密码", "Reset your QingYu password") } else { tr("注册轻羽账号", "Create a QingYu account") };
         let fields = div().id("qy-account-fields").child(FieldGroup::new().nested()
                 .child(email_row)
@@ -268,7 +298,7 @@ impl Workspace {
             .child(div().text_color(color::muted_foreground()).child(if reset { tr("获取邮箱验证码后，设置一个新密码。", "Request a code by email, then choose a new password.") } else {
                 tr("请使用能接收邮件的邮箱注册，便于找回密码。", "Use an email address you can access for password recovery.")
             }))
-            .child(fields).child(actions).into_any_element()
+            .child(fields).child(actions).children(domain_sheet).into_any_element()
     }
 }
 

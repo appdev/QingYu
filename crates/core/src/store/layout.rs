@@ -149,6 +149,8 @@ pub(super) fn scan_observing(root: &Path, ours: &mut dyn FnMut(&str, &Path, DocK
                 continue;
             }
             if name.starts_with('.') { continue; }
+            // A page's own pictures (`周报.assets/`), as `.assets/` is: not a folder of notes.
+            if crate::library_paths::is_assets_dir(&name) && kind.fs_is_dir() { continue; }
             // Links to folders are not followed: a link to a parent would never end.
             let child = join_rel(rel, &name);
             if kind.fs_is_dir() {
@@ -204,6 +206,20 @@ pub(super) fn each_inline(doc: &mut Document, f: &mut dyn FnMut(&mut crate::mode
         }
     }
     walk(&mut doc.blocks, f);
+}
+
+/// `each_inline`, looking only.
+pub(super) fn each_inline_ref(doc: &Document, f: &mut dyn FnMut(&crate::model::Inline)) {
+    fn walk(blocks: &[crate::model::Block], f: &mut dyn FnMut(&crate::model::Inline)) {
+        for b in blocks {
+            for r in &b.text.runs { if let Some(i) = r.marks.inline.as_ref() { f(i); } }
+            walk(&b.children, f);
+            if let crate::model::BlockKind::Table(t) = &b.kind {
+                for row in &t.rows { for cell in row { walk(&cell.blocks, f); } }
+            }
+        }
+    }
+    walk(&doc.blocks, f);
 }
 
 /// The library's images and attachments moved from `assets/` to `.assets/`:

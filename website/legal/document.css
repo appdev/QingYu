@@ -1,0 +1,76 @@
+:root {
+  color-scheme: light dark;
+  --paper: #fffefa;
+  --ink: #242321;
+  --muted: #66625b;
+  --line: #e6e2d9;
+  --accent: #83520a;
+  --note: #f8f4eb;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #191918;
+    --ink: #f3f0e8;
+    --muted: #bcb7ac;
+    --line: #413e39;
+    --accent: #f1c372;
+    --note: #292722;
+  }
+}
+body {
+  margin: 0 auto;
+  max-width: 46rem;
+  padding: 0 clamp(20px, 5vw, 48px) 3rem;
+  background: var(--paper);
+  color: var(--ink);
+  font: 1.025rem/1.78 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+header, header span, .related {
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+}
+header {
+  justify-content: space-between;
+  padding: 1.4rem 0;
+  border-bottom: 1px solid var(--line);
+}
+header span { font-weight: 650; }
+header a { padding: .5rem 0; font-size: .95rem; }
+a { color: var(--accent); text-underline-offset: .2em; }
+a:hover { text-decoration-thickness: 2px; }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+h1, h2, h3 { line-height: 1.35; text-wrap: balance; }
+h1 { margin: 1em 0 .35em; font-size: clamp(2rem, 5vw, 2.65rem); letter-spacing: -.03em; }
+h2 { margin: 1.8em 0 .6em; font-size: 1.4rem; }
+h3 { margin: 1.5em 0 .5em; font-size: 1.1rem; }
+section { scroll-margin-top: 1.5rem; }
+p { margin: .8em 0; }
+ul { padding-left: 1.35em; }
+li + li { margin-top: .45em; }
+li::marker { color: var(--muted); }
+.updated, .hint { color: var(--muted); font-size: .925rem; }
+.updated { margin: .15em 0; }
+.summary { background: var(--note); padding: 1em 1.2em; margin: 1.65em 0; border-radius: .6em; }
+.summary p { margin: 0; }
+.contents { padding-bottom: 1.5em; border-bottom: 1px solid var(--line); }
+.contents ul { list-style: none; padding: 0; margin: .4em 0 0; columns: 2 18rem; }
+.contents li { margin: 0; break-inside: avoid; }
+.contents a { display: block; padding: .3em 0; }
+.action {
+  display: inline-block;
+  margin-top: .35em;
+  background: var(--accent);
+  color: var(--paper);
+  border-radius: .5em;
+  font-weight: 600;
+  text-decoration: none;
+  padding: .65em 1.1em;
+}
+.related { flex-wrap: wrap; gap: .8em 1.8em; margin-top: 2em; padding-top: 1.25em; border-top: 1px solid var(--line); }
+@media print {
+  :root { --paper: white; --ink: black; --muted: black; --accent: black; }
+  header a, .related, .action, .hint { display: none; }
+  h2, h3 { break-after: avoid; }
+}

@@ -253,6 +253,7 @@ fn draggable(s: Swatch, board: EntityId, slot: Option<&'static str>, color: &str
 fn is_dark(color: &str, threshold: f64) -> bool {
     if is_transparent(color) { return false; }
     let c = crate::board::color::color_or_black(color);
+    let c = if crate::theme::dark() { crate::board::color::apply_dark_mode_filter(c) } else { c };
     (c.r as f64 * 299. + c.g as f64 * 587. + c.b as f64 * 114.) / 1000. < threshold
 }
 
@@ -347,7 +348,7 @@ pub(crate) fn color_picker(id: &'static str, title: Option<&'static str>, p: Pop
             .on_mouse_down_out(cx.listener(|_, _, _, cx| { PICKS_MENU.with(|m| { m.borrow_mut().remove(&cx.entity_id()); }); cx.notify(); }))
             .child(design::MenuItem::new((id, 802usize)).label(tr("恢复默认常用颜色", "Reset to default top picks")).disabled(mine.is_none())
                 .on_click(cx.listener(move |_, _, _, cx| { PICKS_MENU.with(|m| { m.borrow_mut().remove(&cx.entity_id()); }); pin(slot, None, cx); })));
-        deferred(anchored().position(at).snap_to_window_with_margin(crate::design::menu::margin()).child(menu)).with_priority(4)
+        deferred(anchored().position(at).snap_to_window_with_margin(crate::design::menu::margin()).child(menu)).with_priority(crate::design::layer::LIFT)
     });
     let at = TRIGGER.with(|t| t.borrow().get(&(eid, p)).copied());
     let label = if p == Pop::Stroke { tr("显示描边颜色选择器", "Show stroke color picker") } else { tr("显示背景颜色选择器", "Show background color picker") };

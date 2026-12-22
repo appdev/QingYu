@@ -15,6 +15,11 @@ struct Root { dir: PathBuf, library: String, pending: Vec<Op>, synced: Vec<Op> }
 
 static ON: AtomicBool = AtomicBool::new(false);
 static ROOTS: Mutex<Vec<Root>> = Mutex::new(Vec::new());
+type Listener = Box<dyn Fn(&Path) + Send + Sync>;
+static LOCAL: std::sync::OnceLock<Listener> = std::sync::OnceLock::new();
+
+/// Successful local writes, including SQLite and libraries without history enabled.
+pub fn on_local_write(f: impl Fn(&Path) + Send + Sync + 'static) { let _ = LOCAL.set(Box::new(f)); }
 
 thread_local! { static QUIET: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
 
@@ -43,8 +48,14 @@ pub fn unrecorded<R>(f: impl FnOnce() -> R) -> R {
 
 /// From `vfs` (and the 数据表 engine's SQLite): a write that succeeded.
 pub fn saw(op: Op) {
-    if !on() { return }
     let quiet = QUIET.with(|q| q.get()) > 0;
+    if !quiet && let Some(f) = LOCAL.get() {
+        match &op {
+            Op::Write(p) | Op::Remove(p) => f(p),
+            Op::Rename(a, b) => { f(a); f(b); }
+        }
+    }
+    if !on() { return }
     let mut roots = ROOTS.lock().unwrap();
     let path = match &op { Op::Write(p) | Op::Remove(p) => p, Op::Rename(a, b) => if roots.iter().any(|r| a.starts_with(&r.dir)) { a } else { b } };
     if let Some(r) = roots.iter_mut().find(|r| path.starts_with(&r.dir)) { if quiet { r.synced.push(op) } else { r.pending.push(op) } }

@@ -1,28 +1,14 @@
-use crate::store::{Entry, FileState, FileDelta};
+use crate::store::{Entry, FileDelta};
 use std::collections::VecDeque;
 
 #[derive(Clone)]
 pub(crate) struct Record { pub(crate) token: u64, pub(crate) label: &'static str, pub(crate) changes: Vec<FileDelta>, pub(crate) entries: Vec<(Option<Entry>, Option<Entry>)>,
-    /// Pages this step moved into another top-level folder: undone by moving them back (`Store::move_across`).
-    pub(crate) across: Vec<Across>,
-    /// Top-level folders this step took off the sidebar with their folder (deleted through the one
-    /// holding them): back on it when undone, off again when redone.
-    pub(crate) tops: Vec<fdl_core::top_folders::TopFolderEntry>,
-    /// Places only, no file touched: 置顶's (id, `pin_order` before, after) and the top-level folders'
-    /// order (keys before, after), dragged by hand.
+    /// Places only, no file touched: 置顶's (id, `pin_order` before, after), dragged by hand.
     pub(crate) places: Places }
 
 #[derive(Clone, Default)]
-pub(crate) struct Places { pub pins: Vec<(String, Option<String>, Option<String>)>, pub tops: Option<(Vec<String>, Vec<String>)> }
+pub(crate) struct Places { pub pins: Vec<(String, Option<String>, Option<String>)> }
 
-/// A change as the window's rows have it, at a top-level folder's top level (under its row), not as its library does.
-pub(crate) fn rows_only(c: &FileDelta) -> bool {
-    [&c.before, &c.after].into_iter().flatten().any(|s| s.parent.as_deref().is_some_and(|p| crate::shared_store::top_of_row(p).is_some()))
-}
-
-/// A page (or folder) moved from top-level folder `from` to `to`, with its place in each as that library has it.
-#[derive(Clone)]
-pub(crate) struct Across { pub(crate) id: String, pub(crate) from: String, pub(crate) to: String, pub(crate) before: FileState, pub(crate) after: FileState }
 #[derive(Default)]
 pub(crate) struct FileHistory {
     pub(crate) undo: Vec<Record>, pub(crate) redo: Vec<Record>, pub(crate) next: u64,
@@ -45,7 +31,7 @@ mod tests {
     #[core::prelude::v1::test]
     fn the_folders_undo_only_without_the_document() {
         let mut h = FileHistory::default();
-        h.undo.push(Record { token: 1, label: "创建副本", changes: vec![], entries: vec![], across: vec![], tops: vec![], places: Places::default() });
+        h.undo.push(Record { token: 1, label: "创建副本", changes: vec![], entries: vec![], places: Places::default() });
         let mut table = fdl_core::table::Doc::new(fdl_core::table::Base::blank_seeded(0, 2));
         let (t, f) = (table.base.tables[0].id, table.base.tables[0].fields[0].id);
         let r = table.base.tables[0].records[0].id;

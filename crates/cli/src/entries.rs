@@ -175,12 +175,11 @@ impl Session {
             _ if to == Some("start") => kids.first().map(|e| e.id.clone()),
             _ => None,
         };
+        if top != it.top { return Err(fail("bad_place", "cannot move outside the active workspace")); }
         let shown = self.full_path(&top, &self.folder_rel(folder.as_deref()));
         let placed = anchor.is_some() || to.is_some();
         self.pending.push(Pending::Move { id: it.id.clone(), top: top.clone(), folder, before, placed });
-        let mut v = json!({ "path": it.path, "id": it.id, "kind": it.kind, "to": shown });
-        if top != it.top { v["across"] = json!(true); }
-        Ok(v)
+        Ok(json!({ "path": it.path, "id": it.id, "kind": it.kind, "to": shown }))
     }
 
     /// 新建子文档: where a new document under `spec` goes (checked now, made at commit).

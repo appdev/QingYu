@@ -1,8 +1,6 @@
-//! What the CLI asks of the app rather than of the library: which folders the
-//! sidebar lists (`qingyu folders`, the same `folders.json` and the same
-//! `TopFolders` code as 添加文件夹 / 从侧栏移除; a running app follows the file), and
-//! showing a document or folder there (`qingyu open`, a `qingyumd://` link the
-//! system hands to the app, launching it if need be).
+//! What the CLI asks of the app rather than of the library: which workspace folder
+//! QingYu has open (`qingyu folders`, the same `folders.json` and `TopFolders` code),
+//! and showing a document or folder there (`qingyu open`, a `qingyumd://` link).
 
 use std::path::{Path, PathBuf};
 
@@ -18,12 +16,13 @@ use crate::{Args, blocks};
 
 fn canonical(p: &Path) -> PathBuf { fdl_core::api::util::vfs::plain(p.canonicalize().unwrap_or_else(|_| p.to_path_buf())) }
 
-/// The top-level folders as the app keeps them, opened as the CLI opens them (nothing
+/// The active workspace as the app keeps it, opened as the CLI opens it (nothing
 /// migrated, a missing folder listed as such); fails for a run with a fixed list.
 fn top_folders(writing: bool) -> R<TopFolders> {
-    let (entries, fixed) = TopFolders::entries();
+    let (mut entries, fixed) = TopFolders::entries();
+    entries.truncate(1);
     if fixed && writing {
-        return Err(fail("fixed", "this run's folder list is fixed (QUIET_MD_HOME is set)").hint("unset QUIET_MD_HOME to change the folders QingYu lists on this computer"));
+        return Err(fail("fixed", "this run's workspace is fixed (QUIET_MD_HOME is set)").hint("unset QUIET_MD_HOME to change the workspace QingYu opens on this computer"));
     }
     Ok(TopFolders::open_with(entries, fixed, crate::session::open_top))
 }
@@ -32,7 +31,7 @@ fn folder_json(r: &TopFolder, default: bool) -> Value {
     json!({ "name": r.name(), "path": r.path, "key": r.key, "default": default, "available": r.error.is_none(), "error": r.error })
 }
 
-/// `qingyu folders [add PATH | remove NAME]`.
+/// `qingyu folders [ls | switch PATH | rename NAME NEW]`.
 pub fn folders(a: &Args, out: &mut String) -> R<()> {
     let json_out = a.has("json");
     let mut pos = a.pos.iter().map(String::as_str);
@@ -42,7 +41,7 @@ pub fn folders(a: &Args, out: &mut String) -> R<()> {
             let first = tops.first().map(|r| r.key.clone());
             let list: Vec<Value> = tops.folders.iter().map(|r| folder_json(r, first.as_deref() == Some(&r.key))).collect();
             if json_out { *out += &format!("{}\n", json!({ "folders": list })); return Ok(()); }
-            if list.is_empty() { *out += "no folders yet: `qingyu folders add PATH` adds one\n"; }
+            if list.is_empty() { *out += "no workspace yet: `qingyu folders switch PATH` opens one\n"; }
             for r in &tops.folders {
                 let mut line = format!("{}\t{}\tkey {}", r.name(), r.path.display(), r.key);
                 if first.as_deref() == Some(&r.key) { line += "\tdefault"; }
@@ -51,49 +50,33 @@ pub fn folders(a: &Args, out: &mut String) -> R<()> {
             }
             Ok(())
         }
-        Some("add") => {
-            let raw = pos.next().ok_or_else(|| fail("usage", "folders add needs a folder: qingyu folders add PATH"))?;
+        Some("switch") => {
+            let raw = pos.next().ok_or_else(|| fail("usage", "folders switch needs a folder: qingyu folders switch PATH"))?;
             let dir = std::path::absolute(raw).map_err(|e| fail("bad_args", format!("{raw}: {e}")))?;
             if !dir.is_dir() { return Err(fail("not_found", format!("{} is not a folder", dir.display())).hint("make it first (mkdir), or check the path")); }
             let mut tops = top_folders(true)?;
             let name = |tops: &TopFolders, k: &str| tops.folder(k).map(|r| format!("{} ({})", r.name(), r.path.display())).unwrap_or_default();
-            // Inside an open top-level folder or holding one is fine: a view of its own of the same files.
             match tops.check(&dir) {
                 Ok(_) => {}
-                Err(AddError::Open(k)) => return Err(fail("already_open", format!("{} is already open", name(&tops, &k))).hint("`qingyu folders` lists what is open")),
-                Err(AddError::TooBroad) => return Err(fail("too_broad", format!("{} is a disk's top or the home folder", dir.display())).hint("add Documents, Desktop and other folders one at a time")),
-                // The same check as 添加文件夹 in the app.
-                Err(AddError::System) => return Err(fail("too_broad", format!("{} is a system folder", dir.display())).hint("add the folder your notes are in, e.g. ~/Documents/Notes")),
+                Err(AddError::Open(k)) if tops.folder(&k).is_some_and(|r| r.store.is_none()) => {}
+                Err(AddError::Open(k)) => return Err(fail("already_open", format!("{} is already open", name(&tops, &k))).hint("`qingyu folders` shows the active workspace")),
+                Err(AddError::TooBroad) => return Err(fail("too_broad", format!("{} is a disk's top or the home folder", dir.display())).hint("choose a specific notes folder instead")),
+                Err(AddError::System) => return Err(fail("too_broad", format!("{} is a system folder", dir.display())).hint("choose the folder your notes are in, e.g. ~/Documents/Notes")),
                 Err(AddError::Other(e)) => return Err(fail("io", e)),
             }
-            // As 添加文件夹 asks first about a very big folder: here --force says yes.
             if !dir.join(INTERNAL).exists() && !a.has("force") {
                 let why = match fdl_core::api::library::shown::survey(&dir) { Survey::Plain => None, Survey::Big => Some("holds a great many files") };
                 if let Some(why) = why {
-                    return Err(fail("confirm", format!("{} {why}; QingYu shows only its Markdown and QingYu documents, skips dependencies, build output and what .gitignore ignores, and adds a hidden .quiet folder", dir.display())).hint("add --force to add it anyway"));
+                    return Err(fail("confirm", format!("{} {why}; QingYu shows only its Markdown and QingYu documents, skips dependencies, build output and what .gitignore ignores, and adds a hidden .quiet folder", dir.display())).hint("add --force to open it anyway"));
                 }
             }
             if a.has("dry-run") {
-                *out += &if json_out { format!("{}\n", json!({ "path": dir, "added": false, "dry_run": true })) } else { format!("would add {} (dry run: nothing written)\n", dir.display()) };
+                *out += &if json_out { format!("{}\n", json!({ "path": dir, "switched": false, "dry_run": true })) } else { format!("would switch to {} (dry run: nothing written)\n", dir.display()) };
                 return Ok(());
             }
-            let key = tops.add(&dir).map_err(|e| fail("io", e.to_string()))?;
+            let key = tops.switch_workspace(&dir).map_err(|e| fail("io", e.to_string()))?;
             let r = tops.folder(&key).unwrap();
-            let first = tops.first().is_some_and(|f| f.key == key);
-            *out += &if json_out { format!("{}\n", json!({ "added": folder_json(r, first) })) } else { format!("added {}\t{}\tkey {key}\n(used where it is, not copied; QingYu shows it in the sidebar)\n", r.name(), r.path.display()) };
-            Ok(())
-        }
-        Some("remove" | "rm") => {
-            let spec = pos.next().ok_or_else(|| fail("usage", "folders remove needs a folder: its name, path or key (`qingyu folders`)"))?;
-            let mut tops = top_folders(true)?;
-            let r = one(&tops, spec)?;
-            if a.has("dry-run") {
-                *out += &if json_out { format!("{}\n", json!({ "key": r.0, "removed": false, "dry_run": true })) } else { format!("would remove {} from the sidebar (dry run: nothing written)\n", r.1) };
-                return Ok(());
-            }
-            // The folder's view state stays as the app left it: only the list changes.
-            tops.remove(&r.0).map_err(crate::fail::Fail::from)?;
-            *out += &if json_out { format!("{}\n", json!({ "removed": { "name": r.1, "path": r.2, "key": r.0 } })) } else { format!("removed {} from the sidebar; its files stay in {}\n", r.1, r.2.display()) };
+            *out += &if json_out { format!("{}\n", json!({ "switched": folder_json(r, true) })) } else { format!("switched to {}\t{}\tkey {key}\n", r.name(), r.path.display()) };
             Ok(())
         }
         // 重命名 in the sidebar: the folder itself takes the name on disk, in the same place.
@@ -119,21 +102,7 @@ pub fn folders(a: &Args, out: &mut String) -> R<()> {
             *out += &if json_out { format!("{}\n", json!({ "renamed": { "key": r.0, "name": now, "path": to, "from": r.2 } })) } else { format!("renamed {} → {now}\t{}\n", r.1, to.display()) };
             Ok(())
         }
-        // The sidebar's order, as a drag sets it: the folders named first, in that order.
-        Some("order") => {
-            let specs: Vec<&str> = pos.collect();
-            if specs.is_empty() { return Err(fail("usage", "qingyu folders order NAME|KEY… (the ones named come first, in that order)")); }
-            let mut tops = top_folders(true)?;
-            let mut keys = vec![];
-            for s in specs { let k = one(&tops, s)?.0; if !keys.contains(&k) { keys.push(k); } }
-            let mut all: Vec<String> = keys.clone();
-            all.extend(tops.folders.iter().map(|r| r.key.clone()).filter(|k| !keys.contains(k)));
-            if !a.has("dry-run") { tops.arrange(&all).map_err(crate::fail::Fail::from)?; }
-            let names: Vec<String> = all.iter().filter_map(|k| tops.folder(k).map(|r| r.name())).collect();
-            *out += &if json_out { format!("{}\n", json!({ "order": all.iter().zip(&names).map(|(k, n)| json!({ "key": k, "name": n })).collect::<Vec<_>>(), "dry_run": a.has("dry-run") })) } else { format!("{}{}\n", if a.has("dry-run") { "would order: " } else { "order: " }, names.join(", ")) };
-            Ok(())
-        }
-        Some(x) => Err(fail("usage", format!("unknown folders command {x:?}")).hint("qingyu folders [add PATH | remove F | rename F NEW | order F…]")),
+        Some(x) => Err(fail("usage", format!("unknown folders command {x:?}")).hint("qingyu folders [ls | switch PATH | rename F NEW]")),
     }
 }
 
@@ -154,8 +123,8 @@ fn one(tops: &TopFolders, spec: &str) -> R<(String, String, PathBuf)> {
 fn app_key(s: &Session, key: &str) -> R<String> {
     if !s.alone { return Ok(key.to_string()); }
     let dir = canonical(&s.top_dir(key));
-    TopFolders::entries().0.into_iter().find(|e| canonical(&e.path) == dir).map(|e| e.key)
-        .ok_or_else(|| fail("not_open", format!("{} is not open in QingYu", dir.display())).hint(format!("`qingyu folders add {}` adds it to the sidebar", dir.display())))
+    TopFolders::entries().0.into_iter().take(1).find(|e| canonical(&e.path) == dir).map(|e| e.key)
+        .ok_or_else(|| fail("not_open", format!("{} is not open in QingYu", dir.display())).hint(format!("`qingyu folders switch {}` opens it as the active workspace", dir.display())))
 }
 
 /// `qingyu open DOC[#REF]` / `qingyu open --folder FOLDER`: the app shows it.

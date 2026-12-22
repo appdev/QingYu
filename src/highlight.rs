@@ -8,11 +8,12 @@ use gpui::Hsla;
 
 pub type Span = (std::ops::Range<usize>, Hsla, bool);
 
+pub(crate) fn color(t: Tok) -> Hsla {
+    crate::editor_theme::style().color(highlight::key(t)).unwrap_or_else(|| crate::theme::c(0x8d9096))
+}
+
 pub fn spans(lang: &str, text: &str) -> Vec<Span> {
-    highlight::spans(lang, text).into_iter().map(|(range, token)| {
-        let color = crate::editor_theme::style().color(highlight::key(token)).unwrap_or_else(|| crate::theme::c(0x8d9096));
-        (range, color, token == Tok::Comment)
-    }).collect()
+    highlight::spans(lang, text).into_iter().map(|(range, token)| (range, color(token), token == Tok::Comment)).collect()
 }
 
 #[cfg(test)]

@@ -194,7 +194,7 @@ impl CreateMenu {
                 .child(MenuSeparator::new()))
             .children(made.into_iter().enumerate().map(|(i, r)| r.selected(sel == Some(i + o)).on_hover(hover_sub(None))))
             .child(MenuSeparator::new()).child(template).child(import);
-        let mut out = div().child(deferred(anchored().anchor(corner).position(pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu)).with_priority(3));
+        let mut out = div().child(deferred(anchored().anchor(corner).position(pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu)).with_priority(crate::design::layer::DIALOG));
         // `DropdownMenuSubContent`: beside the menu, its first row level with its row; on the left where the right has no room
         let row = match sub { Some(Sub::Template) => nav.template_row.get(), Some(Sub::Import) => nav.row.get(), None => None };
         if let (Some(which), Some(row)) = (sub, row) {
@@ -212,7 +212,7 @@ impl CreateMenu {
                 Popover::new(if which == Sub::Template { "create-template-menu" } else { "create-import-menu" }).menu().submenu().w(px(menu_w::MD))
                     .child(canvas(move |b, _, _| record.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
                     .children(rows)
-            )).with_priority(3));
+            )).with_priority(crate::design::layer::DIALOG));
         }
         Some(out.into_any_element())
     }

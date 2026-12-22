@@ -26,17 +26,12 @@ pub mod disk;
 pub mod doc_stats;
 pub mod drop_later;
 pub mod docxml;
-pub mod feishu_link;
 pub mod doc_kind;
 pub mod editor;
 pub mod file_ids;
 pub mod file_diff;
 #[cfg(not(target_family = "wasm"))]
-pub mod git_export;
-#[cfg(not(target_family = "wasm"))]
 pub mod git_history;
-#[cfg(not(target_family = "wasm"))]
-pub mod git_push;
 #[cfg(test)]
 mod format_fuzz_tests;
 pub mod asset_users;
@@ -51,6 +46,7 @@ pub mod library_files;
 pub mod links;
 pub mod natural;
 pub mod paths;
+pub mod perf;
 pub mod pins;
 pub mod proofing;
 pub mod provenance;
@@ -63,7 +59,6 @@ pub mod spacing;
 pub mod spell;
 pub mod store;
 pub mod web_library;
-pub mod sync_base;
 pub mod table;
 pub mod table_model;
 #[cfg(not(target_family = "wasm"))]
@@ -71,8 +66,6 @@ pub mod telemetry;
 pub mod template;
 pub mod versions;
 pub mod image_bytes;
-pub mod hash;
-pub mod object_model;
 pub mod journal;
 pub mod library_paths;
 pub mod vfs;

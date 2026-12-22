@@ -120,7 +120,11 @@
 | **Linux**（x86_64、試験的） | [QingYu-x86_64.AppImage](https://qynotes.com/#download) | glibc 2.35 以降（Ubuntu 22.04 以降） |
 | **macOS**（Intel） | [QingYu-macos-x86_64.dmg](https://qynotes.com/#download) | macOS 13 以降 |
 
-- **macOS**: `.dmg` を開き、QingYu を隣の「アプリケーション」へのショートカットにドラッグして、アプリケーションフォルダーから開きます。アプリとディスクイメージは Apple によって署名・公証されています。Releases ページの `.zip` は同じアプリで、アプリ内アップデートがダウンロードするものです。Homebrew でもインストールできます：`brew install --cask quiet-md`（`quiet` も PATH に入ります）。
+- **macOS**: Homebrew でのインストールをおすすめします。初回起動時のブロックを自動で解除し、`qingyu` を PATH に追加します:
+  ```sh
+  brew install --cask appdev/tap/qingyu
+  ```
+  更新は `brew upgrade --cask qingyu` か、アプリ内のアップデートで。アンインストールは `brew uninstall --cask qingyu` です。手動でインストールする場合は、お使いのチップ用の `.dmg` をダウンロードして開き、アプリを隣の「アプリケーション」へのショートカットにドラッグします。アプリはまだ Apple の公証を受けていないため、初回起動がブロックされたらターミナルで `xattr -dr com.apple.quarantine /Applications/Quiet.app` を一度実行してください。アプリ内アップデートでインストールした版では不要です。Releases ページの `.zip` は同じアプリで、アプリ内アップデートがダウンロードするものです。
 - **Windows**: インストーラーを実行します。デフォルトでは現在のユーザーだけにインストールされ、アンインストールしてもノートが削除されることはありません。初回の起動時に SmartScreen が表示された場合は、**詳細情報 → 実行** をクリックしてください。
 - **Linux**（試験的）: `chmod +x QingYu-*.AppImage` を実行してから起動します。FUSE がない場合は `--appimage-extract-and-run` を付けてください。AppImage 0.1.10 以降はアプリ内更新に対応します。以前の Linux 版からは一度手動でインストールしてください。現在の対話的なテストは Wayland 上の Omarchy のみです。詳しくは [Linux の説明](../../CONTRIBUTING.md#linux-experimental)を参照してください。
 

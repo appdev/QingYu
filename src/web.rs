@@ -312,7 +312,7 @@ fn run(fonts: Vec<Cow<'static, [u8]>>) {
         add_fonts(fonts, cx);
         cx.set_http_client(http);
         init_app(cx);
-        start(true, false, || (fdl_core::top_folders::TopFolders::load(), None), local_files::Incoming::default(), cx);
+        start(true, false, || (fdl_core::top_folders::TopFolders::load_workspace(), None), local_files::Incoming::default(), cx);
         #[cfg(feature = "web-library")]
         if server_library() { selfhost::install(cx); }
         cx.spawn(async |cx| loop {

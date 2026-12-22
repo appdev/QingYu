@@ -11,9 +11,8 @@ impl Tree {
         // only what is still listed: a folder deleted or gone with its top-level folder isn't carried on
         let sb = w.sidebar.read(cx);
         let mut expanded: Vec<String> = sb.expanded.iter().filter(|id| w.entries.iter().any(|e| &e.id == *id)).cloned().collect();
-        let mut folded_tops: Vec<String> = sb.folded_tops.iter().cloned().collect();
-        expanded.sort(); folded_tops.sort();
-        Tree { expanded, folded_tops, folded: sb.folded }
+        expanded.sort();
+        Tree { expanded, folded: sb.folded }
     }
 }
 
@@ -26,7 +25,6 @@ impl Workspace {
         let Some(tree) = self.store.settings().sidebar_tree.and_then(|v| serde_json::from_value::<Tree>(v).ok()) else { return false };
         self.sidebar.update(cx, |s, _| {
             s.expanded = tree.expanded.into_iter().collect();
-            s.folded_tops = tree.folded_tops.into_iter().collect();
             s.folded = tree.folded;
         });
         true
@@ -51,7 +49,7 @@ impl Workspace {
         }
         if self.frame == Frame::Main {
             let sb = self.sidebar.read(cx);
-            (set_hash(sb.expanded.iter()), set_hash(sb.folded_tops.iter()), sb.folded).hash(&mut h);
+            (set_hash(sb.expanded.iter()), sb.folded).hash(&mut h);
         }
         let now = h.finish();
         let was = self.place_seen.replace(now);

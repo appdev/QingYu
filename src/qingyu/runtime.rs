@@ -35,6 +35,12 @@ const ERROR_BACKOFF: Duration = Duration::from_secs(300);
 const FOCUS_SYNC_THROTTLE: Duration = Duration::from_secs(3);
 const QUIT_WAIT: Duration = Duration::from_secs(5);
 const LIVE_PING_INTERVAL: Duration = Duration::from_secs(30);
+/// 事件驱动 pump 的最高刷新频率（与上游 9f20f3bf 一致，避免连续保存或进度推送刷屏）。
+#[cfg_attr(target_os = "android", allow(dead_code))]
+const PUMP_TURN: Duration = Duration::from_millis(200);
+/// Android 需在每轮检查平台网络恢复标志，保持 500 ms 轮询。
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+const ANDROID_PUMP_POLL: Duration = Duration::from_millis(500);
 
 /// 选中同步的那一边；登录和 S3 配置各存各的，这里只记哪边在同步。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -333,6 +339,32 @@ struct Update {
     poke: bool,
 }
 
+#[derive(Clone)]
+struct UpdateTx {
+    tx: Sender<Update>,
+    wake: Option<Arc<async_lock::Semaphore>>,
+}
+
+impl UpdateTx {
+    fn new(tx: Sender<Update>, wake: Option<Arc<async_lock::Semaphore>>) -> Self {
+        Self { tx, wake }
+    }
+
+    fn send(&self, update: Update) {
+        if self.tx.send(update).is_ok()
+            && let Some(wake) = &self.wake
+        {
+            wake.add_permits(1);
+        }
+    }
+}
+
+impl From<Sender<Update>> for UpdateTx {
+    fn from(tx: Sender<Update>) -> Self {
+        Self { tx, wake: None }
+    }
+}
+
 struct Runtime {
     tx: Sender<Cmd>,
     share_api: RefCell<Option<Arc<ApiClient<AccountHttp>>>>,
@@ -355,7 +387,6 @@ impl Runtime {
 }
 
 fn current_workspace(cx: &App) -> Option<BoundFolder> {
-    if !crate::local_folders::single_workspace() { return None; }
     let store = cx.try_global::<crate::shared_store::SharedStore>()?;
     store.top_folders().into_iter().find(|(_, _, _, err)| err.is_none())
         .map(|(key, name, path, _)| BoundFolder { key, name, path })
@@ -365,17 +396,55 @@ pub fn init(cx: &mut App) {
     let (cmd_tx, cmd_rx) = channel::<Cmd>();
     let (view_tx, view_rx) = channel::<Update>();
     let initial_ws = current_workspace(cx);
+    // Android 需每轮轮询平台网络恢复标志；桌面与 iOS 仅在收到工作线程更新或本地写入时唤醒，
+    // 并节流到最多每 200 ms 一轮，静置时不再定时唤醒主循环。
+    #[cfg(target_os = "android")]
+    let woken: Option<Arc<async_lock::Semaphore>> = None;
+    #[cfg(not(target_os = "android"))]
+    let woken = Some(Arc::new(async_lock::Semaphore::new(0)));
+
+    let (writes, written) = channel();
+    let wake_writes = woken.clone();
+    fdl_core::journal::on_local_write(move |path| {
+        if writes.send(path.to_path_buf()).is_ok()
+            && let Some(wake) = &wake_writes
+        {
+            wake.add_permits(1);
+        }
+    });
 
     let cmd_tx_worker = cmd_tx.clone();
+    let update_tx = UpdateTx::new(view_tx, woken.clone());
     let _ = std::thread::Builder::new()
         .name("qingyu-sync".into())
-        .spawn(move || worker_loop(cmd_rx, cmd_tx_worker, view_tx, initial_ws));
+        .spawn(move || worker_loop(cmd_rx, cmd_tx_worker, update_tx, initial_ws));
 
     let pump = cx.spawn(async move |cx| {
         // 同步线程在之后的每次更新里都带着同一句提示，直到下一个操作清掉；只有变了才往下交，免得 toast 反复弹
         let mut last_notice: Option<String> = None;
+        let mut last_turn: Option<Instant> = None;
         loop {
-            cx.background_executor().timer(Duration::from_millis(500)).await;
+            match &woken {
+                Some(sem) => {
+                    sem.acquire().await.forget();
+                    while let Some(g) = sem.try_acquire() { g.forget() }
+                    if let Some(prev) = last_turn {
+                        let since = prev.elapsed();
+                        if since < PUMP_TURN {
+                            cx.background_executor().timer(PUMP_TURN - since).await;
+                            while let Some(g) = sem.try_acquire() { g.forget() }
+                        }
+                    }
+                    last_turn = Some(Instant::now());
+                }
+                None => cx.background_executor().timer(ANDROID_PUMP_POLL).await,
+            }
+            let paths = written.try_iter().collect::<Vec<_>>();
+            if !paths.is_empty() { cx.update(|cx| {
+                if let Some(folder) = &QingYu::view(cx).folder && paths.iter().any(|p| crate::disk_poll::shared_path(&folder.path, p)) {
+                    QingYu::saved(cx);
+                }
+            }); }
             #[cfg(target_os = "android")]
             if crate::android::take_online() { cx.update(QingYu::online); }
             let mut latest = None;
@@ -399,7 +468,7 @@ pub fn init(cx: &mut App) {
                         crate::disk_poll::poke();
                     }
                     if v.bucket.is_some() && QingYu::view(cx).bucket.is_none() {
-                        for window in cx.windows().into_iter().filter_map(|w| w.downcast::<crate::app::Workspace>()) {
+                        for window in crate::app::workspaces(cx) {
                             let _ = window.update(cx, |w, _, _| { w.qingyu.s3_form = None; });
                         }
                     }
@@ -409,7 +478,7 @@ pub fn init(cx: &mut App) {
                     }));
                     QingYu::set(cx, v);
                     #[cfg(mobile)]
-                    for window in cx.windows().into_iter().filter_map(|w| w.downcast::<crate::app::Workspace>()) {
+                    for window in crate::app::workspaces(cx) {
                         let _ = window.update(cx, |w, window, cx| w.qy_mobile_update(window, cx));
                     }
                     for (window, message) in toasts {
@@ -711,7 +780,7 @@ struct Worker {
     foreground: bool,
     live: Option<LiveWatcher>,
     view: View,
-    tx: Sender<Update>,
+    tx: UpdateTx,
     last_sync_attempt: Instant,
     last_focus_sync: Option<Instant>,
     pending_save_at: Option<Instant>,
@@ -721,13 +790,14 @@ struct Worker {
 }
 
 impl Worker {
-    fn new(tx: Sender<Update>, workspace: Option<BoundFolder>) -> Self {
+    fn new(tx: impl Into<UpdateTx>, workspace: Option<BoundFolder>) -> Self {
         let mut w = Self::restore(load_state(), load_secrets(), tx);
         w.workspace = workspace;
         w
     }
 
-    fn restore(state: SavedState, secrets: SavedSecrets, tx: Sender<Update>) -> Self {
+    fn restore(state: SavedState, secrets: SavedSecrets, tx: impl Into<UpdateTx>) -> Self {
+        let tx = tx.into();
         let mut secrets = secrets.migrated(state.backend);
         let mut state = state;
         // A session from another server or of unknown origin cannot be used on QingYu Cloud. A custom S3 setup stays.
@@ -843,7 +913,7 @@ impl Worker {
         view.bucket = self.secrets.s3.as_ref().map(|c| (c.bucket.clone(), c.endpoint.clone()));
         view.recovery_saved = self.key_id().is_some_and(|id| self.state.recovery_saved.contains(&id));
         view.recovered = self.recovered && self.sync_key.is_some();
-        let _ = self.tx.send(Update { view, share_api, toast, poke });
+        self.tx.send(Update { view, share_api, toast, poke });
     }
 
     /// 正在同步的那一边：选中的后端还连着才算（轻羽要有会话和账号，S3 要有配置）。
@@ -910,7 +980,7 @@ impl Worker {
     }
 
     fn ensure_workspace_bound(&mut self) -> bool {
-        if !crate::local_folders::single_workspace() || self.active().is_none() {
+        if self.active().is_none() {
             return false;
         }
         let Some(ws) = self.workspace.clone() else { return false; };
@@ -1584,9 +1654,12 @@ impl Worker {
         self.pending_save_at.is_some_and(|deadline| now >= deadline)
     }
 
-    fn next_timeout(&self, now: Instant) -> Duration {
-        self.share_updates.values().map(|job| job.due).chain(self.pending_save_at)
-            .min().map_or(Duration::from_secs(5), |due| due.saturating_duration_since(now).min(Duration::from_secs(5)))
+    fn next_timeout(&self, now: Instant) -> Option<Duration> {
+        self.share_updates.values().map(|job| job.due)
+            .chain(self.pending_save_at)
+            .chain(self.next_auto_sync_due())
+            .min()
+            .map(|due| due.saturating_duration_since(now))
     }
 
     fn run_share(&mut self, account: &str, source: &str, action: share::Action, control: &share::Control) -> anyhow::Result<share::State> {
@@ -1694,7 +1767,7 @@ impl Worker {
                 last_emit = now;
                 let mut v = progress_view.clone();
                 v.progress = (p.total > 0).then_some((p.done, p.total));
-                let _ = progress_tx.send(Update { view: v, share_api: progress_api.clone(), toast: None, poke: p.flushed });
+                progress_tx.send(Update { view: v, share_api: progress_api.clone(), toast: None, poke: p.flushed });
             }
         });
         self.view.progress = None;
@@ -1752,11 +1825,11 @@ impl Worker {
         self.last_focus_sync.is_none_or(|t| now.saturating_duration_since(t) >= FOCUS_SYNC_THROTTLE)
     }
 
-    fn should_auto_sync(&self, now: Instant) -> bool {
+    fn auto_sync_interval(&self) -> Option<Duration> {
         if !self.sync_enabled || self.paused || self.view.folder.is_none() || self.sync_key.is_none() {
-            return false;
+            return None;
         }
-        let wait = if matches!(self.view.sync, SyncPhase::Error(_)) {
+        Some(if matches!(self.view.sync, SyncPhase::Error(_)) {
             ERROR_BACKOFF
         } else if !self.view.missing_downloads.is_empty() {
             Duration::from_secs(60)
@@ -1764,8 +1837,15 @@ impl Worker {
             CUSTOM_S3_AUTO_SYNC_INTERVAL
         } else {
             AUTO_SYNC_INTERVAL
-        };
-        now.saturating_duration_since(self.last_sync_attempt) >= wait
+        })
+    }
+
+    fn next_auto_sync_due(&self) -> Option<Instant> {
+        self.auto_sync_interval().map(|wait| self.last_sync_attempt + wait)
+    }
+
+    fn should_auto_sync(&self, now: Instant) -> bool {
+        self.auto_sync_interval().is_some_and(|wait| now.saturating_duration_since(self.last_sync_attempt) >= wait)
     }
 
     fn maybe_auto_sync(&mut self) {
@@ -1940,14 +2020,17 @@ fn sleep_interruptible(stop: &std::sync::atomic::AtomicBool, dur: Duration) -> b
     stop.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-fn worker_loop(rx: Receiver<Cmd>, cmd_tx: Sender<Cmd>, tx: Sender<Update>, initial_ws: Option<BoundFolder>) {
+fn worker_loop(rx: Receiver<Cmd>, cmd_tx: Sender<Cmd>, tx: UpdateTx, initial_ws: Option<BoundFolder>) {
     let mut w = Worker::new(tx, initial_ws);
     w.boot();
     loop {
         w.ensure_live(&cmd_tx);
         w.update_saved_share(Instant::now());
-        let timeout = w.next_timeout(Instant::now());
-        match rx.recv_timeout(timeout) {
+        let next = match w.next_timeout(Instant::now()) {
+            Some(timeout) => rx.recv_timeout(timeout),
+            None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        match next {
             Ok(Cmd::Login { email, password, window }) => w.handle_login(window, false, |api| api.login(&email, &password)),
             Ok(Cmd::LinkDevice) => w.handle_device_link(),
             #[cfg(mobile)]
@@ -2217,10 +2300,36 @@ mod tests {
         worker.handle_saved(now);
         assert!(!worker.pending_save_due(now + Duration::from_millis(1999)));
         assert!(worker.pending_save_due(now + Duration::from_secs(2)));
-        assert!(worker.next_timeout(now) <= SAVE_SYNC_DEBOUNCE);
+        assert!(worker.next_timeout(now).is_some_and(|d| d <= SAVE_SYNC_DEBOUNCE));
         worker.handle_saved(now + Duration::from_secs(1));
         assert!(!worker.pending_save_due(now + Duration::from_secs(2)));
         assert!(worker.pending_save_due(now + Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn idle_worker_sleeps_until_next_deadline_and_update_tx_wakes_pump() {
+        let now = Instant::now();
+        let mut worker = Worker::restore(SavedState::default(), SavedSecrets::default(), channel().0);
+        // 未开启同步且无待处理任务时，不应定时唤醒。
+        assert_eq!(worker.next_timeout(now), None);
+
+        worker.sync_enabled = true;
+        worker.view.sync_enabled = true;
+        worker.view.folder = Some(BoundFolder { key: "k".into(), name: "Notes".into(), path: PathBuf::from("/notes") });
+        worker.sync_key = Some(SyncKey::from_raw([7u8; 32]).unwrap());
+        worker.last_sync_attempt = now;
+        assert_eq!(worker.next_timeout(now), Some(AUTO_SYNC_INTERVAL));
+
+        worker.paused = true;
+        assert_eq!(worker.next_timeout(now), None);
+
+        let sem = Arc::new(async_lock::Semaphore::new(0));
+        let (tx, rx) = channel();
+        let update_tx = UpdateTx::new(tx, Some(sem.clone()));
+        assert!(sem.try_acquire().is_none());
+        update_tx.send(Update { view: View::default(), share_api: None, toast: None, poke: false });
+        assert!(sem.try_acquire().is_some());
+        assert!(rx.try_recv().is_ok());
     }
 
     #[test]

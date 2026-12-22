@@ -17,8 +17,8 @@ use std::path::PathBuf;
 use crate::local_files::{Incoming, Landing, bring_forward, is_markdown_path, next_arrival, open_behind, pick};
 
 /// The front window's workspace, which shows the asks.
-fn front(cx: &mut App) -> Option<WindowHandle<Workspace>> {
-    cx.active_window().and_then(|w| w.downcast::<Workspace>()).or_else(|| cx.windows().into_iter().find_map(|w| w.downcast::<Workspace>()))
+fn front(cx: &mut App) -> Option<crate::app::Win> {
+    cx.active_window().and_then(|w| crate::app::Win::of(w, cx)).or_else(|| cx.windows().into_iter().find_map(|w| crate::app::Win::of(w, cx)))
 }
 
 /// Opens a link from anywhere (a note, a table cell, a button): a web page at once (`link::open`);
@@ -85,7 +85,7 @@ impl Workspace {
                             w.entries.set(w.store.list());
                             w.sort(cx);
                             // the window already showing it comes forward instead (`show_document`)
-                            let elsewhere = cx.windows().iter().filter_map(|h| h.downcast::<Workspace>()).filter(|h| h.window_id() != window.window_handle().window_id())
+                            let elsewhere = crate::app::workspaces(cx).into_iter().filter(|h| Some(*h) != crate::app::Win::of(window.window_handle(), cx))
                                 .any(|h| h.read(cx).is_ok_and(|o| o.current.as_deref() == Some(id.as_str())));
                             if elsewhere { cx.defer(move |cx| crate::app::quick_note::show_document(id, None, cx)) } else { w.open(&id, window, cx) }
                         }
@@ -251,14 +251,39 @@ impl Workspace {
         window.request_virtual_keyboard();
     }
 
-    /// The file of a page in `vault` whose 属性 aliases include `name` (Obsidian's
-    /// `[[别名]]` with no file of that name), letter case aside; the shortest path first.
-    pub(crate) fn alias_file(&self, name: &str, vault: &std::path::Path) -> Option<std::path::PathBuf> {
-        let name = name.trim().to_lowercase();
-        if name.is_empty() { return None }
-        self.entries.iter().filter(|e| e.aliases.iter().any(|a| a.to_lowercase() == name))
-            .filter_map(|e| self.store.file_path(&e.id)).filter(|p| p.starts_with(vault))
-            .min_by_key(|p| (p.components().count(), p.as_os_str().len()))
+    /// A bare name from another library: resolve at click time without rewriting the note.
+    fn open_named_file(&mut self, name: String, wiki: bool, anchor: String, how: crate::shell::OpenIn, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.current.clone() else { return };
+        let Some(source) = self.store.file_path(&id) else { return };
+        let vault = crate::markdown::wiki_vault(&source, self.store.folder_dir(None).as_deref(), &self.store.top_dirs());
+        let scan = cx.background_spawn(async move {
+            let files = crate::markdown::link_files(&name, &vault, wiki);
+            (files, name, vault)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let (files, name, vault) = scan.await;
+            let _ = this.update_in(cx, |w, window, cx| {
+                if w.current.as_ref() != Some(&id) || w.view != crate::shell::View::Doc || w.confirm.is_some() { return }
+                let Some(mut paths) = files else {
+                    return w.show_toast_kind(ToastKind::Error, tr("无法检查全部文件，请在链接中指定路径", "Couldn't check all files. Specify the path in the link."), cx)
+                };
+                if wiki && paths.is_empty() {
+                    let key = name.to_lowercase();
+                    paths = w.entries.iter().filter(|e| e.aliases.iter().any(|a| a.to_lowercase() == key))
+                        .filter_map(|e| w.store.file_path(&e.id)).filter(|p| p.starts_with(&vault)).collect();
+                    paths.sort();
+                    paths.dedup();
+                }
+                match paths.as_slice() {
+                    [] => w.show_toast_kind(ToastKind::Error, tr("文件已移走或删除", "The file was moved or deleted"), cx),
+                    [path] => w.open_local_path(path, &anchor, how, window, cx),
+                    _ => {
+                        w.confirm = Some(Confirm::ChooseLink { vault, paths, anchor, how });
+                        cx.notify();
+                    }
+                }
+            });
+        }).detach();
     }
 
     /// A relative link (`[周报](../工作/周报.md)`, `[报告](附件/报告.pdf)`,
@@ -269,20 +294,25 @@ impl Workspace {
         let Some(source) = self.current.as_deref().and_then(|id| self.store.file_path(id)) else { return };
         // A move may have just rewritten the link on disk.
         let url = &self.follow_moved_links(cx).and_then(|m| m.get(url).cloned()).unwrap_or_else(|| url.to_string());
+        let bare = |name: &str| !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\']);
         let wiki = url.strip_prefix("quiet-wiki:");
         let (path, anchor) = match wiki {
             // `[[page]]`, looked up across the vault the way Obsidian does.
             Some(raw) => {
                 let (name, anchor) = crate::markdown::wiki_parts(raw);
+                if bare(name) { return self.open_named_file(name.into(), true, anchor.into(), how, window, cx) }
                 let vault = crate::markdown::wiki_vault(&source, self.store.folder_dir(None).as_deref(), &self.store.top_dirs());
-                let found = crate::markdown::resolve_wiki(name, &source, &vault).or_else(|| self.alias_file(name, &vault));
+                let found = crate::markdown::resolve_wiki(name, &source, &vault);
                 (found.unwrap_or_default(), anchor.to_string())
             }
             None => {
                 let (name, anchor) = url.split_once('#').unwrap_or((url, ""));
                 let name = fdl_core::paths::percent_decode(name);
                 let Some(dir) = source.parent() else { return };
-                (if name.is_empty() { source.clone() } else { dir.join(&name) }, fdl_core::paths::percent_decode(anchor))
+                let path = if name.is_empty() { source.clone() } else { dir.join(&name) };
+                let anchor = fdl_core::paths::percent_decode(anchor);
+                if bare(&name) && !path.fs_exists() { return self.open_named_file(name, false, anchor, how, window, cx) }
+                (path, anchor)
             }
         };
         self.open_local_path(&path, &anchor, how, window, cx);
@@ -457,9 +487,9 @@ impl Incoming {
 }
 
 /// The window files opened from outside go to: the frontmost one that isn't a quick note's, else any.
-pub(crate) fn front_window(cx: &mut App) -> Option<WindowHandle<Workspace>> {
+pub(crate) fn front_window(cx: &mut App) -> Option<crate::app::Win> {
     let stack = cx.window_stack().unwrap_or_else(|| cx.windows());
-    let order: Vec<WindowHandle<Workspace>> = cx.active_window().into_iter().chain(stack).filter_map(|w| w.downcast::<Workspace>()).collect();
+    let order: Vec<crate::app::Win> = cx.active_window().into_iter().chain(stack).filter_map(|w| crate::app::Win::of(w, cx)).collect();
     order.iter().copied().find(|h| h.read_with(cx, |w, _| w.frame != crate::quick_note::Frame::Quick).unwrap_or(false)).or_else(|| order.first().copied())
 }
 
@@ -473,7 +503,7 @@ pub(crate) fn show_app(cx: &mut App) {
 /// A file just opened (`open_paths`), as an id: the tab already showing it comes forward, in
 /// whichever window, that window in front; else it opens where `to` says, from `here`.
 fn show_opened(id: String, here: AnyWindowHandle, to: Landing, cx: &mut App) {
-    let windows: Vec<WindowHandle<Workspace>> = std::iter::once(here).chain(cx.windows()).filter_map(|w| w.downcast::<Workspace>()).collect();
+    let windows: Vec<crate::app::Win> = std::iter::once(here).chain(cx.windows()).filter_map(|w| crate::app::Win::of(w, cx)).collect();
     for h in windows {
         let shown = h.update(cx, |w, window, cx| {
             let Some(tab) = w.tab_showing(&id) else { return false };
@@ -484,7 +514,7 @@ fn show_opened(id: String, here: AnyWindowHandle, to: Landing, cx: &mut App) {
         });
         if shown.unwrap_or(false) { return }
     }
-    let Some(h) = here.downcast::<Workspace>() else { return };
+    let Some(h) = crate::app::Win::of(here, cx) else { return };
     let _ = h.update(cx, |w, window, cx| match to {
         Landing::Tab => { w.open_in(&id, crate::shell::OpenIn::Tab, window, cx); bring_forward(window, cx); }
         Landing::Here => { if w.open_in(&id, crate::shell::OpenIn::Here, window, cx) { w.focus_page(window, cx); } bring_forward(window, cx); }
@@ -497,7 +527,7 @@ fn show_opened(id: String, here: AnyWindowHandle, to: Landing, cx: &mut App) {
 /// opens alike.
 fn main_opener(here: AnyWindowHandle, cx: &mut App) -> Option<crate::quick_note::Opener> {
     let stack = cx.window_stack().unwrap_or_else(|| cx.windows());
-    std::iter::once(here).chain(stack).filter_map(|w| w.downcast::<Workspace>())
+    std::iter::once(here).chain(stack).filter_map(|w| crate::app::Win::of(w, cx)).collect::<Vec<_>>().into_iter()
         .find_map(|h| h.update(cx, |w, window, _| w.opener(window)).ok().flatten())
 }
 

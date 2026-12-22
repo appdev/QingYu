@@ -11,6 +11,7 @@ use crate::l10n::{self, Lang, tr};
 use gpui::{prelude::FluentBuilder, *};
 
 pub(super) fn terms() -> Div {
+    let links = crate::urls::legal_links(l10n::lang());
     let link = |id: &'static str, label: &'static str, url: &'static str| {
         div().id(id).cursor_pointer().text_color(color::foreground()).child(label)
             .on_click(move |_, _, cx| cx.open_url(url))
@@ -19,9 +20,9 @@ pub(super) fn terms() -> Div {
         .when(!matches!(l10n::lang(), Lang::Zh | Lang::ZhTw | Lang::Ja), |d| d.gap_x(px(4.)))
         .text_size(px(12.)).line_height(px(17.)).text_color(color::muted_foreground())
         .child(tr("继续即表示你同意", "By continuing you agree to the"))
-        .child(link("qy-terms", tr("服务条款", "Terms of Service"), "https://qynotes.com/terms/"))
+        .child(link("qy-terms", tr("服务条款", "Terms of Service"), links.terms))
         .child(tr("和", "and"))
-        .child(link("qy-privacy", tr("隐私政策", "Privacy Policy"), "https://qynotes.com/privacy/"))
+        .child(link("qy-privacy", tr("隐私政策", "Privacy Policy"), links.privacy))
 }
 
 impl Workspace {
@@ -41,7 +42,7 @@ impl Workspace {
 
     /// 退回上一步（关掉打开的下拉、弹窗或正在走的那一步）；什么都没开时返回 false，交给页面自己的返回。
     pub(crate) fn qy_flow_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.settings.update(cx, |s, cx| if s.pref_menu.take().is_some() { cx.notify(); true } else { false }) { cx.notify(); return true; }
+        if let Some(QingYuDialog::Account(form)) = &mut self.qingyu.dialog && form.domain_open.take().is_some() { cx.notify(); return true; }
         #[cfg(mobile)]
         if matches!(self.qingyu.dialog, Some(QingYuDialog::AccountActions)) { self.close_qy_account_actions(cx); return true; }
         if self.qingyu.dialog.is_none() { return false; }

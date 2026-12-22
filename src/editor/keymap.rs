@@ -40,6 +40,10 @@ actions!(
         Tab,
         ShiftTab,
         Escape,
+        NextOccurrence,
+        SplitSelection,
+        CaretAbove,
+        CaretBelow,
         SelectAll,
         Copy,
         CopyMarkdown,
@@ -60,6 +64,8 @@ actions!(
         InlineCode,
         Link,
         ApplyLastColor,
+        CopyFormat,
+        PasteFormat,
         ApplyColorPreset1,
         ApplyColorPreset2,
         ApplyColorPreset3,
@@ -150,6 +156,10 @@ pub fn bind_keys(cx: &mut App) {
     }
     let c = Some("Editor");
     cx.bind_keys([
+        KeyBinding::new("cmd-d", NextOccurrence, c),
+        KeyBinding::new("alt-shift-i", SplitSelection, c),
+        KeyBinding::new("cmd-alt-up", CaretAbove, c),
+        KeyBinding::new("cmd-alt-down", CaretBelow, c),
         KeyBinding::new("backspace", Backspace, c),
         KeyBinding::new("shift-backspace", Backspace, c),
         KeyBinding::new("ctrl-backspace", Backspace, c),
@@ -182,6 +192,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-ctrl-c", InlineCode, c),
         KeyBinding::new("cmd-k", Link, c),
         KeyBinding::new("cmd-alt-h", ApplyLastColor, c),
+        KeyBinding::new("cmd-ctrl-shift-c", CopyFormat, c),
+        KeyBinding::new("cmd-ctrl-shift-v", PasteFormat, c),
         // 我的配色: ⌃⌥ with its number (⌥⌘ with one is a heading); Alt+Shift on Windows and Linux.
         KeyBinding::new("ctrl-alt-1", ApplyColorPreset1, c),
         KeyBinding::new("ctrl-alt-2", ApplyColorPreset2, c),

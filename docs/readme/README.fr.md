@@ -120,7 +120,11 @@ Importer depuis une autre app… (dans le menu Fichier) cherche sur l'ordinateur
 | **Linux** (x86_64, expérimental) | [QingYu-x86_64.AppImage](https://qynotes.com/#download) | glibc 2.35 ou ultérieure (Ubuntu 22.04 et plus récent) |
 | **macOS** (Intel) | [QingYu-macos-x86_64.dmg](https://qynotes.com/#download) | macOS 13 ou ultérieur |
 
-- **macOS** : ouvrez le `.dmg`, glissez QingYu sur le raccourci Applications à côté, puis ouvrez-la depuis Applications. L'app et l'image disque sont signées et notariées par Apple. Le `.zip` de la page Releases contient la même app ; c'est lui que télécharge la mise à jour intégrée. Vous pouvez aussi l'installer avec Homebrew : `brew install --cask quiet-md` (cela met aussi `quiet` dans votre PATH).
+- **macOS** : nous recommandons Homebrew, qui lève le blocage du premier lancement et ajoute `qingyu` au PATH :
+  ```sh
+  brew install --cask appdev/tap/qingyu
+  ```
+  Mettez-la à jour avec `brew upgrade --cask qingyu` ou laissez l’app se mettre à jour seule ; désinstallez-la avec `brew uninstall --cask qingyu`. Pour l’installer à la main, téléchargez le `.dmg` de votre processeur, ouvrez-le et glissez l’app sur le raccourci Applications à côté. L’app n’est pas encore notarisée par Apple : si macOS refuse de l’ouvrir la première fois, lancez `xattr -dr com.apple.quarantine /Applications/Quiet.app` une fois dans le Terminal. Les versions installées par la mise à jour intégrée n’en ont pas besoin. Le `.zip` de la page Releases contient la même app ; c’est lui que télécharge la mise à jour intégrée.
 - **Windows** : lancez l'installateur. Par défaut, l'installation est limitée à l'utilisateur courant, et la désinstallation ne supprime jamais vos notes. Si SmartScreen apparaît au premier lancement, cliquez sur **Plus d'infos → Exécuter quand même**.
 - **Linux** (expérimental) : `chmod +x QingYu-*.AppImage` puis lancez-le. Sans FUSE, ajoutez `--appimage-extract-and-run`. Les AppImage 0.1.10 et plus récentes prennent en charge la mise à jour depuis l'app. Les versions Linux plus anciennes nécessitent une installation manuelle unique. Les tests interactifs ont jusqu'ici porté sur Omarchy sous Wayland (voir les [notes Linux](../../CONTRIBUTING.md#linux-experimental)).
 

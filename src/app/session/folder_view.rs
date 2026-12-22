@@ -16,9 +16,8 @@ impl Workspace {
             return self.open(id, window, cx);
         }
         if !self.in_batch_scope(id, cx) { return }
-        if !self.toggle_check(id, cx) {
-            self.show_toast_kind(crate::ui::ToastKind::Error, &crate::localized_format!("一次最多选择 {} 项", "Select up to {} items at a time", crate::sidebar::BATCH_LIMIT), cx);
-        }
+        self.batch.update(cx, |b, _| b.tree_focus = false);
+        self.toggle_check(id, cx);
         cx.notify();
     }
 
@@ -76,19 +75,30 @@ impl Workspace {
     /// Pick or clear (`None`: 跟随全局) a folder's own sort (文件夹级排序).
     pub(crate) fn set_folder_sort(&mut self, folder: &str, spec: Option<SortSpec>, cx: &mut Context<Self>) {
         self.folder_page.update(cx, |p, _| p.pick_folder_sort(folder, spec));
-        self.save_page_view(cx);
+        let sort = self.folder_page.read(cx).saved_sorts.get(folder).cloned().unwrap_or_default();
+        if let Err(e) = self.store.set_folder_preferences(folder, Some(sort), None, false) {
+            self.show_toast_kind(crate::ui::ToastKind::Error, &e.to_string(), cx);
+        }
         // a radio row: the menu stays (Base UI's `closeOnClick` off), the order shows behind it
         cx.notify();
     }
 
-    /// A phone: `folder`'s own sort, in a sheet. Under 手动排序 no folder has one, which it says.
+    /// A phone: `folder`'s own sort, in a sheet.
     pub(crate) fn open_folder_sort(&mut self, folder: &str, cx: &mut Context<Self>) {
         self.row_menu = None;
-        self.folder_page.update(cx, |p, _| p.view_menu = false);
-        if self.folder_page.read(cx).sort == PageSort::Manual {
-            self.show_toast(crate::l10n::tr("手动排序时，文件夹不能单独排序", "Folders can’t sort on their own while pages are sorted manually"), cx);
-        } else { self.folder_page.update(cx, |p, _| p.sort_sheet = Some(folder.to_string())); }
+        self.folder_page.update(cx, |p, _| { p.view_menu = false; p.sort_sheet = Some(folder.to_string()); });
         cx.notify();
+    }
+
+    /// Whether the rows under `parent` keep the order they were dragged into; if not, a toast says
+    /// why and what lets them: 手动排序 in 显示, or — under a folder sorted on its own — 跟随全局 there.
+    pub(crate) fn placed_by_hand(&mut self, parent: Option<&str>, cx: &mut Context<Self>) -> bool {
+        if self.level_order(parent, cx).field == PageSort::Manual { return true }
+        let own = self.folder_page.read(cx).sort_owner(parent, &self.entries).is_some();
+        let how = if own { crate::l10n::tr("所在文件夹设了自己的排序，在它的「排序」里选「跟随全局」后可以拖动", "Its folder sorts on its own. Choose Follow global in that folder's Sort menu to drag them") }
+            else { crate::l10n::tr("在文件夹页的「显示」里选「手动排序」后可以拖动", "Choose Manual order in a folder's View menu to drag them") };
+        self.show_toast_with(crate::design::Toast::new(crate::ui::ToastKind::Info, crate::l10n::tr("当前按自动顺序排列", "Pages are sorted automatically")).description(how), cx);
+        false
     }
 
     /// Pick a sort field. Picking the current one flips 升序 / 降序; picking
@@ -110,15 +120,16 @@ impl Workspace {
     /// The folder pages' view and sort order are remembered (`settings.json`).
     pub(crate) fn load_page_view(&mut self, cx: &mut App) {
         let s = self.store.settings();
-        self.folder_page.update(cx, |p, _| p.load_view(s));
-        self.store.set_place_by_hand(self.folder_page.read(cx).manual());
+        self.folder_page.update(cx, |p, _| { p.load_view(s); p.follow_folders(&self.store, &self.entries); });
+        let fp = self.folder_page.read(cx);
+        self.store.set_new_order(fp.manual(), fp.new_first, fp.overrides().clone());
     }
 
     pub(crate) fn save_page_view(&mut self, cx: &App) {
         let mut s = self.store.settings();
         let fp = self.folder_page.read(cx);
         fp.save_view(&mut s);
-        self.store.set_place_by_hand(fp.manual());
+        self.store.set_new_order(fp.manual(), fp.new_first, fp.overrides().clone());
         if let Err(e) = self.store.save_settings(&s) { eprintln!("无法保存文件夹视图：{e}"); }
     }
 
@@ -146,24 +157,36 @@ impl Workspace {
         crate::folder_page::thumb_page_with(e, &thumb, pad, 0., crate::folder_page::GRID_ROOM)
     }
 
-    /// Builds the previews a phone's cards asked for, one document a turn, each file read
-    /// off the UI thread first: scrolling never waits for a card's document.
+    /// Only one file in flight per window. Keep it in the queue until it lands, so a
+    /// hover frame cannot request it a second time while the background thread reads it.
     pub(crate) fn pump_thumbs(&mut self, cx: &mut Context<Self>) {
         if self.folder_page.read(cx).thumb_task.is_some() || self.folder_page.read(cx).thumb_queue.borrow().is_empty() { return }
         let task = cx.spawn(async move |this: WeakEntity<Workspace>, cx: &mut AsyncApp| {
             loop {
-                // The card asked for last is the one on screen now.
-                let Ok(Some((id, path))) = this.update(cx, |w, cx| { let id = w.folder_page.read(cx).thumb_queue.borrow_mut().pop()?; let path = w.store.file_path(&id); Some((id, path)) }) else { break };
-                // Warms the file for the read below.
-                if let Some(path) = path { cx.background_executor().spawn(async move { let _ = std::fs::read(path); }).await; }
+                let Ok(Some((e, generation, load))) = this.update(cx, |w, cx| {
+                    let mut q = w.folder_page.read(cx).thumb_queue.borrow_mut();
+                    q.retain(|(_, g)| *g == w.entries.generation());
+                    let (e, generation) = q.last()?.clone();
+                    let load = w.store.preview_load(e.note.as_deref().unwrap_or(&e.id));
+                    Some((e, generation, load))
+                }) else { break };
+                let read = match load {
+                    Some(job) => Some(cx.background_executor().spawn(async move { job.run() }).await),
+                    None => None,
+                };
                 let built = this.update(cx, |w, cx| {
-                    let Some(e) = w.entries.iter().find(|e| e.id == id).cloned() else { return };
-                    let was = w.folder_page.read(cx).thumb_deferred.replace(false);
-                    let _ = w.thumb(&e, cx);
-                    w.folder_page.read(cx).thumb_deferred.set(was);
-                    // the 数据库 grids it asked for, read off the main thread (the grid view does this per frame)
-                    fetch_card_grids(cx);
-                    if w.folder_page.read(cx).thumbs.borrow().contains_key(&id) { w.folder_page.read(cx).thumb_failed.borrow_mut().remove(&id); } else { w.folder_page.read(cx).thumb_failed.borrow_mut().insert(id.clone(), web_time::Instant::now()); }
+                    let page = w.folder_page.read(cx);
+                    page.thumb_queue.borrow_mut().retain(|(card, g)| card.id != e.id || *g != generation);
+                    if generation != w.entries.generation() { cx.notify(); return }
+                    let id = e.note.as_deref().unwrap_or(&e.id);
+                    let doc = match read { Some(r) => r.and_then(|r| w.store.finish_preview(id, r)), None => w.store.load(id) };
+                    if let Ok(doc) = doc {
+                        page.thumb_with(&e, &w.store, &w.entries, Some(doc));
+                        page.thumb_failed.borrow_mut().remove(&e.id);
+                        fetch_card_grids(cx);
+                    } else {
+                        page.thumb_failed.borrow_mut().insert(e.id.clone(), web_time::Instant::now());
+                    }
                     cx.notify();
                 });
                 if built.is_err() { break }
