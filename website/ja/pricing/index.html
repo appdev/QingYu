@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>料金 · QingYu</title>
+  <meta name="description" content="QingYu アプリは無料のオープンソースです。QingYu Cloud は登録から 90 日間 500 MB を無料で使え、その後は年単位のストレージプランを買い切りで購入でき、自動更新はありません。">
+  <meta name="theme-color" content="#fbf8f3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141210" media="(prefers-color-scheme: dark)">
+  <link rel="icon" type="image/png" href="/site/favicon.png">
+  <link rel="apple-touch-icon" href="/site/apple-touch-icon.png">
+  <link rel="canonical" href="https://qynotes.com/ja/pricing/">
+  <link rel="alternate" hreflang="en" href="https://qynotes.com/pricing/">
+  <link rel="alternate" hreflang="zh-Hans" href="https://qynotes.com/zh/pricing/">
+  <link rel="alternate" hreflang="zh-Hant" href="https://qynotes.com/zh-hant/pricing/">
+  <link rel="alternate" hreflang="ja" href="https://qynotes.com/ja/pricing/">
+  <link rel="alternate" hreflang="ko" href="https://qynotes.com/ko/pricing/">
+  <link rel="alternate" hreflang="x-default" href="https://qynotes.com/pricing/">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="QingYu">
+  <meta property="og:url" content="https://qynotes.com/ja/pricing/">
+  <meta property="og:title" content="料金 · QingYu">
+  <meta property="og:description" content="QingYu アプリは無料のオープンソースです。QingYu Cloud は登録から 90 日間 500 MB を無料で使え、その後は年単位のストレージプランを買い切りで購入でき、自動更新はありません。">
+  <meta property="og:image" content="https://qynotes.com/site/og-en.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://qynotes.com/site/og-en.png">
+  <script src="/site/lang.js?v=20261220"></script>
+  <link rel="stylesheet" href="/site/site.css?v=20261220">
+  <link rel="stylesheet" href="/site/legal.css?v=20261220">
+</head>
+<body>
+
+<header class="nav scrolled">
+  <div class="wrap">
+    <a class="brand" href="/ja/"><img src="/site/icon.webp" alt="">QingYu</a>
+    <div class="nav-right">
+      <details class="lang-menu">
+        <summary aria-label="言語"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7.25"/><path d="M2.75 10h14.5M10 2.75c2 2 3 4.4 3 7.25s-1 5.25-3 7.25c-2-2-3-4.4-3-7.25s1-5.25 3-7.25Z"/></g></svg><span>日本語</span></summary>
+        <ul>
+          <li><a href="/pricing/" hreflang="en" lang="en" data-lang="en">English</a></li>
+          <li><a href="/zh/pricing/" hreflang="zh-Hans" lang="zh-CN" data-lang="zh">简体中文</a></li>
+          <li><a href="/zh-hant/pricing/" hreflang="zh-Hant" lang="zh-Hant" data-lang="zh-Hant">繁體中文</a></li>
+          <li><a href="/ja/pricing/" hreflang="ja" lang="ja" data-lang="ja" aria-current="true">日本語</a></li>
+          <li><a href="/ko/pricing/" hreflang="ko" lang="ko" data-lang="ko">한국어</a></li>
+        </ul>
+      </details>
+      <a class="lang" href="/login">ログイン</a>
+      <a class="button primary-button" href="/ja/#download">ダウンロード</a>
+    </div>
+  </div>
+</header>
+
+<main class="legal-page">
+  <h1>料金</h1>
+  <p class="updated">QingYu アプリは無料のオープンソースです。以下は任意の同期サービス QingYu Cloud の料金です。この翻訳と<a href="/zh/pricing/">中国語版</a>の内容が異なる場合は、中国語版が優先されます。</p>
+
+  <div class="summary">
+    <p><strong>要点：</strong>QingYu アプリのダウンロードと利用に費用はかかりません。料金が発生するのは、QingYu Cloud で複数のデバイスを同期したい場合だけです。新しいアカウントにはまず無料期間があり、その後は年単位でストレージプランを購入します。各プランは買い切りで、<strong>自動更新されることはありません</strong>。料金を払いたくない場合は、自分の S3 ストレージやクラウドドライブで同期することもできます。</p>
+  </div>
+
+  <section id="free" class="pricing-free">
+    <h2>無料枠</h2>
+    <p>登録から <span data-free-days>90</span> 日間、<span data-free-quota>500 MB</span> のクラウドストレージを無料で使えます。支払い方法の登録は不要です。</p>
+  </section>
+
+  <section id="plans">
+    <h2>QingYu Cloud ストレージプラン</h2>
+    <p>以下の価格は QingYu Cloud からリアルタイムで読み込んでおり、人民元（CNY）建てです。</p>
+    <div class="plan-grid" data-plans></div>
+    <p class="plans-status" data-plans-status>プランの価格を読み込んでいます…</p>
+    <noscript><p class="plans-status">各プランの価格を表示するには JavaScript を有効にしてください。</p></noscript>
+  </section>
+
+  <section id="billing">
+    <h2>請求のしくみ</h2>
+    <ul>
+      <li><strong>請求期間：</strong>プランは年単位で販売され、支払いが完了した時点から始まります。各プランの容量と期間は上のカードに表示されています。</li>
+      <li><strong>買い切り・自動更新なし：</strong>購入ごとに 1 回だけ請求し、期間の終了前後に自動で請求することはありません。QingYu Cloud を使い続けるにはアカウントセンターで改めて購入してください。早めに更新した場合、新しいプランは現在のプランが終わった時点から始まるため、期間が無駄になることはありません。</li>
+      <li><strong>期間が終わったら：</strong>無料期間やプランが終わり、新たに購入しなかった場合、QingYu Cloud は新しい同期データを受け付けなくなります。デバイス上のノートには影響しません。</li>
+      <li><strong>支払い方法：</strong>WeChat Pay、Alipay、Waffo。カード情報を当社が見たり保存したりすることはありません。</li>
+      <li><strong>返金：</strong>購入から 7 日以内であれば、残りの期間に応じて日割りで返金を受けられます。7 日を過ぎると返金できません。詳しくは<a href="/ja/terms/#billing">利用規約の第 5 条</a>をご覧ください。</li>
+      <li><strong>価格の変更：</strong>価格を変更する場合はこのページでお知らせし、注文時に購入ページに表示された金額が適用されます。購入済みのプランには影響しません。</li>
+    </ul>
+  </section>
+
+  <section id="free-sync">
+    <h2>料金を払いたくない場合</h2>
+    <p>QingYu アプリの書く機能はすべてアカウントなしで使えます。同期には、自分の S3 互換ストレージ（AWS、Cloudflare R2、MinIO など）を使ったり、ノートのフォルダを iCloud Drive や Dropbox に置いたりすることもできます。いずれも当社は料金をいただきません。</p>
+    <p>ご不明な点は <a href="https://qynotes.com/tickets">qynotes.com/tickets</a> からお問い合わせください。</p>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="about">
+      <a class="brand" href="/ja/"><img src="/site/icon.webp" alt="">QingYu</a>
+      <p>速くて静かなローカルのノートアプリ。ノートはディスク上のファイルのまま、必要なときだけエンドツーエンド暗号化で同期します。</p>
+    </div>
+    <div>
+      <h4>製品</h4>
+      <ul>
+        <li><a href="/ja/#features">機能</a></li>
+        <li><a href="/ja/#download">ダウンロード</a></li>
+        <li><a href="/ja/pricing/" aria-current="page">料金</a></li>
+        <li><a href="https://github.com/appdev/QingYu/releases" target="_blank" rel="noopener">更新履歴</a></li>
+        <li><a href="https://github.com/appdev/QingYu" target="_blank" rel="noopener">GitHub のソースコード</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>アカウント</h4>
+      <ul>
+        <li><a href="https://qynotes.com/login">ログイン</a></li>
+        <li><a href="https://qynotes.com/account">アカウントセンター</a></li>
+        <li><a href="https://qynotes.com/tickets">サポート</a></li>
+        <li><a href="https://github.com/appdev/QingYu/issues" target="_blank" rel="noopener">問題を報告</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>規約</h4>
+      <ul>
+        <li><a href="/ja/terms/">利用規約</a></li>
+        <li><a href="/ja/privacy/">プライバシーポリシー</a></li>
+        <li><a href="https://github.com/appdev/QingYu/blob/main/LICENSE" target="_blank" rel="noopener">MIT ライセンス</a></li>
+      </ul>
+    </div>
+  </div>
+</footer>
+
+<script src="/site/pricing.js?v=20261220" defer></script>
+</body>
+</html>
