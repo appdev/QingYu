@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QingYu · 知識は AI に、考えは自分の手元に</title>
+  <meta name="description" content="速くて静かなローカルのノートアプリ。Rust によるネイティブ描画で、100 万字のノートでも滑らかに動きます。文章、ホワイトボード、データベースをひとつに。ノートはディスク上のファイルのまま、QingYu Cloud でパソコンとスマートフォンの間をエンドツーエンド暗号化で同期します。">
+  <meta name="theme-color" content="#fbf8f3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141210" media="(prefers-color-scheme: dark)">
+  <link rel="icon" type="image/png" href="/site/favicon.png">
+  <link rel="apple-touch-icon" href="/site/apple-touch-icon.png">
+  <link rel="canonical" href="https://qynotes.com/ja/">
+  <link rel="alternate" hreflang="en" href="https://qynotes.com/">
+  <link rel="alternate" hreflang="zh-Hans" href="https://qynotes.com/zh/">
+  <link rel="alternate" hreflang="zh-Hant" href="https://qynotes.com/zh-hant/">
+  <link rel="alternate" hreflang="ja" href="https://qynotes.com/ja/">
+  <link rel="alternate" hreflang="ko" href="https://qynotes.com/ko/">
+  <link rel="alternate" hreflang="x-default" href="https://qynotes.com/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="QingYu · 知識は AI に、考えは自分の手元に">
+  <meta property="og:description" content="速くて静かなローカルのノートアプリ。文章、ホワイトボード、データベースをひとつにまとめ、ノートはファイルのまま、すべてのデバイスにエンドツーエンド暗号化で同期します。">
+  <meta property="og:url" content="https://qynotes.com/ja/">
+  <meta property="og:site_name" content="QingYu">
+  <meta property="og:image" content="https://qynotes.com/site/og-en.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="QingYu：知識は AI に、考えは自分の手元に">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://qynotes.com/site/og-en.png">
+  <link rel="preload" as="image" href="/site/home-en.webp">
+  <script src="/site/lang.js?v=20261220"></script>
+  <link rel="stylesheet" href="/site/site.css?v=20261220">
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="/ja/"><img src="/site/icon.webp" alt="">QingYu</a>
+    <nav class="nav-links" aria-label="ページ内のセクション">
+      <a href="#features">機能</a>
+      <a href="#sync">同期とプライバシー</a>
+      <a href="#share">共有</a>
+      <a href="#download">ダウンロード</a>
+      <a href="/ja/pricing/">料金</a>
+      <a href="#faq">よくある質問</a>
+    </nav>
+    <div class="nav-right">
+      <details class="lang-menu">
+        <summary aria-label="言語"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7.25"/><path d="M2.75 10h14.5M10 2.75c2 2 3 4.4 3 7.25s-1 5.25-3 7.25c-2-2-3-4.4-3-7.25s1-5.25 3-7.25Z"/></g></svg><span>日本語</span></summary>
+        <ul>
+          <li><a href="/" hreflang="en" lang="en" data-lang="en">English</a></li>
+          <li><a href="/zh/" hreflang="zh-Hans" lang="zh-CN" data-lang="zh">简体中文</a></li>
+          <li><a href="/zh-hant/" hreflang="zh-Hant" lang="zh-Hant" data-lang="zh-Hant">繁體中文</a></li>
+          <li><a href="/ja/" hreflang="ja" lang="ja" data-lang="ja" aria-current="true">日本語</a></li>
+          <li><a href="/ko/" hreflang="ko" lang="ko" data-lang="ko">한국어</a></li>
+        </ul>
+      </details>
+      <a class="lang" href="/login">ログイン</a>
+      <a class="button primary-button" href="#download">ダウンロード</a>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="wrap">
+      <img class="hero-icon" src="/site/icon.webp" alt="QingYu のアイコン" width="96" height="96">
+      <a class="hero-pill" href="#features"><b>新着</b>Rust でネイティブに書き直し、ボード・データベース・分割表示に対応<i>→</i></a>
+      <h1>知識は AI に。<br><em>考えは自分の手元に。</em></h1>
+      <p class="lead">速くて静かなノートアプリ。100 万字でも滑らかに動き、文章、ホワイトボード、データベースをひとつにまとめます。<br class="desktop-br">ノートはディスク上のファイルのまま、パソコンとスマートフォンの間をエンドツーエンド暗号化で同期します。</p>
+      <div class="hero-actions">
+        <a class="button primary-button button-big" href="#download" data-primary-download>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+          <span>無料ダウンロード</span>
+        </a>
+        <a class="button secondary-button button-big" href="https://github.com/appdev/QingYu" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.89 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.95 0-1.09.39-1.99 1.03-2.69-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02a9.6 9.6 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.6 1.03 2.69 0 3.85-2.34 4.7-4.57 4.95.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2z"/></svg>
+          ソースコード
+        </a>
+      </div>
+      <p class="hero-meta">オープンソース・無料 · アカウント不要 · macOS / Windows / Linux / Android · バージョン <a href="https://github.com/appdev/QingYu/releases/latest" data-version data-release-notes target="_blank" rel="noopener">v0.2.6</a> · <a href="#download">すべてのプラットフォーム</a></p>
+      <div class="hero-shot reveal">
+        <div class="shot"><img src="/site/home-en.webp" width="1920" height="1200" alt="QingYu のライブラリ画面：サイドバーにフォルダとノート数が並び、各フォルダはタイトル・抜粋・画像付きのノートカードの束として表示される"><div class="lights" aria-hidden="true"><i></i><i></i><i></i></div></div>
+      </div>
+      <div class="stats reveal">
+        <div class="stat"><strong>5<small>ms</small></strong><span>100 万字のノートでの<br>入力 1 フレームあたり</span></div>
+        <div class="stat"><strong>18<small>MB</small></strong><span>macOS インストーラー<br>Electron も WebView も不使用</span></div>
+        <div class="stat"><strong>10</strong><span>表示言語<br>アラビア語は右から左に表示</span></div>
+        <div class="stat"><strong>MIT</strong><span>オープンソースライセンス<br>すべてのコードを GitHub で公開</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">なぜ QingYu なのか</p>
+        <h2>ノートアプリはどんどん重くなる。だから軽いものを作りました。</h2>
+        <p>AI があれば調べものは簡単です。書き残す価値があるのは、あなた自身の考えです。QingYu は開けばすぐ書き始められ、どれだけ書いても遅くならず、別のデバイスでも続きから書けて、すべてのノートがあなたのファイルとして残るノートアプリです。</p>
+      </div>
+      <div class="pillars">
+        <div class="pillar reveal">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></svg></div>
+          <h3>ネイティブで、本当に速い</h3>
+          <p>画面はすべて Rust と GPUI が GPU で描画しており、Web ページを包んだものではありません。100 万字のノートでも入力は 1 フレーム約 5 ms、スクロールはさらに軽快です。</p>
+        </div>
+        <div class="pillar reveal">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg></div>
+          <h3>ノートはファイル</h3>
+          <p>サイドバーのフォルダはディスク上のフォルダそのもので、ノートはタイトル名のファイルです。Markdown は .md、リッチドキュメントは .xml、ボードは .excalidraw。アプリを削除してもファイルは残ります。</p>
+        </div>
+        <div class="pillar reveal">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+          <h3>すべてのデバイスでエンドツーエンド暗号化</h3>
+          <p>アカウントがなくても全機能を使えます。スマートフォンで続きを書きたいときは QingYu Cloud か自分の S3 を有効に。ノートはデバイスを出る前に暗号化されるので、クラウドには暗号文しか保存されません。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="alt">
+    <div class="wrap">
+      <div class="feature reveal">
+        <div class="feature-text">
+          <p class="eyebrow">書く</p>
+          <h2>Markdown を打てば、その場で整う。<br>ほかの機能は / から</h2>
+          <p><kbd>#</kbd>、<kbd>-</kbd>、<kbd>[]</kbd>、<kbd>&gt;</kbd> を入力すれば書式が整います。リッチノートは Feishu（Lark）のドキュメント形式で保存されるため、Feishu、Web ページ、WPS、Excel から貼り付けても構造が崩れません。</p>
+          <ul class="checks">
+            <li><b>セル結合のできる表</b>、段組み、ハイライトブロック、ToDo、引用</li>
+            <li>LaTeX 数式、コードのハイライト、<b>Mermaid 図</b>、画像と添付ファイル</li>
+            <li>別のノートをメンションするとリンクになり、相手のノートにはバックリンクが表示される</li>
+            <li>集中モード、タイプライターモード、段落フォーカス、<b>Vim モード</b>、システムのスペルチェック</li>
+            <li>Markdown ファイルはその場で開いて保存。front matter はプロパティとして表示</li>
+          </ul>
+        </div>
+        <div class="feature-shot cutout">
+          <img src="/site/write.webp" width="1600" height="998" loading="lazy" alt="QingYu で開いた長いノート：銅版画風の挿絵、本文、見出し、中央に配置したネルンストの式">
+        </div>
+      </div>
+
+      <div class="feature flip reveal">
+        <div class="feature-text">
+          <p class="eyebrow">ボード</p>
+          <h2>言葉で足りないときは、<br>描いてしまおう</h2>
+          <p>ボードは Excalidraw から移植したホワイトボードです。図形、つながったままの矢印、ペン、テキスト、付箋、フレーム、画像。ノートに埋め込むことも、excalidraw.com でそのまま開ける .excalidraw ファイルとして保存することもできます。</p>
+          <ul class="checks">
+            <li>トラックパッドのピンチでズーム、<b>1 万個の図形でも滑らか</b></li>
+            <li>中国語・日本語・韓国語の手書き風フォントは、初めて使うときにダウンロード</li>
+            <li>レーザーポインター、スポイト、要素リンク、図形ライブラリ</li>
+          </ul>
+        </div>
+        <div class="feature-shot cutout">
+          <img src="/site/board.webp" width="1600" height="998" loading="lazy" alt="QingYu のボード：3 枚の地図とグラフが並び、手書きのラベル、付箋、矢印でつながり、下に写真が 2 枚ある">
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">整理する</p>
+        <h2>ページを積み上げるだけではなく</h2>
+        <p>ノートが増えれば、整理し、並べて読み、ほかの人と話し合うことになります。そのどれも QingYu の中で完結します。</p>
+      </div>
+      <div class="bento">
+        <article class="tile reveal">
+          <div class="demo"><img src="/site/db-en.webp" width="1120" height="630" loading="lazy" alt="QingYu で開いた読書リストのデータベース：書名、著者、状態、ジャンルの列と、色付きの単一選択・複数選択タグ"></div>
+          <div class="text">
+            <h3>データベース</h3>
+            <p>選択、日付、数値、数式、リレーション、ルックアップのフィールドに、絞り込み・並べ替え・グループ化できるビュー。ノート列の各セルは、開いて書き込める本物のノートです。</p>
+          </div>
+        </article>
+        <article class="tile reveal">
+          <div class="demo"><img src="/site/split-en.webp" width="1120" height="630" loading="lazy" alt="分割表示：左に表・段組み・コード・数式のノート、右に文章・リスト・ハイライトブロックのノート。それぞれのペインに独自のタブがある"></div>
+          <div class="text">
+            <h3>タブと分割表示<span class="tag">新着</span></h3>
+            <p><kbd>⌘T</kbd> で新しいタブ、<kbd>⇧⌘T</kbd> で閉じたタブを復元。タブやサイドバーのノートをペインの端までドラッグすると、左右または上下に分割できます。</p>
+          </div>
+        </article>
+        <article class="tile reveal">
+          <div class="demo"><img src="/site/cmt-en.webp" width="1120" height="630" loading="lazy" alt="ノート内のコメント：コメントの付いた語句に下線が引かれ、右側のコメント欄に Yu のコメントが表示されている"></div>
+          <div class="text">
+            <h3>コメント<span class="tag">新着</span></h3>
+            <p>選択範囲、ブロック、ページ全体にコメントでき、返信、リアクション、@メンション、解決もできます。コメントは本文の横の欄に並び、Markdown ファイルの中身は書いたまま変わりません。</p>
+          </div>
+        </article>
+        <article class="tile reveal">
+          <div class="demo"><img src="/site/tpl-en.webp" width="1120" height="630" loading="lazy" alt="フォルダページの新規メニューでテンプレートから作成を開いたところ：議事録、週報、読書メモのテンプレートとテンプレートフォルダを開く項目が並ぶ"></div>
+          <div class="text">
+            <h3>テンプレートとリマインダー</h3>
+            <p>よく書くページをテンプレートとして保存し、新規 › テンプレートから作成で使えます。本文にリマインダーを挿入すれば、期限にシステムが通知します。</p>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section id="sync" class="alt">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">同期とプライバシー</p>
+        <h2>アカウントがなくても、すべて使える</h2>
+        <p>初期設定では、ノートは選んだローカルフォルダにだけ保存されます。複数のデバイスで使いたくなったら、同期の方法を選んでください。</p>
+      </div>
+      <div class="sync">
+        <div class="sync-card reveal">
+          <span class="tag">かんたん</span>
+          <h3>QingYu Cloud</h3>
+          <p>QingYu アカウントでログインすれば有効になります。保存したノートはすぐにアップロードされ、ほかのデバイスにはリアルタイム接続ですぐ通知されます。アカウントとストレージは<a href="https://qynotes.com/account">アカウントセンター</a>で管理できます。</p>
+          <ul class="checks">
+            <li><b>QR コードでデバイスを追加</b>：パソコンの「デバイスを追加」で表示し、スマートフォンで読み取れば同じアカウントにログイン</li>
+            <li>ノート、画像、添付ファイルをまとめてチャンク単位で同期。少しの編集なら変わった部分だけを送信</li>
+            <li>2 台のデバイスで同じノートを変更しても両方の版を残し、黙って捨てることはありません</li>
+          </ul>
+        </div>
+        <div class="sync-card reveal">
+          <span class="tag">自前で</span>
+          <h3>カスタム S3</h3>
+          <p>AWS、Cloudflare R2、MinIO など、S3 互換のストレージならどれでも使えます。ノートは自分のバケットに直接保存され、QingYu Cloud を経由しません。</p>
+          <ul class="checks">
+            <li>QingYu Cloud と同じ暗号化と同期</li>
+            <li>別のデバイスで同じプレフィックスと鍵を入力すれば、そのデバイスも同期</li>
+            <li>データの置き場所と保存期間は、すべてあなた次第</li>
+          </ul>
+        </div>
+      </div>
+      <div class="flow reveal" aria-label="同期の暗号化のしくみ">
+        <span>デバイスで書く</span><i>→</i>
+        <span class="lock">保管庫のパスワードで暗号化（AES-256-GCM）</span><i>→</i>
+        <span>クラウドには暗号文だけ</span><i>→</i>
+        <span>別のデバイスで復号</span>
+      </div>
+      <div class="devices reveal">
+        <span><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#i-apple"/></svg>macOS</span>
+        <span><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#i-win"/></svg>Windows</span>
+        <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-linux"/></svg>Linux</span>
+        <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-android"/></svg>Android <small>ベータ</small></span>
+        <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/></svg>iPhone / iPad <small>開発中</small></span>
+      </div>
+      <p class="note reveal">ノート、画像、添付ファイルはすべて暗号化され、鍵はあなたのデバイスにだけ残ります。<b>リカバリーキー</b>を書き出して大切に保管してください。鍵をなくし、ロック解除済みのデバイスも残っていない場合、クラウド上のデータは誰にも復号できません。</p>
+      <p class="note reveal">クラウド同期を使いたくない場合は、ノートのフォルダを <b>iCloud Drive、Dropbox、Git リポジトリ</b>に置いて、そちらで同期することもできます。</p>
+    </div>
+  </section>
+
+  <section id="share">
+    <div class="wrap">
+      <div class="feature reveal">
+        <div class="feature-text">
+          <p class="eyebrow">共有</p>
+          <h2>書き終えたら、<br>リンクを送ろう</h2>
+          <p>ノートを Web ページとして公開すれば、誰でも何もインストールせずに読めます。テーマとフォントはそのまま、読む人はライトとダークを切り替えられます。</p>
+          <ul class="checks">
+            <li>公開後は<b>保存するたびにページも更新</b>。取り消せばリンクは無効に</li>
+            <li>署名を公開したり、読んだ人が自分の QingYu に<b>取り込める</b>ようにしたりできます</li>
+            <li>チャット用には、丘、海辺、夕暮れ、果樹園、紙、墨の背景で画像にすることも</li>
+          </ul>
+        </div>
+        <div class="feature-shot panel-shot"><img src="/site/pic-en.webp" width="692" height="928" loading="lazy" alt="共有パネルの画像タブ：丘の背景にノートを画像としてレイアウトし、背景、ライト／ダーク、コピー・保存・共有ボタンがある"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="alt">
+    <div class="wrap">
+      <div class="agent reveal">
+        <div class="feature-text">
+          <p class="eyebrow">AI と使う</p>
+          <h2>エージェントにノートを読ませ、編集させる。<br>間違えたら元に戻せる</h2>
+          <p>QingYu にはコマンドラインツール <code>qingyu</code> が付属しています。Claude Code や Codex などの AI エージェントは、あなたと同じ編集エンジンを通してライブラリを検索し、読み、編集します。</p>
+          <ul class="checks">
+            <li>アウトラインで変更箇所を探し、<b>あなたが直前に編集した内容は上書きしません</b></li>
+            <li>開いているノートにはエージェントの編集がその場で反映され、保存のたびに版が残ります</li>
+            <li>設定 › エージェントで 1 行をコピーして貼り付ければ、残りはエージェントがインストールします</li>
+          </ul>
+        </div>
+        <div class="terminal" aria-label="コマンドラインの例">
+          <div class="top"><i></i><i></i><i></i></div>
+<pre><span class="p">$</span> qingyu ls QingYu/Documents
+<span class="o">QingYu/Documents/Images, files and covers.xml  [doc] 2026-12-15 17:45
+QingYu/Documents/Tables, columns, code and equations.xml  [doc] 2026-12-15 17:46
+QingYu/Documents/Writing： text, lists and callouts.xml  [doc] 2026-12-15 17:47</span>
+<span class="p">$</span> qingyu outline 'QingYu/Documents/Writing： text, lists and callouts'
+<span class="o">QingYu/Documents/Writing： text, lists and callouts.xml  [doc] rev 3d3dab9a4c7b  169 blocks, 10.8k chars
+#2~izwi      # Headings give your writing structure  (1.3k)
+#4~7ann        ## Heading levels  (583)
+#6~ukka          ### A section within a chapter  (545)
+#12~5rxb       ## Numbered headings  (295)</span>
+<span class="p">$</span> qingyu search shortcut
+<span class="o">7 documents match</span></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">細部</p>
+        <h2>細部の積み重ね</h2>
+      </div>
+      <div class="grid">
+        <div class="cell reveal">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>
+          <h3>バージョン履歴</h3>
+          <p>保存するたびにスナップショットを保存。開けば変更箇所がその場でわかり、ワンクリックで復元でき、名前も付けられます。</p>
+        </div>
+        <div class="cell reveal">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <h3>検索</h3>
+          <p><kbd>⌘J</kbd> ですべてのタイトルと本文を検索（中国語のピンインにも対応）。検索と置換は正規表現も使えます。</p>
+        </div>
+        <div class="cell reveal">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          <h3>クイックメモ</h3>
+          <p>macOS では <kbd>⌥ Space</kbd> で、どのアプリの上にも小さなメモ窓が開きます。書き留めたら、すぐ作業に戻れます。</p>
+        </div>
+        <div class="cell reveal">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2z"/><path d="M9 13h6M12 10l3 3-3 3"/></svg>
+          <h3>ノートを持ち込む</h3>
+          <p>Obsidian、Logseq、SiYuan、Typora、iA Writer から、元のファイルに触れずに取り込めます。<code>[[wikilinks]]</code> もそのまま使えます。</p>
+        </div>
+        <div class="cell reveal">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/></svg>
+          <h3>外観</h3>
+          <p>Craft、Feishu、Notion、Obsidian 風のスタイルに、それぞれダークモード付き。CSS で自分のスタイルも作れます。</p>
+        </div>
+        <div class="cell reveal">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg>
+          <h3>ゴミ箱</h3>
+          <p>削除したノートは指定した日数だけゴミ箱に残ります。使われていない画像もまとめて片付けられます。</p>
+        </div>
+        <div class="cell reveal">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+          <h3>書き出しと印刷</h3>
+          <p>Markdown や PDF への書き出し、印刷、Markdown としてのコピーに対応。</p>
+        </div>
+        <div class="cell reveal">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/></svg>
+          <h3>10 言語</h3>
+          <p>English、简体中文、繁體中文、日本語、한국어、Español、Français、Tiếng Việt、Türkçe、العربية。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="download" class="alt">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">ダウンロード</p>
+        <h2>デバイスを選んで、書き始めよう</h2>
+        <p>バージョン <span data-version>v0.2.6</span>、<span data-release-date>2026 年 12 月 19 日</span>公開。以降のバージョンはアプリ内でダウンロードされ、署名を確認してからインストールされます。</p>
+      </div>
+      <div class="brew reveal">
+        <svg class="os" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#i-apple"/></svg>
+        <div class="brew-text">
+          <h3>Mac では Homebrew でのインストールがおすすめ</h3>
+          <p>コマンド 1 行で完了します。初回起動時にブロックされず、<code>qingyu</code> コマンドも PATH に追加されます。更新は <code>brew upgrade --cask qingyu</code> か、アプリ内の自動アップデートで。</p>
+        </div>
+        <div class="cmd"><code>brew install --cask appdev/tap/qingyu</code><button type="button" class="copy" data-copy="brew install --cask appdev/tap/qingyu" data-done="コピーしました">コピー</button></div>
+      </div>
+      <div class="downloads">
+        <div class="dl reveal" data-os="mac">
+          <svg class="os" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#i-apple"/></svg>
+          <h3>macOS</h3>
+          <p class="req">macOS 13 以降 · Apple シリコンと Intel</p>
+          <div class="links">
+            <a class="button primary-button button-regular" data-asset="mac-arm" href="https://github.com/appdev/QingYu/releases/download/v0.2.6/QingYu-0.2.6-macos-arm64.dmg">Apple シリコン用 DMG</a>
+            <a class="button secondary-button button-regular" data-asset="mac-x64" href="https://github.com/appdev/QingYu/releases/download/v0.2.6/QingYu-0.2.6-macos-x86_64.dmg">Intel 用 DMG</a>
+          </div>
+          <p class="mirror">DMG はまだ Apple の公証を受けていません。初回起動がブロックされたら、ターミナルで一度だけ実行してください：</p>
+          <div class="cmd small"><code>xattr -dr com.apple.quarantine /Applications/Quiet.app</code><button type="button" class="copy" data-copy="xattr -dr com.apple.quarantine /Applications/Quiet.app" data-done="コピーしました">コピー</button></div>
+          <p class="mirror">中国国内向けミラー： <a data-mirror="mac-arm" href="https://ghfast.top/https://github.com/appdev/QingYu/releases/download/v0.2.6/QingYu-0.2.6-macos-arm64.dmg">Apple シリコン</a> · <a data-mirror="mac-x64" href="https://ghfast.top/https://github.com/appdev/QingYu/releases/download/v0.2.6/QingYu-0.2.6-macos-x86_64.dmg">Intel</a></p>
+        </div>
+        <div class="dl reveal" data-os="win">
+          <svg class="os" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#i-win"/></svg>
+          <h3>Windows</h3>
+          <p class="req">Windows 10 1809 以降 · x64</p>
+          <div class="links">
+            <a class="button primary-button button-regular" data-asset="win" href="https://github.com/appdev/QingYu/releases/download/v0.2.6/QingYu-0.2.6-windows-x64-setup.exe">インストーラーをダウンロード</a>
+          </div>
+          <p class="mirror">現在のユーザーにインストールされ、アンインストールしてもノートは残ります</p>
+          <p class="mirror">中国国内向けミラー：<a data-mirror="win" href="https://ghfast.top/https://github.com/appdev/QingYu/releases/download/v0.2.6/QingYu-0.2.6-windows-x64-setup.exe">インストーラー</a></p>
+        </div>
+        <div class="dl reveal" data-os="linux">
+          <svg class="os" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-linux"/></svg>
+          <h3>Linux <small>試験版</small></h3>
+          <p class="req">x86_64 · glibc 2.35 以降（Ubuntu 22.04+）</p>
+          <div class="links">
+            <a class="button primary-button button-regular" data-asset="linux-appimage" href="https://github.com/appdev/QingYu/releases/download/v0.2.6/QingYu-0.2.6-x86_64.AppImage">AppImage</a>
+          </div>
+          <p class="mirror"><code>chmod +x</code> してから実行</p>
+          <p class="mirror">中国国内向けミラー：<a data-mirror="linux-appimage" href="https://ghfast.top/https://github.com/appdev/QingYu/releases/download/v0.2.6/QingYu-0.2.6-x86_64.AppImage">AppImage</a></p>
+        </div>
+        <div class="dl reveal" data-os="android">
+          <svg class="os" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-android"/></svg>
+          <h3>Android <small>ベータ</small></h3>
+          <p class="req">Android 10 以降 · arm64</p>
+          <div class="links">
+            <a class="button primary-button button-regular" data-asset="android" href="https://github.com/appdev/QingYu/releases/download/v0.2.6/QingYu-0.2.6-android-arm64.apk">APK をダウンロード</a>
+          </div>
+          <p class="mirror">同じ QingYu アカウントでログインすると同期されます</p>
+          <p class="mirror">中国国内向けミラー：<a data-mirror="android" href="https://ghfast.top/https://github.com/appdev/QingYu/releases/download/v0.2.6/QingYu-0.2.6-android-arm64.apk">APK</a></p>
+        </div>
+      </div>
+      <p class="release reveal">iPhone と iPad 版は開発中です。過去のリリースと SHA-256 チェックサムは <a href="https://github.com/appdev/QingYu/releases" target="_blank" rel="noopener">GitHub Releases</a> にあります。</p>
+    </div>
+  </section>
+
+  <section id="faq">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow">よくある質問</p>
+        <h2>よくある質問</h2>
+      </div>
+      <div class="faq reveal">
+        <details>
+          <summary>QingYu は有料ですか？</summary>
+          <p>アプリは無料で、MIT ライセンスのオープンソースです。書く機能はすべてアカウントなしで使えます。QingYu Cloud は任意の同期サービスで、登録から 90 日間は 500 MB を無料で使え、その後は年単位のストレージプランを購入できます。詳しくは<a href="/ja/pricing/">料金ページ</a>をご覧ください。自分の S3 やクラウドドライブで同期する場合は費用はかかりません。</p>
+        </details>
+        <details>
+          <summary>ノートはどこに保存されますか？</summary>
+          <p>あなたが選んだローカルフォルダです。初回起動時は「書類」の中のフォルダになります。フォルダはディスク上のディレクトリで、ノートはタイトル名のファイルです。Markdown は .md、リッチドキュメントは .xml（Feishu 形式）、ボードは .excalidraw で、画像と添付ファイルはその隣に置かれます。</p>
+        </details>
+        <details>
+          <summary>以前の QingYu を使っていました。ノートは引き継げますか？</summary>
+          <p>はい。以前のバージョンは普通の .md ファイルで保存していました。新しいアプリにそのフォルダを追加すれば、変換なしでそのまま開いて編集できます。</p>
+        </details>
+        <details>
+          <summary>保管庫のパスワードを忘れたら？</summary>
+          <p>パスワードから作られる鍵はあなたのデバイスにしかないため、サーバーでは復元できません。ロック解除済みのデバイスで変更するか、書き出したリカバリーキーでロックを解除してください。どちらもない場合、クラウド上の暗号化データは開けませんが、各デバイスのノートファイルはそのまま残ります。</p>
+        </details>
+        <details>
+          <summary>どの Markdown に対応していますか？</summary>
+          <p>GitHub 形式の表、タスクリスト、取り消し線に加え、脚注、参照リンク、LaTeX 数式、Mermaid 図、front matter に対応しています。QingYu はファイルを書いたとおりの形で保存し直すので、ほかの Markdown ツールでも同じように読めます。</p>
+        </details>
+        <details>
+          <summary>Windows や macOS でアプリが開けません</summary>
+          <p>Windows でインストーラーを初めて実行したときに SmartScreen が表示されたら、「詳細情報」→「実行」を選んでください。Mac では Homebrew でインストールすればこの問題は起きません。DMG はまだ Apple の公証を受けていないため、「開けません」や「壊れています」と表示された場合は、ターミナルで <code>xattr -dr com.apple.quarantine /Applications/Quiet.app</code> を一度実行してから開き直してください。アプリ内でアップデートした版では不要です。</p>
+        </details>
+        <details>
+          <summary>iPhone や iPad 版はありますか？</summary>
+          <p>現在開発中で、App Store で公開したらここでお知らせします。Android のベータ版は今すぐ使え、同じ QingYu アカウントでパソコンと同期できます。</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section class="cta alt">
+    <div class="wrap reveal">
+      <img src="/site/icon.webp" alt="" width="88" height="88">
+      <h2>ノートを開いて、書き始めよう</h2>
+      <p>無料でオープンソース、アカウント不要。あなたの考えは、あなたのもの。</p>
+      <a class="button primary-button button-big" href="#download">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+        QingYu をダウンロード
+      </a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="about">
+      <a class="brand" href="/ja/"><img src="/site/icon.webp" alt="">QingYu</a>
+      <p>速くて静かなローカルのノートアプリ。ノートはディスク上のファイルのまま、必要なときだけエンドツーエンド暗号化で同期します。</p>
+    </div>
+    <div>
+      <h4>製品</h4>
+      <ul>
+        <li><a href="#features">機能</a></li>
+        <li><a href="#download">ダウンロード</a></li>
+        <li><a href="/ja/pricing/">料金</a></li>
+        <li><a href="https://github.com/appdev/QingYu/releases" target="_blank" rel="noopener">更新履歴</a></li>
+        <li><a href="https://github.com/appdev/QingYu" target="_blank" rel="noopener">GitHub のソースコード</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>アカウント</h4>
+      <ul>
+        <li><a href="https://qynotes.com/login">ログイン</a></li>
+        <li><a href="https://qynotes.com/account">アカウントセンター</a></li>
+        <li><a href="https://qynotes.com/tickets">サポート</a></li>
+        <li><a href="https://github.com/appdev/QingYu/issues" target="_blank" rel="noopener">問題を報告</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>規約</h4>
+      <ul>
+        <li><a href="/ja/terms/">利用規約</a></li>
+        <li><a href="/ja/privacy/">プライバシーポリシー</a></li>
+        <li><a href="https://github.com/appdev/QingYu/blob/main/LICENSE" target="_blank" rel="noopener">MIT ライセンス</a></li>
+      </ul>
+    </div>
+  </div>
+</footer>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-apple" viewBox="0 0 24 24"><path d="M16.37 12.6c-.02-2.3 1.88-3.4 1.97-3.46-1.07-1.57-2.74-1.78-3.33-1.8-1.42-.14-2.77.83-3.49.83-.72 0-1.83-.81-3.01-.79-1.55.02-2.98.9-3.78 2.29-1.61 2.8-.41 6.94 1.16 9.21.77 1.11 1.68 2.36 2.88 2.31 1.16-.05 1.6-.75 3-.75s1.79.75 3.01.72c1.25-.02 2.04-1.13 2.8-2.25.88-1.29 1.24-2.54 1.26-2.6-.03-.01-2.42-.93-2.45-3.68zM14.1 5.86c.64-.78 1.07-1.85.95-2.92-.92.04-2.03.61-2.69 1.38-.59.68-1.1 1.77-.96 2.82 1.02.08 2.07-.52 2.7-1.28z"/></symbol>
+  <symbol id="i-win" viewBox="0 0 24 24"><path d="M3 5.1 10.4 4v7.2H3zM11.4 3.9 21 2.5v8.7h-9.6zM3 12.2h7.4v7.2L3 18.4zM11.4 12.2H21v8.7l-9.6-1.4z"/></symbol>
+  <symbol id="i-linux" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3M12 15h6"/></symbol>
+  <symbol id="i-android" viewBox="0 0 24 24"><path d="M4 18v-3a8 8 0 0 1 16 0v3z"/><path d="M7.5 8.5 5.5 5M16.5 8.5l2-3.5"/><circle cx="9" cy="13.5" r=".6" fill="currentColor"/><circle cx="15" cy="13.5" r=".6" fill="currentColor"/></symbol>
+</svg>
+
+<script src="/site/site.js?v=20261220" defer></script>
+</body>
+</html>
