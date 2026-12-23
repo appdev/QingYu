@@ -21,7 +21,7 @@
 //! does the same once: download quietly, then the pill.
 //!
 //! The manifest itself is not signed, so what it may say is narrowed (#41): the
-//! package must come from download.qynotes.com/qingyu over HTTPS, and
+//! package must be fetched over HTTPS (redirects stay on HTTPS too), and
 //! its signature's trusted comment must name that package, version and all.
 //!
 //! 强制更新 (docs/UPDATES.md): `latest/policy.json`, signed with the same key,
@@ -57,8 +57,7 @@ const BASE: &str = "https://download.qynotes.com/qingyu/latest";
 /// installer, and the window in front to say things in (none with every window closed).
 pub struct Host { pub quit: fn(&mut App), pub main_window: fn(&App) -> Option<AnyWindowHandle> }
 pub static HOST: std::sync::OnceLock<Host> = std::sync::OnceLock::new();
-/// Where every package lives (`v<version>/<name>`); a manifest naming any
-/// other host is refused.
+/// Default package base (`v<version>/<name>`) used for rollbacks.
 const PACKAGES: &str = "https://download.qynotes.com/qingyu/";
 const KEY: &str = match option_env!("QUIET_MD_UPDATE_PUBKEY") { Some(k) => k, None => include_str!("../packaging/update-key.pub") };
 
@@ -680,7 +679,8 @@ fn validate(m: &Manifest, platform: &str, testing: bool) -> Result<(), String> {
     let name = m.package_name(platform);
     let bad = |what: &str| Err(format!("{}: {what}", crate::l10n::tr("更新信息无效", "Invalid update information")));
     if m.version.split('.').any(|p| p.parse::<u64>().is_err()) { return bad("version") }
-    if !(m.url.starts_with(PACKAGES) || testing) || !m.url.ends_with(&format!("/{name}")) { return bad("url") }
+    let https = m.url.strip_prefix("https://").is_some_and(|rest| rest.find('/').is_some_and(|i| i > 0));
+    if !(https || testing) || !m.url.ends_with(&format!("/{name}")) { return bad("url") }
     if m.size == 0 || m.size > 1 << 30 { return bad("size") }
     match minisign_verify::Signature::decode(&m.signature) { Ok(sig) if sig.trusted_comment() == name => Ok(()), _ => bad("signature") }
 }
@@ -916,7 +916,7 @@ fn curl_to(args: &[&str], stdout: &dyn Fn() -> Result<Stdio, String>) -> Result<
     let testing = override_url().is_some() || cfg!(test);
     let proxy = curl_proxy();
     let run = |p: Option<&CurlProxy>| -> Result<std::process::Output, String> {
-        curl_via(testing, p).args(["--max-redirs", "0"]).args(args).stdin(Stdio::null()).stdout(stdout()?).stderr(Stdio::piped()).output().map_err(|e| format!("curl: {e}"))
+        curl_via(testing, p).args(["--max-redirs", "10"]).args(args).stdin(Stdio::null()).stdout(stdout()?).stderr(Stdio::piped()).output().map_err(|e| format!("curl: {e}"))
     };
     let mut out = run(proxy.as_ref())?;
     if matches!(out.status.code(), Some(5 | 7 | 97)) && proxy.as_ref().is_some_and(|p| p.direct) { out = run(None)? }
@@ -1489,6 +1489,29 @@ FuE4L1zQnqL1nA/5xffpEtZyK2ca882Q1joA5X11poZ1xezdAlEMfn/36MJc5C60clQFec4vQf66MoxP
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn downloads_follow_redirects() {
+        use std::io::{BufRead, Write};
+        let key = minisign_verify::PublicKey::from_base64(TEST_KEY).unwrap();
+        let name = "quiet-md-0.2.0-macos-arm64.zip";
+        let dir = temp();
+        let part = dir.join(format!("{name}.part"));
+        let (target_url, target_seen) = serve(vec![b"quiet.md"]);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let redir_url = format!("http://{}/v0.2.0/{name}", listener.local_addr().unwrap());
+        let redir_seen = std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let mut reader = std::io::BufReader::new(conn.try_clone().unwrap());
+            loop { let mut line = String::new(); if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" { break } }
+            write!(conn, "HTTP/1.1 302 Found\r\nLocation: {target_url}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        });
+        assert_eq!(download_verified(&manifest("0.2.0", &redir_url, name), name, &key, &part), Ok(()));
+        assert_eq!(std::fs::read(&part).unwrap(), b"quiet.md");
+        redir_seen.join().unwrap();
+        assert_eq!(target_seen.join().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn temp() -> fdl_core::vfs::TestDir {
         let dir = fdl_core::vfs::TestDir::new("quiet-update-test");
         std::fs::create_dir_all(&dir).unwrap();
@@ -1614,10 +1637,14 @@ FuE4L1zQnqL1nA/5xffpEtZyK2ca882Q1joA5X11poZ1xezdAlEMfn/36MJc5C60clQFec4vQf66MoxP
         let http = manifest("0.2.0", "http://download.qynotes.com/qingyu/v0.2.0/quiet-md-0.2.0-macos-arm64.zip", "quiet-md-0.2.0-macos-arm64.zip");
         assert!(validate(&http, "macos-arm64", false).is_err());
         assert_eq!(validate(&http, "macos-arm64", true), Ok(()));
-        // A genuine signature does not make another host acceptable.
-        for url in ["https://download.quiet.md/v0.2.0/quiet-md-0.2.0-macos-arm64.zip",
-            "https://download.qynotes.com/quiet-md/v0.2.0/quiet-md-0.2.0-macos-arm64.zip",
-            "https://download.qynotes.com.evil.example/qingyu/quiet-md-0.2.0-macos-arm64.zip", "https://download.qynotes.com/not-qingyu/quiet-md-0.2.0-macos-arm64.zip"] {
+        // Other HTTPS hosts (mirrors, GitHub Releases) are accepted once the name and signature match;
+        // non-HTTPS schemes and empty hosts are still refused.
+        for url in ["https://github.com/appdev/QingYu/releases/download/v0.2.0/quiet-md-0.2.0-macos-arm64.zip",
+            "https://download.quiet.md/v0.2.0/quiet-md-0.2.0-macos-arm64.zip",
+            "https://cdn.example.com/qingyu/v0.2.0/quiet-md-0.2.0-macos-arm64.zip"] {
+            assert_eq!(validate(&manifest("0.2.0", url, "quiet-md-0.2.0-macos-arm64.zip"), "macos-arm64", false), Ok(()), "{url}");
+        }
+        for url in ["https:///quiet-md-0.2.0-macos-arm64.zip", "file:///tmp/quiet-md-0.2.0-macos-arm64.zip"] {
             assert!(validate(&manifest("0.2.0", url, "quiet-md-0.2.0-macos-arm64.zip"), "macos-arm64", false).is_err(), "{url}");
         }
         let windows = manifest("0.2.0", "https://download.qynotes.com/qingyu/v0.2.0/quiet-md-0.2.0-windows-x64-setup.exe", "quiet-md-0.2.0-windows-x64-setup.exe");
