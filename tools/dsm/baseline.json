@@ -1,6 +1,6 @@
 {
- "violations": 15,
- "largest_cycle_app": 57,
+ "violations": 14,
+ "largest_cycle_app": 59,
  "largest_cycle_core": 8,
  "shell_used_by": 10,
  "workspace_outside_shell": 4,
@@ -22,7 +22,6 @@
   "app/tree → app/app",
   "app/web_state → app/web",
   "core/markdown → core/store",
-  "core/store → core/git_history",
-  "core/table → core/store"
+  "core/store → core/git_history"
  ]
 }
