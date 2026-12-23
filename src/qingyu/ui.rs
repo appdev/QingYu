@@ -51,6 +51,12 @@ fn can_redeem() -> bool {
     { true }
 }
 
+pub(super) fn field(id: &'static str, label: &'static str, input: &Entity<TextField>, window: &Window, cx: &App) -> Div {
+    div().flex().flex_col().gap(px(crate::design::geo().label_gap))
+        .child(crate::design::Label::new(label))
+        .child(crate::design::Field::new(id).focused(input.read(cx).is_focused(window)).child(div().flex_1().min_w_0().child(input.clone())))
+}
+
 impl Workspace {
     /// 绑定了轻羽云的顶层文件夹 `top` 旁的小标记，和 Quiet 云同步的标记一个样子：同步中转一个 12pt
     /// 的细圈，出错时一个琥珀色圆点（点它打开「设置 › 同步」），平时什么都不显示。`slot` 是点击区边长。
@@ -1453,8 +1459,8 @@ impl Workspace {
                             }))
                             .child(
                                 crate::design::FieldGroup::new().nested()
-                                    .child(super::account::field("qy-email-field", tr("注册邮箱", "Email"), email, window, cx))
-                                    .child(super::account::field("qy-pass-field", tr("登录密码", "Password"), password, window, cx))
+                                    .child(field("qy-email-field", tr("注册邮箱", "Email"), email, window, cx))
+                                    .child(field("qy-pass-field", tr("登录密码", "Password"), password, window, cx))
                                     .children(error.clone().map(Notice::new)),
                             )
                             .footer(

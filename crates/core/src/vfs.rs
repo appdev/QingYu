@@ -410,7 +410,7 @@ pub fn lazy(path: &Path) -> bool {
 pub fn unjournaled<R>(f: impl FnOnce() -> R) -> R { f() }
 
 #[cfg(target_family = "wasm")]
-pub use mem::{add_lazy, finish_lazy, set_fetcher, lazy_under, lazy_url, journal, take_journal, unjournaled, set_loader, set_head_loader, seed_backed, evict};
+pub use mem::{add_lazy, retarget_lazy, finish_lazy, set_fetcher, lazy_under, lazy_url, journal, take_journal, unjournaled, set_loader, set_head_loader, seed_backed, evict};
 
 #[cfg(target_family = "wasm")]
 pub fn mirrored() -> bool { false }
@@ -530,6 +530,11 @@ mod mem {
 
     /// `path` will be fetched from `url` on first use, by the fetcher.
     pub fn add_lazy(path: &Path, url: String) { LAZY.lock().unwrap().insert(norm(path), Lazy::Remote(url)); }
+    /// Updates `path`'s lazy URL only if it is still waiting (`Remote`) at `from_url` (never clobbers an in-flight `Loading` fetch).
+    pub fn retarget_lazy(path: &Path, from_url: &str, to_url: String) {
+        if let Some(slot @ Lazy::Remote(_)) = LAZY.lock().unwrap().get_mut(&norm(path))
+            && matches!(slot, Lazy::Remote(u) if u == from_url) { *slot = Lazy::Remote(to_url); }
+    }
     static SIZES: LazyLock<Mutex<BTreeMap<PathBuf, (f32, f32)>>> = LazyLock::new(Default::default);
     /// `add_lazy`, with the picture's pixel size known beforehand (`lazy_size`).
     pub fn add_lazy_sized(path: &Path, url: String, size: Option<(f32, f32)>) {

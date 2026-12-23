@@ -42,9 +42,21 @@ export QUIET_WEB_LIBRARY=/absolute/path/to/notes
 target/release/quiet_web_server
 ```
 
-Open `http://127.0.0.1:8787/` with the username `quiet` and that password. Put a HTTPS reverse proxy in front when accessing it remotely. `QUIET_WEB_LISTEN` overrides the listen address. The notes directory must exist and must be separate from the Web assets. Run one server process per library.
+Open `http://127.0.0.1:8787/` and sign in on `/login` with `QUIET_WEB_PASSWORD` (HTTP Basic Auth with username `quiet` also remains supported for scripts). Put an HTTPS reverse proxy in front when accessing it remotely (`X-Forwarded-Proto: https` enables the `Secure` cookie attribute). `QUIET_WEB_LISTEN` overrides the listen address. The notes directory must exist and must be separate from the Web assets. Run one server process per library.
 
-The server saves Markdown, DocxXML, whiteboards, attachments and native SQLite files in that directory. A save is confirmed after the server commits it. A browser can retry a pending save from IndexedDB. The server rejects a save against an outdated library revision. Pending edits can be downloaded as JSON if the server copy changed. Reload to read the current server copy.
+### Docker deployment
+
+```sh
+export QUIET_WEB_PASSWORD="your-strong-password-at-least-12-chars"
+mkdir -p ./notes
+# On Linux/NAS hosts where your UID is not 1000, either chown ./notes or set `user:` in docker-compose.yml:
+# chown -R 1000:1000 ./notes
+docker compose up -d --build
+```
+
+The image bundles both `quiet_web_server` and the pre-compressed self-hosted WASM assets, exposes port `8787`, and includes a `/healthz` healthcheck.
+
+The server saves Markdown, DocxXML, whiteboards, attachments and native SQLite files in that directory. Images and binary attachments (under `.assets/`, `.attachments/`, or media/archive extensions) are loaded on demand via `/api/library/file` instead of being inlined in the initial library snapshot. A save is confirmed after the server commits it. A browser can retry a pending save from IndexedDB. The server rejects a save against an outdated library revision. Pending edits can be downloaded as JSON if the server copy changed. Reload to read the current server copy.
 
 In **Settings → Sync**, sign in to QingYu with the account password or a device code, unlock the vault, and bind this server's library. The settings use the same QingYu cards and dialogs as the desktop app. The Rust server syncs the whole library with QingYu in the background: notes, Quiet documents, boards, data tables, attachments and the library metadata in `.quiet`. Use **Sync now** to run it immediately. When the server library changes, the editor offers to reload. Signing out or unbinding leaves the local files intact. The server keeps the session and unlocked vault key in its private `.qingyu-server/qingyu-session.json` file. Use HTTPS for remote access and protect backups that include that file.
 

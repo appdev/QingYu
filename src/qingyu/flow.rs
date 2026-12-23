@@ -2,7 +2,7 @@
 //! 名字，顶栏的返回退回上一步。手机首次打开的欢迎页也用同一套表单。桌面端仍走弹窗（`ui.rs`）。
 
 use super::QingYu;
-use super::account::field;
+use super::ui::field;
 use super::ui::{QingYuDialog, qy_unlock_error};
 use crate::app::Workspace;
 use crate::design::{Button, FieldGroup, Notice, Spinner, color, icon};

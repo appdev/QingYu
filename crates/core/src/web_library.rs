@@ -4,6 +4,7 @@ use crate::remote::qingyu::model::{Profile, Subscription, SyncReport, Usage};
 use serde::{Deserialize, Serialize};
 
 pub const SNAPSHOT: &str = "/api/library";
+pub const FILE: &str = "/api/library/file";
 pub const QINGYU: &str = "/api/qingyu";
 pub const WRITE_HEADER: &str = "x-qingyu-write";
 
@@ -89,7 +90,22 @@ pub struct Change {
 pub enum Contents {
     Directory,
     File(String),
+    Lazy,
+    Copy(String),
     Delete,
+}
+
+/// Assets and binary attachments stay on the server until shown in the browser.
+pub fn is_lazy(path: &str) -> bool {
+    if path.starts_with(".quiet/") { return false }
+    if path.split('/').any(|part| matches!(part, ".assets" | ".attachments")) { return true }
+    let Some(ext) = path.rsplit('.').next().filter(|_| path.contains('.')) else { return false };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "avif" | "bmp" | "ico" | "heic"
+            | "mp4" | "mov" | "webm" | "mp3" | "wav" | "ogg" | "m4a"
+            | "pdf" | "zip" | "tar" | "gz"
+    )
 }
 
 pub fn visible(path: &str) -> bool {

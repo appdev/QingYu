@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use axum::{http::StatusCode, response::{IntoResponse, Response}};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use fdl_core::web_library::{Change, Contents, Save, Saved, Snapshot, visible};
+use fdl_core::web_library::{Change, Contents, Save, Saved, Snapshot, is_lazy, visible};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -18,6 +18,7 @@ const INTERNAL: &str = ".qingyu-server";
 pub enum Error {
     Forbidden,
     Invalid,
+    NotFound,
     Conflict,
     Disk(anyhow::Error),
 }
@@ -30,6 +31,7 @@ impl IntoResponse for Error {
         let (code, message) = match self {
             Self::Forbidden => (StatusCode::FORBIDDEN, "access denied"),
             Self::Invalid => (StatusCode::BAD_REQUEST, "invalid library change"),
+            Self::NotFound => (StatusCode::NOT_FOUND, "file not found"),
             Self::Conflict => (StatusCode::CONFLICT, "the server library has changed"),
             Self::Disk(error) => {
                 eprintln!("QingYu library: {error:#}");
@@ -112,11 +114,24 @@ impl Library {
         let revision = revision(&entries);
         let files = entries.into_iter().map(|(path, meta)| {
             let value = if meta.is_dir() { Contents::Directory }
+                else if is_lazy(&path) { Contents::Lazy }
                 else { Contents::File(STANDARD.encode(fs::read(self.checked(&path)?)?)) };
             Ok(Change { path, value })
         }).collect::<Result<Vec<_>>>()?;
         if revision != self.revision()? { return Err(Error::Conflict) }
         Ok(Snapshot { revision, files })
+    }
+
+    pub fn read_file(&mut self, rel: &str) -> Result<Vec<u8>, Error> {
+        self.recover()?;
+        if !visible(rel) { return Err(Error::Invalid) }
+        let path = self.checked(rel).map_err(|_| Error::Invalid)?;
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => Ok(fs::read(path)?),
+            Ok(_) => Err(Error::Invalid),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Err(Error::NotFound),
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub fn revision(&self) -> Result<String> { Ok(revision(&self.entries()?)) }
@@ -151,6 +166,14 @@ impl Library {
                         // Windows needs a writable handle to flush the staged file.
                         let mut staged = File::create_new(stage.join(number.to_string()))?;
                         staged.write_all(&data)?;
+                        staged.sync_all()?;
+                        tx.files.insert(path, number);
+                    }
+                    Contents::Copy(source) if visible(&source) && entries.get(&source).is_some_and(|m| m.is_file()) && entries.get(&path).is_none_or(|m| m.is_file()) => {
+                        let src_path = self.checked(&source).map_err(|_| Error::Invalid)?;
+                        let mut input = File::open(src_path)?;
+                        let mut staged = File::create_new(stage.join(number.to_string()))?;
+                        io::copy(&mut input, &mut staged)?;
                         staged.sync_all()?;
                         tx.files.insert(path, number);
                     }
@@ -380,5 +403,30 @@ mod tests {
             assert!(result.is_err());
             assert!(!outside.path().join("evil.md").exists());
         }
+    }
+
+    #[test]
+    fn lazy_assets_are_omitted_from_snapshot_and_copied_on_rename() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let mut lib = Library::open(root).unwrap();
+        let rev0 = lib.snapshot().unwrap().revision;
+        let saved = lib.save(Save { id: FIRST.into(), revision: rev0, changes: vec![
+            body("notes/page.md", b"# Hello"),
+            body("notes/.assets/photo.png", b"PNGDATA"),
+        ] }).unwrap();
+        let snap = lib.snapshot().unwrap();
+        assert!(snap.files.iter().any(|c| c.path == "notes/page.md" && matches!(c.value, Contents::File(_))));
+        assert!(snap.files.iter().any(|c| c.path == "notes/.assets/photo.png" && matches!(c.value, Contents::Lazy)));
+        assert_eq!(lib.read_file("notes/.assets/photo.png").unwrap(), b"PNGDATA");
+        assert!(matches!(lib.read_file("../escape"), Err(Error::Invalid)));
+        assert!(matches!(lib.read_file("notes/.assets/missing.png"), Err(Error::NotFound)));
+        lib.save(Save { id: SECOND.into(), revision: saved.revision, changes: vec![
+            body("moved/page.md", b"# Hello"),
+            Change { path: "moved/.assets/photo.png".into(), value: Contents::Copy("notes/.assets/photo.png".into()) },
+            Change { path: "notes".into(), value: Contents::Delete },
+        ] }).unwrap();
+        assert_eq!(lib.read_file("moved/.assets/photo.png").unwrap(), b"PNGDATA");
+        assert!(!root.join("notes").exists());
     }
 }

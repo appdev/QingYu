@@ -116,7 +116,7 @@ fn open(path: &Path, flags: OpenFlags) -> Result<Connection> {
 
 #[cfg(target_family = "wasm")]
 fn write_back(conn: &mut Connection, path: &Path) -> Result<()> {
-    crate::store::write_atomic(path, &conn.serialize(rusqlite::MAIN_DB)?)
+    crate::disk::write_atomic(path, &conn.serialize(rusqlite::MAIN_DB)?)
 }
 
 #[cfg(not(target_family = "wasm"))]

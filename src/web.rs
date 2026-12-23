@@ -114,6 +114,9 @@ async fn guides() -> Result<(), String> {
 static ARRIVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(feature = "web-library")]
+pub(self) fn mark_arrived() { ARRIVED.store(true, std::sync::atomic::Ordering::Relaxed); }
+
+#[cfg(feature = "web-library")]
 fn now_ms() -> f64 { web_sys::window().and_then(|w| w.performance()).map_or(0., |p| p.now()) }
 
 fn status(text: &str) {

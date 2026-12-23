@@ -4,10 +4,11 @@ use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use fdl_core::{
     vfs::{self, PathExt},
-    web_library::{Change, Contents, SNAPSHOT, Save, Saved, Snapshot, WRITE_HEADER, visible},
+    web_library::{Change, Contents, FILE, SNAPSHOT, Save, Saved, Snapshot, WRITE_HEADER, visible},
 };
 use std::{cell::RefCell, collections::BTreeSet, path::{Path, PathBuf}};
 use wasm_bindgen::{JsValue, closure::Closure, prelude::wasm_bindgen};
+use wasm_bindgen_futures::JsFuture;
 
 #[wasm_bindgen(module = "/web/selfhost.js")]
 extern "C" {
@@ -56,7 +57,34 @@ pub fn start() {
     });
 }
 
+fn lazy_url_for(rel: &str) -> String {
+    format!("{FILE}?path={}", String::from(js_sys::encode_uri_component(rel)))
+}
+
+fn lazy_rel_from(url: &str) -> Option<String> {
+    let encoded = url.strip_prefix(FILE)?.strip_prefix("?path=")?;
+    js_sys::decode_uri_component(encoded).ok().map(String::from)
+}
+
+fn install_lazy_fetcher() {
+    vfs::set_fetcher(|path, url| wasm_bindgen_futures::spawn_local(async move {
+        let mut result = fetch(&url).await;
+        if result.is_err() {
+            let (send, wait) = futures::channel::oneshot::channel();
+            let wake = wasm_bindgen::closure::Closure::once_into_js(move || { let _ = send.send(()); });
+            if let Some(window) = web_sys::window()
+                && window.set_timeout_with_callback_and_timeout_and_arguments_0(wake.unchecked_ref(), 350).is_ok() {
+                let _ = wait.await;
+                result = fetch(&url).await;
+            }
+        }
+        if let Err(e) = &result { log::warn!("{e}"); }
+        if vfs::unjournaled(|| vfs::finish_lazy(&path, &url, result.ok())) { super::mark_arrived(); }
+    }));
+}
+
 async fn open() -> Result<(), String> {
+    install_lazy_fetcher();
     let mut recovery = false;
     if let Ok(saved) = drafts().await {
         for body in js_sys::Array::from(&saved).iter().filter_map(|v| v.as_string()) {
@@ -77,7 +105,8 @@ async fn open() -> Result<(), String> {
         match file.value {
             Contents::Directory => vfs::create_dir_all(&path).map_err(|e| e.to_string())?,
             Contents::File(bytes) => vfs::seed(&path, STANDARD.decode(bytes).map_err(|e| e.to_string())?),
-            Contents::Delete => return Err("Invalid entry in the server library".into()),
+            Contents::Lazy => vfs::add_lazy(&path, lazy_url_for(&file.path)),
+            Contents::Copy(_) | Contents::Delete => return Err("Invalid entry in the server library".into()),
         }
         known.insert(file.path);
     }
@@ -87,7 +116,7 @@ async fn open() -> Result<(), String> {
         let id = storage.get_item(key).ok().flatten().and_then(|s| uuid::Uuid::parse_str(&s).ok()).unwrap_or_else(uuid::Uuid::new_v4);
         let _ = storage.set_item(key, &id.to_string());
         let bytes = serde_json::to_vec(&serde_json::json!({"id": id, "name": "Web", "platform": "web"})).map_err(|e| e.to_string())?;
-        vfs::seed(&store::local_data_dir().join("device.json"), bytes);
+        vfs::seed(&fdl_core::app_dirs::local_data_dir().join("device.json"), bytes);
     }
     set_library_revision(&snapshot.revision);
     LIB.with(|v| *v.borrow_mut() = Some(Library { root, revision: snapshot.revision, known, pending: None, busy: false, retry_at: 0., blocked: false, recovery }));
@@ -105,7 +134,7 @@ pub fn install(cx: &mut App) {
                 });
             }
             tick(cx);
-            crate::web_state::save_now(cx);
+            crate::app::web_state::save_now(cx);
         });
     });
     if let Some(w) = web_sys::window() {
@@ -117,7 +146,7 @@ pub fn install(cx: &mut App) {
 }
 
 pub fn tick(cx: &mut App) {
-    crate::web_state::tick(cx);
+    crate::app::web_state::tick(cx);
     let unsaved = app::workspaces(cx).into_iter()
         .any(|w| w.read(cx).is_ok_and(|w| w.unsaved || w.tree_writes_pending()));
     let body = LIB.with(|lib| {
@@ -153,10 +182,22 @@ pub fn tick(cx: &mut App) {
                         set_library_revision(&saved.revision);
                         lib.revision = saved.revision;
                         for change in lib.pending.take().expect("save in flight").changes {
-                            if matches!(change.value, Contents::Delete) {
-                                lib.known.retain(|p| !Path::new(p).starts_with(&change.path));
-                            } else { lib.known.insert(change.path); }
+                            match change.value {
+                                Contents::Delete => {
+                                    lib.known.retain(|p| !Path::new(p).starts_with(&change.path));
+                                }
+                                Contents::Copy(src) => {
+                                    vfs::retarget_lazy(&lib.root.join(&change.path), &lazy_url_for(&src), lazy_url_for(&change.path));
+                                    lib.known.insert(change.path);
+                                }
+                                _ => { lib.known.insert(change.path); }
+                            }
                         }
+                    }
+                    Err(401) => {
+                        lib.blocked = true;
+                        save_status(false, "Session expired. Sign in again to keep saving.", kept || lib.recovery);
+                        if let Some(w) = web_sys::window() { let _ = w.location().replace("/login"); }
                     }
                     Err(code) if matches!(code, 400 | 403 | 409 | 413 | 422) => {
                         lib.blocked = true;
@@ -181,6 +222,7 @@ fn collect(lib: &Library) -> Vec<Change> {
             let is_dir = p.fs_is_dir();
             if all.insert(p.clone()) && is_dir { under(&p, all); }
         }
+        for p in vfs::lazy_under(dir) { all.insert(p); }
     }
     let mut files: BTreeSet<_> = vfs::take_journal().into_iter()
         .filter(|p| p.strip_prefix(&lib.root).ok().and_then(Path::to_str).is_some_and(visible)).collect();
@@ -190,6 +232,11 @@ fn collect(lib: &Library) -> Vec<Change> {
         if !visible(path) { return None }
         let value = if p.fs_is_dir() { Contents::Directory }
             else if let Ok(bytes) = vfs::read(&p) { Contents::File(STANDARD.encode(bytes)) }
+            else if let Some(url) = vfs::lazy_url(&p) {
+                let src = lazy_rel_from(&url)?;
+                if src == path { return None }
+                Contents::Copy(src)
+            }
             else if lib.known.contains(path) { Contents::Delete }
             else { return None };
         Some(Change { path: path.to_string(), value })

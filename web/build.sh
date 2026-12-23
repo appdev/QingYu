@@ -52,5 +52,10 @@ cp "$here/index.html" "$out/"
 if [[ -n "$SELFHOST" ]]; then
   sed 's@<!-- self-host configuration -->@<script>window.QUIET_SELFHOST = true;</script>@' "$here/index.html" > "$out/index.html"
   cp "$here/qingyu.html" "$out/"
+  if command -v gzip > /dev/null; then
+    for f in "$out"/*.wasm(N) "$out"/*.js(N) "$out"/*.bin(N) "$out"/fonts/*.ttf(N); do
+      [ -f "$f" ] && gzip -9 -k -f "$f"
+    done
+  fi
 fi
 ls -la "$out/quiet_md_bg.wasm"

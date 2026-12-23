@@ -1,0 +1,17 @@
+services:
+  qingyu-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: qingyu-web:latest
+    container_name: qingyu-web
+    restart: unless-stopped
+    # Matches the container's default `qingyu` user (1000:1000). Override if your host `./notes` directory uses another UID/GID.
+    # user: "1000:1000"
+    ports:
+      - "8787:8787"
+    environment:
+      # Replace with a strong password (at least 12 characters).
+      QUIET_WEB_PASSWORD: "${QUIET_WEB_PASSWORD:-change-me-to-a-strong-password}"
+    volumes:
+      - ./notes:/data/library

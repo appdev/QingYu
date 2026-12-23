@@ -2,7 +2,7 @@
 
 use super::{AccountHttp, QingYu, account_api, ui::{QingYuDialog, qy_text}};
 use crate::app::Workspace;
-use crate::design::{Button, Field, FieldGroup, Label, Notice, Select, SelectEvent, SelectItem, Spinner, color, geo};
+use crate::design::{Button, FieldGroup, Notice, Select, SelectEvent, SelectItem, Spinner, color};
 use crate::input::{TextField, TextFieldEvent};
 use crate::l10n::tr;
 use fdl_core::remote::qingyu::api::{ApiClient, ApiError};
@@ -35,11 +35,7 @@ fn signup_email(prefix: &str, domain: &str) -> Option<String> {
         .then(|| format!("{prefix}@{domain}"))
 }
 
-pub(super) fn field(id: &'static str, label: &'static str, input: &Entity<TextField>, window: &Window, cx: &App) -> Div {
-    div().flex().flex_col().gap(px(geo().label_gap))
-        .child(Label::new(label))
-        .child(Field::new(id).focused(input.read(cx).is_focused(window)).child(div().flex_1().min_w_0().child(input.clone())))
-}
+use super::ui::field;
 
 impl Workspace {
     pub(super) fn open_qy_account(&mut self, reset: bool, window: &mut Window, cx: &mut Context<Self>) {
