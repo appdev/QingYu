@@ -188,3 +188,31 @@ jobs:
           options=(--target "$commit" --title "轻羽 QingYu $tag" --notes-file notes.md)
           if [[ "$MODE" == draft ]]; then options+=(--draft); fi
           gh release create "$tag" "${options[@]}" downloads/*
+      - name: Update appdev/homebrew-tap
+        if: inputs.mode == 'publish' && needs.prepare.outputs.macos == 'true'
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          arm_sha=$(awk '{print $1}' "downloads/QingYu-$VERSION-macos-arm64.dmg.sha256")
+          intel_sha=$(awk '{print $1}' "downloads/QingYu-$VERSION-macos-x86_64.dmg.sha256")
+          bash packaging/homebrew/update.sh "$VERSION" "$arm_sha" "$intel_sha"
+          if [[ -z "$TAP_TOKEN" ]]; then
+            echo "::warning::HOMEBREW_TAP_TOKEN secret is not set; skipping push to appdev/homebrew-tap."
+            exit 0
+          fi
+          tap=$(mktemp -d)
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/appdev/homebrew-tap.git" "$tap"
+          mkdir -p "$tap/Casks"
+          cp packaging/homebrew/Casks/qingyu.rb "$tap/Casks/qingyu.rb"
+          cd "$tap"
+          if git diff --quiet -- Casks/qingyu.rb; then
+            echo "Casks/qingyu.rb is already up to date for v$VERSION."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/qingyu.rb
+          git commit -m "qingyu $VERSION"
+          git push origin HEAD
