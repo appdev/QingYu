@@ -19,11 +19,11 @@
 </p>
 
 <p align="center">
-  <a href="https://qynotes.com/#download"><img src="docs/images/download-macos.svg" height="56" alt="Download for macOS"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-macos-arm64.dmg"><img src="docs/images/download-macos.svg" height="56" alt="Download for macOS"></a>
   &nbsp;
-  <a href="https://qynotes.com/#download"><img src="docs/images/download-windows.svg" height="56" alt="Download for Windows"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-windows-x64-setup.exe"><img src="docs/images/download-windows.svg" height="56" alt="Download for Windows"></a>
   &nbsp;
-  <a href="https://qynotes.com/#download"><img src="docs/images/download-linux.svg" height="56" alt="Download for Linux"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-x86_64.AppImage"><img src="docs/images/download-linux.svg" height="56" alt="Download for Linux"></a>
 </p>
 
 <p align="center">
@@ -113,19 +113,19 @@ The `qingyu` command line tool lets an AI agent (Claude Code, Codex and others) 
 ## Download
 
 <p align="center">
-  <a href="https://qynotes.com/#download"><img src="docs/images/download-macos.svg" height="56" alt="Download for macOS"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-macos-arm64.dmg"><img src="docs/images/download-macos.svg" height="56" alt="Download for macOS"></a>
   &nbsp;
-  <a href="https://qynotes.com/#download"><img src="docs/images/download-windows.svg" height="56" alt="Download for Windows"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-windows-x64-setup.exe"><img src="docs/images/download-windows.svg" height="56" alt="Download for Windows"></a>
   &nbsp;
-  <a href="https://qynotes.com/#download"><img src="docs/images/download-linux.svg" height="56" alt="Download for Linux"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-x86_64.AppImage"><img src="docs/images/download-linux.svg" height="56" alt="Download for Linux"></a>
 </p>
 
 | Platform | Package | Requirements |
 |---|---|---|
-| **macOS** (Apple Silicon) | [QingYu-macos-arm64.dmg](https://qynotes.com/#download) | macOS 13 or later |
-| **Windows** (x64) | [QingYu-windows-x64-setup.exe](https://qynotes.com/#download) | Windows 10 version 1809 or later |
-| **Linux** (x86_64, experimental) | [QingYu-x86_64.AppImage](https://qynotes.com/#download) | glibc 2.35 or later (Ubuntu 22.04 and newer) |
-| **macOS** (Intel) | [QingYu-macos-x86_64.dmg](https://qynotes.com/#download) | macOS 13 or later |
+| **macOS** (Apple Silicon) | [QingYu-macos-arm64.dmg](https://download.qynotes.com/qingyu/latest/QingYu-macos-arm64.dmg) | macOS 13 or later |
+| **Windows** (x64) | [QingYu-windows-x64-setup.exe](https://download.qynotes.com/qingyu/latest/QingYu-windows-x64-setup.exe) | Windows 10 version 1809 or later |
+| **Linux** (x86_64, experimental) | [QingYu-x86_64.AppImage](https://download.qynotes.com/qingyu/latest/QingYu-x86_64.AppImage) | glibc 2.35 or later (Ubuntu 22.04 and newer) |
+| **macOS** (Intel) | [QingYu-macos-x86_64.dmg](https://download.qynotes.com/qingyu/latest/QingYu-macos-x86_64.dmg) | macOS 13 or later |
 
 - **macOS**: install with Homebrew (recommended). It clears the first-launch block for you and puts `qingyu` on your PATH:
   ```sh

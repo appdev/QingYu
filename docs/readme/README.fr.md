@@ -19,11 +19,11 @@
 </p>
 
 <p align="center">
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-macos.svg" height="56" alt="Télécharger pour macOS"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-macos-arm64.dmg"><img src="../../docs/images/download-macos.svg" height="56" alt="Télécharger pour macOS"></a>
   &nbsp;
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-windows.svg" height="56" alt="Télécharger pour Windows"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-windows-x64-setup.exe"><img src="../../docs/images/download-windows.svg" height="56" alt="Télécharger pour Windows"></a>
   &nbsp;
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-linux.svg" height="56" alt="Télécharger pour Linux"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-x86_64.AppImage"><img src="../../docs/images/download-linux.svg" height="56" alt="Télécharger pour Linux"></a>
 </p>
 
 <p align="center">
@@ -106,19 +106,19 @@ Importer depuis une autre app… (dans le menu Fichier) cherche sur l'ordinateur
 ## Téléchargement
 
 <p align="center">
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-macos.svg" height="56" alt="Télécharger pour macOS"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-macos-arm64.dmg"><img src="../../docs/images/download-macos.svg" height="56" alt="Télécharger pour macOS"></a>
   &nbsp;
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-windows.svg" height="56" alt="Télécharger pour Windows"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-windows-x64-setup.exe"><img src="../../docs/images/download-windows.svg" height="56" alt="Télécharger pour Windows"></a>
   &nbsp;
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-linux.svg" height="56" alt="Télécharger pour Linux"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-x86_64.AppImage"><img src="../../docs/images/download-linux.svg" height="56" alt="Télécharger pour Linux"></a>
 </p>
 
 | Plateforme | Paquet | Prérequis |
 |---|---|---|
-| **macOS** (Apple Silicon) | [QingYu-macos-arm64.dmg](https://qynotes.com/#download) | macOS 13 ou ultérieur |
-| **Windows** (x64) | [QingYu-windows-x64-setup.exe](https://qynotes.com/#download) | Windows 10 version 2004 ou ultérieure |
-| **Linux** (x86_64, expérimental) | [QingYu-x86_64.AppImage](https://qynotes.com/#download) | glibc 2.35 ou ultérieure (Ubuntu 22.04 et plus récent) |
-| **macOS** (Intel) | [QingYu-macos-x86_64.dmg](https://qynotes.com/#download) | macOS 13 ou ultérieur |
+| **macOS** (Apple Silicon) | [QingYu-macos-arm64.dmg](https://download.qynotes.com/qingyu/latest/QingYu-macos-arm64.dmg) | macOS 13 ou ultérieur |
+| **Windows** (x64) | [QingYu-windows-x64-setup.exe](https://download.qynotes.com/qingyu/latest/QingYu-windows-x64-setup.exe) | Windows 10 version 2004 ou ultérieure |
+| **Linux** (x86_64, expérimental) | [QingYu-x86_64.AppImage](https://download.qynotes.com/qingyu/latest/QingYu-x86_64.AppImage) | glibc 2.35 ou ultérieure (Ubuntu 22.04 et plus récent) |
+| **macOS** (Intel) | [QingYu-macos-x86_64.dmg](https://download.qynotes.com/qingyu/latest/QingYu-macos-x86_64.dmg) | macOS 13 ou ultérieur |
 
 - **macOS** : nous recommandons Homebrew, qui lève le blocage du premier lancement et ajoute `qingyu` au PATH :
   ```sh

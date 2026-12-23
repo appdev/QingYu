@@ -19,11 +19,11 @@
 </p>
 
 <p align="center">
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-macos.svg" height="56" alt="下載 macOS 版"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-macos-arm64.dmg"><img src="../../docs/images/download-macos.svg" height="56" alt="下載 macOS 版"></a>
   &nbsp;
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-windows.svg" height="56" alt="下載 Windows 版"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-windows-x64-setup.exe"><img src="../../docs/images/download-windows.svg" height="56" alt="下載 Windows 版"></a>
   &nbsp;
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-linux.svg" height="56" alt="下載 Linux 版"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-x86_64.AppImage"><img src="../../docs/images/download-linux.svg" height="56" alt="下載 Linux 版"></a>
 </p>
 
 <p align="center">
@@ -106,19 +106,19 @@
 ## 下載
 
 <p align="center">
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-macos.svg" height="56" alt="下載 macOS 版"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-macos-arm64.dmg"><img src="../../docs/images/download-macos.svg" height="56" alt="下載 macOS 版"></a>
   &nbsp;
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-windows.svg" height="56" alt="下載 Windows 版"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-windows-x64-setup.exe"><img src="../../docs/images/download-windows.svg" height="56" alt="下載 Windows 版"></a>
   &nbsp;
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-linux.svg" height="56" alt="下載 Linux 版"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-x86_64.AppImage"><img src="../../docs/images/download-linux.svg" height="56" alt="下載 Linux 版"></a>
 </p>
 
 | 平台 | 安裝套件 | 系統需求 |
 |---|---|---|
-| **macOS**（Apple Silicon） | [QingYu-macos-arm64.dmg](https://qynotes.com/#download) | macOS 13 以上版本 |
-| **Windows**（x64） | [QingYu-windows-x64-setup.exe](https://qynotes.com/#download) | Windows 10 1809 以上版本 |
-| **Linux**（x86_64，實驗性） | [QingYu-x86_64.AppImage](https://qynotes.com/#download) | glibc 2.35 以上版本（Ubuntu 22.04 及更新版本） |
-| **macOS**（Intel） | [QingYu-macos-x86_64.dmg](https://qynotes.com/#download) | macOS 13 以上版本 |
+| **macOS**（Apple Silicon） | [QingYu-macos-arm64.dmg](https://download.qynotes.com/qingyu/latest/QingYu-macos-arm64.dmg) | macOS 13 以上版本 |
+| **Windows**（x64） | [QingYu-windows-x64-setup.exe](https://download.qynotes.com/qingyu/latest/QingYu-windows-x64-setup.exe) | Windows 10 1809 以上版本 |
+| **Linux**（x86_64，實驗性） | [QingYu-x86_64.AppImage](https://download.qynotes.com/qingyu/latest/QingYu-x86_64.AppImage) | glibc 2.35 以上版本（Ubuntu 22.04 及更新版本） |
+| **macOS**（Intel） | [QingYu-macos-x86_64.dmg](https://download.qynotes.com/qingyu/latest/QingYu-macos-x86_64.dmg) | macOS 13 以上版本 |
 
 - **macOS**：建議用 Homebrew 安裝，它會自動解除第一次開啟時的攔截，並把 `qingyu` 加入 PATH：
   ```sh

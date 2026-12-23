@@ -19,11 +19,11 @@
 </p>
 
 <p align="center">
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-macos.svg" height="56" alt="macOS용 다운로드"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-macos-arm64.dmg"><img src="../../docs/images/download-macos.svg" height="56" alt="macOS용 다운로드"></a>
   &nbsp;
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-windows.svg" height="56" alt="Windows용 다운로드"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-windows-x64-setup.exe"><img src="../../docs/images/download-windows.svg" height="56" alt="Windows용 다운로드"></a>
   &nbsp;
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-linux.svg" height="56" alt="Linux용 다운로드"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-x86_64.AppImage"><img src="../../docs/images/download-linux.svg" height="56" alt="Linux용 다운로드"></a>
 </p>
 
 <p align="center">
@@ -106,19 +106,19 @@
 ## 다운로드
 
 <p align="center">
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-macos.svg" height="56" alt="macOS용 다운로드"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-macos-arm64.dmg"><img src="../../docs/images/download-macos.svg" height="56" alt="macOS용 다운로드"></a>
   &nbsp;
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-windows.svg" height="56" alt="Windows용 다운로드"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-windows-x64-setup.exe"><img src="../../docs/images/download-windows.svg" height="56" alt="Windows용 다운로드"></a>
   &nbsp;
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-linux.svg" height="56" alt="Linux용 다운로드"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-x86_64.AppImage"><img src="../../docs/images/download-linux.svg" height="56" alt="Linux용 다운로드"></a>
 </p>
 
 | 플랫폼 | 패키지 | 요구 사항 |
 |---|---|---|
-| **macOS**(Apple Silicon) | [QingYu-macos-arm64.dmg](https://qynotes.com/#download) | macOS 13 이상 |
-| **Windows**(x64) | [QingYu-windows-x64-setup.exe](https://qynotes.com/#download) | Windows 10 버전 1809 이상 |
-| **Linux**(x86_64, 실험적) | [QingYu-x86_64.AppImage](https://qynotes.com/#download) | glibc 2.35 이상(Ubuntu 22.04 이상) |
-| **macOS**(Intel) | [QingYu-macos-x86_64.dmg](https://qynotes.com/#download) | macOS 13 이상 |
+| **macOS**(Apple Silicon) | [QingYu-macos-arm64.dmg](https://download.qynotes.com/qingyu/latest/QingYu-macos-arm64.dmg) | macOS 13 이상 |
+| **Windows**(x64) | [QingYu-windows-x64-setup.exe](https://download.qynotes.com/qingyu/latest/QingYu-windows-x64-setup.exe) | Windows 10 버전 1809 이상 |
+| **Linux**(x86_64, 실험적) | [QingYu-x86_64.AppImage](https://download.qynotes.com/qingyu/latest/QingYu-x86_64.AppImage) | glibc 2.35 이상(Ubuntu 22.04 이상) |
+| **macOS**(Intel) | [QingYu-macos-x86_64.dmg](https://download.qynotes.com/qingyu/latest/QingYu-macos-x86_64.dmg) | macOS 13 이상 |
 
 - **macOS**: Homebrew로 설치하는 것을 권장합니다. 처음 실행할 때의 차단을 자동으로 풀고 `qingyu`를 PATH에 추가합니다:
   ```sh

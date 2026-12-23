@@ -19,11 +19,11 @@
 </p>
 
 <p align="center">
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-macos.svg" height="56" alt="macOS 版をダウンロード"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-macos-arm64.dmg"><img src="../../docs/images/download-macos.svg" height="56" alt="macOS 版をダウンロード"></a>
   &nbsp;
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-windows.svg" height="56" alt="Windows 版をダウンロード"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-windows-x64-setup.exe"><img src="../../docs/images/download-windows.svg" height="56" alt="Windows 版をダウンロード"></a>
   &nbsp;
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-linux.svg" height="56" alt="Linux 版をダウンロード"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-x86_64.AppImage"><img src="../../docs/images/download-linux.svg" height="56" alt="Linux 版をダウンロード"></a>
 </p>
 
 <p align="center">
@@ -106,19 +106,19 @@
 ## ダウンロード
 
 <p align="center">
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-macos.svg" height="56" alt="macOS 版をダウンロード"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-macos-arm64.dmg"><img src="../../docs/images/download-macos.svg" height="56" alt="macOS 版をダウンロード"></a>
   &nbsp;
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-windows.svg" height="56" alt="Windows 版をダウンロード"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-windows-x64-setup.exe"><img src="../../docs/images/download-windows.svg" height="56" alt="Windows 版をダウンロード"></a>
   &nbsp;
-  <a href="https://qynotes.com/#download"><img src="../../docs/images/download-linux.svg" height="56" alt="Linux 版をダウンロード"></a>
+  <a href="https://download.qynotes.com/qingyu/latest/QingYu-x86_64.AppImage"><img src="../../docs/images/download-linux.svg" height="56" alt="Linux 版をダウンロード"></a>
 </p>
 
 | プラットフォーム | パッケージ | 要件 |
 |---|---|---|
-| **macOS**（Apple シリコン） | [QingYu-macos-arm64.dmg](https://qynotes.com/#download) | macOS 13 以降 |
-| **Windows**（x64） | [QingYu-windows-x64-setup.exe](https://qynotes.com/#download) | Windows 10 バージョン 1809 以降 |
-| **Linux**（x86_64、試験的） | [QingYu-x86_64.AppImage](https://qynotes.com/#download) | glibc 2.35 以降（Ubuntu 22.04 以降） |
-| **macOS**（Intel） | [QingYu-macos-x86_64.dmg](https://qynotes.com/#download) | macOS 13 以降 |
+| **macOS**（Apple シリコン） | [QingYu-macos-arm64.dmg](https://download.qynotes.com/qingyu/latest/QingYu-macos-arm64.dmg) | macOS 13 以降 |
+| **Windows**（x64） | [QingYu-windows-x64-setup.exe](https://download.qynotes.com/qingyu/latest/QingYu-windows-x64-setup.exe) | Windows 10 バージョン 1809 以降 |
+| **Linux**（x86_64、試験的） | [QingYu-x86_64.AppImage](https://download.qynotes.com/qingyu/latest/QingYu-x86_64.AppImage) | glibc 2.35 以降（Ubuntu 22.04 以降） |
+| **macOS**（Intel） | [QingYu-macos-x86_64.dmg](https://download.qynotes.com/qingyu/latest/QingYu-macos-x86_64.dmg) | macOS 13 以降 |
 
 - **macOS**: Homebrew でのインストールをおすすめします。初回起動時のブロックを自動で解除し、`qingyu` を PATH に追加します:
   ```sh
