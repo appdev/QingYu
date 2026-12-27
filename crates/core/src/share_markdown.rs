@@ -20,9 +20,11 @@ pub(crate) fn import_document(markdown: &str, title: &str, author: &str, url: &s
 /// Add the visible content's richer layout. The resolver may only return links
 /// and attachments already approved for the visible Markdown.
 pub fn export_layout(doc: &Document, visible: String, library: &Path, resolve: &markdown::ShareLink<'_>, limit: usize) -> String {
-    if markdown::losses(doc).is_empty() { return visible }
     let doc = Document { title: RichText::plain(&doc.title.text), blocks: public_blocks(doc.blocks.clone(), library, resolve), ..Default::default() };
-    fdl_document::share_markdown::append_layout(visible, &docxml::serialize(&doc), limit)
+    let xml = docxml::serialize(&doc);
+    // `markdown::losses` leaves out column widths and empty paragraphs, which readers do see.
+    if docxml::serialize(&fdl_document::share_markdown::parse(&visible, &doc.title.text)) == xml { return visible }
+    fdl_document::share_markdown::append_layout(visible, &xml, limit)
 }
 
 fn public_blocks(blocks: Vec<Block>, library: &Path, resolve: &markdown::ShareLink<'_>) -> Vec<Block> {
@@ -113,5 +115,31 @@ mod tests {
         assert!(xml.contains("text-color=\"red\"") && xml.contains("background-color=\"light-yellow\""));
         assert!(!xml.contains("private-comment") && !xml.contains("private-note.md"));
         assert!(matches!(fdl_document::share_markdown::parse(&encoded, "Share").blocks[0].kind, BlockKind::Grid));
+    }
+
+    /// 转换为 Markdown 不计列宽和空段落，网页分享却要原样呈现它们。
+    #[test]
+    fn public_layout_keeps_column_widths_and_empty_paragraphs() {
+        let share = |doc: &Document| {
+            let visible = markdown::export(doc, &markdown::Options::default()).text;
+            export_layout(doc, visible, Path::new("."), &|_, _| None, 256 * 1024)
+        };
+        let mut doc = markdown::parse_file("before\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\nafter\n", "Share", None);
+        let BlockKind::Table(table) = &mut doc.blocks[1].kind else { panic!("expected table") };
+        table.col_widths = vec![59., 232.];
+        let mut even = doc.clone();
+        let BlockKind::Table(table) = &mut even.blocks[1].kind else { unreachable!() };
+        table.col_widths = vec![Table::DEFAULT_WIDTH; 2];
+        for (doc, widths) in [(doc, [59., 232.]), (even, [Table::DEFAULT_WIDTH; 2])] {
+            let read = fdl_document::share_markdown::parse(&share(&doc), "Share");
+            assert!(matches!(&read.blocks[1].kind, BlockKind::Table(table) if table.col_widths == widths), "{widths:?}");
+        }
+
+        let doc = Document { title: RichText::plain("Share"), blocks: ["a", "", "", "b"].map(Block::text).into(), ..Default::default() };
+        let read = fdl_document::share_markdown::parse(&share(&doc), "Share");
+        assert_eq!(read.blocks.iter().map(|b| b.text.text.as_str()).collect::<Vec<_>>(), ["a", "", "", "b"]);
+
+        let plain = markdown::parse_file("one\n\n- two\n", "Share", None);
+        assert!(fdl_document::share_markdown::parts(&share(&plain)).1.is_none(), "plain Markdown needs no layout");
     }
 }
