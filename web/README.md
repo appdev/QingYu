@@ -15,7 +15,7 @@ The website's [example notebooks](../site/public/notebooks/) run QingYu itself, 
 
 ## Build
 
-Install the target with `rustup target add wasm32-unknown-unknown`, the wasm-bindgen-cli version matching Cargo.lock with `cargo install wasm-bindgen-cli --version <version> --root ~/.local/wasm-bindgen-<version>`, and Binaryen for `wasm-opt`.
+Install the target with `rustup target add wasm32-unknown-unknown`, the wasm-bindgen-cli version matching Cargo.lock with `cargo install wasm-bindgen-cli --version <version> --root ~/.local/wasm-bindgen-<version>`, and Binaryen for `wasm-opt`. A production build stops if `wasm-opt` is missing or fails.
 
 ```sh
 web/build.sh site/public/demo          # Production: web profile and wasm-opt -Oz (a few minutes)
@@ -30,7 +30,7 @@ The account page is served from the account web Worker in cloud/web. It displays
 
 ## Self-hosted library on a server directory
 
-Build the self-hosted page with the same Wasm tools as the demo, plus an LLVM clang that targets Wasm for SQLite. On macOS the script uses Homebrew LLVM if present (`brew install llvm`). Set `CC_wasm32_unknown_unknown` to choose a different clang.
+Build the self-hosted page with the same Wasm tools as the demo, plus an LLVM clang that targets Wasm for SQLite. On macOS the script uses Homebrew LLVM if present (`brew install llvm`). Set `CC_wasm32_unknown_unknown` to choose a different clang. It also needs `gzip` and `brotli`: the script writes a `.br` and a `.gz` beside each file, and the server sends the Brotli one to browsers that accept it. They do so only over HTTPS and on localhost, so a page opened at `http://<LAN address>:8787` gets gzip, about 40% larger; an HTTPS reverse proxy must pass `Accept-Encoding` on.
 
 ```sh
 SELFHOST=1 web/build.sh dist/web
@@ -42,7 +42,7 @@ export QUIET_WEB_LIBRARY=/absolute/path/to/notes
 target/release/quiet_web_server
 ```
 
-Open `http://127.0.0.1:8787/` and sign in on `/login` with `QUIET_WEB_PASSWORD` (HTTP Basic Auth with username `quiet` also remains supported for scripts). Put an HTTPS reverse proxy in front when accessing it remotely (`X-Forwarded-Proto: https` enables the `Secure` cookie attribute). `QUIET_WEB_LISTEN` overrides the listen address. The notes directory must exist and must be separate from the Web assets. Run one server process per library.
+Open `http://127.0.0.1:8787/` and sign in on `/login` with `QUIET_WEB_PASSWORD` (HTTP Basic Auth with username `quiet` also remains supported for scripts). The sign-in page downloads the Wasm while the password is typed and hands it to the library's page, so the program's files (scripts, Wasm, fonts) are served without signing in; the page itself and everything under `/api/library` and `/api/qingyu` need the password. Ten wrong passwords from one address within a minute lock it out for the rest of that minute; behind a reverse proxy, every visitor shares the proxy's address. **Settings → Account → Sign out of this server** ends that browser's session, and changing the password ends them all. Put an HTTPS reverse proxy in front when accessing it remotely (`X-Forwarded-Proto: https` enables the `Secure` cookie attribute). `QUIET_WEB_LISTEN` overrides the listen address. The notes directory must exist and must be separate from the Web assets. Run one server process per library.
 
 ### Docker deployment
 
@@ -51,12 +51,13 @@ export QUIET_WEB_PASSWORD="your-strong-password-at-least-12-chars"
 mkdir -p ./notes
 # On Linux/NAS hosts where your UID is not 1000, either chown ./notes or set `user:` in docker-compose.yml:
 # chown -R 1000:1000 ./notes
-docker compose up -d --build
+docker compose up -d            # the released image
+docker compose up -d --build    # or one built from this checkout
 ```
 
-The image bundles both `quiet_web_server` and the pre-compressed self-hosted WASM assets, exposes port `8787`, and includes a `/healthz` healthcheck.
+Each release publishes `ghcr.io/appdev/qingyu-web` for amd64 and arm64, tagged with its version and `latest` (`.github/workflows/docker.yml`). To update, run `docker compose pull && docker compose up -d`. The image bundles both `quiet_web_server` and the pre-compressed self-hosted WASM assets, exposes port `8787`, and includes a `/healthz` healthcheck. Compose refuses to start without `QUIET_WEB_PASSWORD`.
 
-The server saves Markdown, DocxXML, whiteboards, attachments and native SQLite files in that directory. Images and binary attachments (under `.assets/`, `.attachments/`, or media/archive extensions) are loaded on demand via `/api/library/file` instead of being inlined in the initial library snapshot. A save is confirmed after the server commits it. A browser can retry a pending save from IndexedDB. The server rejects a save against an outdated library revision. Pending edits can be downloaded as JSON if the server copy changed. Reload to read the current server copy.
+The server saves Markdown, DocxXML, whiteboards, attachments and native SQLite files in that directory. Images and binary attachments (under `.assets/`, `.attachments/`, or media/archive extensions) are loaded on demand via `/api/library/file` instead of being inlined in the initial library snapshot. A save is confirmed after the server commits it. A browser can retry a pending save from IndexedDB. Saves are compared file by file: a page keeps saving after other notes changed on the server, and a note changed on both sides keeps the server's version in place and the page's beside it as `<name>（网页副本-…）`. Deleting a folder leaves what others changed in it. Edits the server refuses can be downloaded as JSON or discarded. Reload to read the current server copy.
 
 In **Settings → Sync**, sign in to QingYu with the account password or a device code, unlock the vault, and bind this server's library. The settings use the same QingYu cards and dialogs as the desktop app. The Rust server syncs the whole library with QingYu in the background: notes, Quiet documents, boards, data tables, attachments and the library metadata in `.quiet`. Use **Sync now** to run it immediately. When the server library changes, the editor offers to reload. Signing out or unbinding leaves the local files intact. The server keeps the session and unlocked vault key in its private `.qingyu-server/qingyu-session.json` file. Use HTTPS for remote access and protect backups that include that file.
 

@@ -1,0 +1,115 @@
+name: Docker
+
+# The self-hosted web version (Dockerfile): one image per architecture, each on a runner of its own kind,
+# since the Wasm build under QEMU takes hours. release.yml calls this and tags the images once the release is out.
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: 'X.Y.Z, written into the image labels'
+        type: string
+        default: ''
+      push:
+        description: 'Push the images by digest, without a tag'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/appdev/qingyu-web
+  LABELS: |
+    org.opencontainers.image.title=QingYu Web
+    org.opencontainers.image.source=https://github.com/${{ github.repository }}
+    org.opencontainers.image.revision=${{ github.sha }}
+    org.opencontainers.image.version=${{ inputs.version }}
+    org.opencontainers.image.licenses=MIT
+
+jobs:
+  build:
+    name: Docker ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          tags: qingyu-web:test
+          provenance: false
+          labels: ${{ env.LABELS }}
+
+      # The image as shipped: it starts, turns healthy, serves the client and keeps the library behind the password.
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          password=$(openssl rand -hex 16)
+          docker run -d --name web -p 8787:8787 -e QUIET_WEB_PASSWORD="$password" qingyu-web:test
+          trap 'docker logs web' ERR
+          for _ in $(seq 30); do
+            if curl -fsS http://127.0.0.1:8787/healthz; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8787/healthz
+          code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+          [[ $(code http://127.0.0.1:8787/login) == 200 ]]
+          [[ $(code http://127.0.0.1:8787/quiet_md_bg.wasm) == 200 ]]
+          [[ $(code http://127.0.0.1:8787/api/library) == 401 ]]
+          [[ $(code -u "quiet:$password" http://127.0.0.1:8787/api/library) == 200 ]]
+          docker rm -f web
+
+      - name: Sign in to GHCR
+        if: inputs.push
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # Same builder, so every layer comes from the build above.
+      - name: Push by digest
+        if: inputs.push
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          provenance: false
+          labels: ${{ env.LABELS }}
+
+      - name: Keep the digest
+        if: inputs.push
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir digests
+          echo "$DIGEST" > "digests/${{ matrix.arch }}"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: inputs.push
+        with:
+          name: docker-digest-${{ matrix.arch }}
+          path: digests/*
+          if-no-files-found: error
+          retention-days: 7

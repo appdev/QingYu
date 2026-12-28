@@ -90,6 +90,18 @@ jobs:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
 
+  # The self-hosted web version. Pushed without a tag; docker-publish names it once the release is out.
+  docker:
+    needs: prepare
+    if: inputs.mode == 'draft' || inputs.mode == 'publish'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      push: ${{ inputs.mode == 'publish' }}
+
   sign-android:
     needs: [prepare, packages]
     runs-on: ubuntu-24.04
@@ -130,7 +142,7 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: [prepare, packages, sign-android]
+    needs: [prepare, packages, sign-android, docker]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -216,3 +228,32 @@ jobs:
           git add Casks/qingyu.rb
           git commit -m "qingyu $VERSION"
           git push origin HEAD
+
+  docker-publish:
+    needs: [prepare, docker, publish]
+    if: inputs.mode == 'publish'
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    env:
+      IMAGE: ghcr.io/appdev/qingyu-web
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          pattern: docker-digest-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Tag the images as one, for amd64 and arm64
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create -t "$IMAGE:$VERSION" -t "$IMAGE:latest" \
+            "$IMAGE@$(cat digests/amd64)" "$IMAGE@$(cat digests/arm64)"
+          platforms=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{range .Manifest.Manifests}}{{.Platform.OS}}/{{.Platform.Architecture}} {{end}}')
+          [[ "$platforms" == *linux/amd64* && "$platforms" == *linux/arm64* ]] || { echo "::error::Unexpected platforms: $platforms"; exit 1; }
+          echo "$IMAGE:$VERSION · $platforms" >> "$GITHUB_STEP_SUMMARY"

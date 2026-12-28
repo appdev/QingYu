@@ -4,12 +4,20 @@
 target
 dist
 dist-preview
+dist-release.*
+# The library docker-compose.yml mounts, with its sync session and key
+notes
+.env
 site
 website
 marketing
 docs
 examples
-packaging
 skills
+# The build reads a few files in these two
+packaging
+!packaging/fonts.json
+!packaging/update-key.pub
 tools
+!tools/fonts/data
 *.log
