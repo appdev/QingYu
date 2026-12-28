@@ -448,9 +448,7 @@ fn main() {
     let incoming = local_files::Incoming::from_args();
     // Windows and Linux start a copy for each file opened: the one running takes them (#436).
     #[cfg(any(windows, target_os = "linux"))]
-    if !scripted {
-        if single_instance::start(&incoming.handoff()) { return }
-    }
+    if !scripted && single_instance::start(&incoming.handoff()) { return }
     // No single-instance guard: copies may share a library (builds tested
     // side by side; only files opened go to one running, `single_instance`).
     // `Store` rereads an index another copy rewrote before writing its own,
