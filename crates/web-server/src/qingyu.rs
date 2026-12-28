@@ -5,7 +5,7 @@ use anyhow::Result;
 use fdl_core::remote::{
     UreqHttp,
     qingyu::{
-        api::{API_ORIGIN, ApiClient, Profile, Subscription, Tokens, Usage, now_secs},
+        api::{API_ORIGIN, ApiClient, ClientInfo, Profile, Subscription, Tokens, Usage, now_secs},
         live::{self, LiveError},
         crypto::{KEY_FILE_PATH, KeyEnvelope, SyncKey, decode_cached_key, encode_cached_key, parse_key_envelope},
         s3::{CloudV2Store, ObjectStore},
@@ -50,9 +50,15 @@ struct Session {
     api: Arc<ApiClient<UreqHttp>>,
 }
 
+const DEVICE_NAME: &str = "QingYu Web";
+
+fn account_api(tokens: Option<Tokens>) -> ApiClient<UreqHttp> {
+    ApiClient::new(UreqHttp::new(None), tokens).with_client(ClientInfo::new(DEVICE_NAME, "web"))
+}
+
 impl Session {
     fn new(file: PathBuf, stored: Stored) -> Self {
-        let api = ApiClient::new(UreqHttp::new(None), Some(stored.tokens.clone()));
+        let api = account_api(Some(stored.tokens.clone()));
         let stored = Arc::new(Mutex::new(stored));
         let save_to = file.clone();
         let state = stored.clone();
@@ -224,7 +230,7 @@ impl QingYu {
             Command::DeviceLink { code } => {
                 let code = code.trim();
                 if code.len() != 43 || !code.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)) { return Err("轻羽设备码无效。") }
-                self.login(|api| api.redeem_device_link(code, "QingYu Web"))
+                self.login(|api| api.redeem_device_link(code, DEVICE_NAME))
             }
             Command::Unlock { password } => {
                 if password.is_empty() { return Err("请输入仓库密钥密码。") }
@@ -253,7 +259,7 @@ impl QingYu {
 
     fn login(&mut self, login: impl FnOnce(&ApiClient<UreqHttp>) -> Result<Tokens, fdl_core::remote::qingyu::api::ApiError>) -> Result<(), &'static str> {
         if self.session.is_some() { return Err("切换账号前请先退出当前轻羽账号。") }
-        let api = ApiClient::new(UreqHttp::new(None), None);
+        let api = account_api(None);
         login(&api).map_err(|e| if e.status == 401 { "轻羽账号、密码或设备码无效。" } else { CONNECT_FAILED })?;
         let api = Arc::new(api);
         let result = (|| {
@@ -516,7 +522,7 @@ mod tests {
         let mut library = Library::open(local.path()).unwrap();
         let revision = library.snapshot().unwrap().revision;
         let body = "browser content";
-        let saved = library.save(Save { id: "7d8b859a-e603-46df-a139-180124781409".into(), revision, changes: vec![
+        let saved = library.save(Save { id: "7d8b859a-e603-46df-a139-180124781409".into(), revision, base: None, client: String::new(), changes: vec![
             Change { path: "From Web.md".into(), value: Contents::File(STANDARD.encode(body)) },
         ] }).unwrap();
         let mut sync = QingYu::open(library.state_dir());

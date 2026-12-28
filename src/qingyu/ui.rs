@@ -1,16 +1,20 @@
-//! 轻羽云同步在「设置 › 同步」中的区块与弹窗（桌面端登录、注册、密钥、激活码、添加设备均走弹窗；移动端登录/注册/密钥走页面内流程 `flow.rs`）。
+//! 轻羽账号在「设置 › 账号」、轻羽云同步在「设置 › 存储与同步」中的区块与弹窗（桌面端登录、注册、密钥、激活码、添加设备均走弹窗；移动端登录/注册/密钥走页面内流程 `flow.rs`）。
 
 use super::{QingYu, SyncBackend, SyncPhase, View};
 use crate::app::Workspace;
 use crate::design::{
-    Avatar, Button, ButtonSize, Card, Dialog, Field, Item, Notice, Progress, Separator,
+    Button, ButtonSize, ButtonVariant, Card, Dialog, Field, Item, Notice, Progress,
     Spinner, color, geo, icon, scrim,
 };
+#[cfg(not(target_family = "wasm"))]
+use crate::design::{Segment, Segmented};
 use crate::input::{TextField, TextFieldEvent};
 use crate::design::rows::group;
 use crate::l10n::tr;
 use crate::ui::TipExt;
-use fdl_core::remote::qingyu::model::{API_ORIGIN, KeyState};
+#[cfg(not(target_family = "wasm"))]
+use fdl_core::remote::qingyu::api::DeviceSession;
+use fdl_core::remote::qingyu::model::KeyState;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 #[cfg(not(any(target_family = "wasm", mobile)))]
@@ -25,13 +29,35 @@ pub struct State {
     #[cfg(not(target_family = "wasm"))]
     pub(super) s3_form: Option<super::s3_form::S3Form>,
     pub dialog: Option<QingYuDialog>,
-    #[cfg(mobile)]
-    /// 登录或连上 S3 之后，等解锁完收尾欢迎流程、打开笔记库（只在手机上）
+    #[cfg(not(target_family = "wasm"))]
+    devices: Devices,
+    /// 刚登录：等账号和密钥状态回来，需要密钥就接着问。手机上连 S3 也用它，解锁完再收尾欢迎流程、打开笔记库。
+    #[cfg(not(target_family = "wasm"))]
     pub(super) auto_bind: bool,
     /// 登录中点了「取消」：请求回来后丢掉结果（已登录就退出）。
     #[cfg(mobile)]
     pub(super) discard: bool,
 }
+
+/// 账号页的「设备」：登录着同一账号的设备，打开页面时去服务端取。
+#[cfg(not(target_family = "wasm"))]
+#[derive(Default)]
+struct Devices {
+    /// 列表属于哪个账号
+    account: String,
+    list: Vec<DeviceSession>,
+    asked: Option<Instant>,
+    loading: bool,
+    /// 第几次取；踢设备时加一，之前发出去的那次回来就不要了
+    turn: u32,
+    failed: bool,
+    /// 正在让别的设备退出
+    revoking: bool,
+}
+
+/// 页面开着时，过这么久重新取一次设备列表。
+#[cfg(not(target_family = "wasm"))]
+const DEVICES_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -131,12 +157,10 @@ pub enum QingYuDialog {
         /// 改用恢复密钥解锁时的输入框
         recovery: Option<Entity<TextField>>,
         is_new: bool,
-        #[cfg(not(target_family = "wasm"))]
-        resume_sync: bool,
         submitting: bool,
         error: Option<String>,
     },
-    /// 另一边正在同步时打开这一边的开关：先确认
+    /// 另一边正在同步时改用这一边：先确认
     #[cfg(not(target_family = "wasm"))]
     Switch(SyncBackend),
     /// 已登录或配置同步时关闭云同步总开关：先确认（保留本机文件、登录态与配置）
@@ -177,8 +201,11 @@ pub enum QingYuDialog {
     S3(super::s3_form::S3Form),
     #[cfg(mobile)]
     Scan(Option<String>),
-    #[cfg(mobile)]
-    AccountActions,
+    /// 退出轻羽账号：先确认
+    SignOut,
+    /// 让另一台设备退出登录：先确认；`None` 是本机以外的全部
+    #[cfg(not(target_family = "wasm"))]
+    SignOutDevice(Option<DeviceSession>),
 }
 
 /// 轻羽的输入框用设计系统的字色和占位色；`TextField` 默认的是文档那套，暗色下占位字看不清。
@@ -193,23 +220,24 @@ pub(super) fn qy_unlock_error(error: String) -> Div {
         .child(crate::ui::ui_para(error))
 }
 
-/// 同步开关下面那句说明
 #[cfg(not(target_family = "wasm"))]
-fn qy_switch_desc(backend: SyncBackend, v: &View) -> &'static str {
-    let here = v.active == Some(backend);
-    if here && !v.key_unlocked {
-        tr("请先解锁数据仓库密钥", "Unlock the vault key first")
-    } else if v.syncing_to(backend) {
-        tr("正在同步当前笔记库。", "Syncing this note library.")
-    } else if here {
-        tr("已暂停，本机修改不会上传。", "Paused. Changes here won’t be uploaded.")
-    } else if v.active.is_some_and(|other| v.syncing_to(other)) {
-        match backend {
-            SyncBackend::QingYu => tr("自定义 S3 正在同步。打开后改为同步到轻羽云。", "Custom S3 is syncing. Turn this on to sync to QingYu Cloud instead."),
-            SyncBackend::S3 => tr("轻羽云正在同步。打开后改为同步到自定义 S3。", "QingYu Cloud is syncing. Turn this on to sync to custom S3 instead."),
-        }
+fn qy_master_desc(on: bool) -> &'static str {
+    if on {
+        tr("在你的各台设备间端到端加密同步笔记。", "End-to-end encrypted sync across your devices.")
+    } else if cfg!(mobile) {
+        tr("笔记只在这台设备上，是普通文件。开启后可使用轻羽云或自定义 S3 同步。", "Your notes stay on this device as ordinary files. Turn this on to sync with QingYu Cloud or custom S3.")
     } else {
-        tr("没有在同步。打开后开始同步当前笔记库。", "Not syncing. Turn this on to sync this note library.")
+        tr("笔记只在这台电脑上，是普通文件。开启后可使用轻羽云或自定义 S3 同步。", "Your notes stay on this computer as ordinary files. Turn this on to sync with QingYu Cloud or custom S3.")
+    }
+}
+
+/// 没在同步的那一边：说明和按钮文字。同步的开和关只看页面顶部的「云同步」。
+#[cfg(not(target_family = "wasm"))]
+fn qy_use_prompt(v: &View) -> (&'static str, &'static str) {
+    match v.active {
+        Some(SyncBackend::QingYu) => (tr("正在用轻羽云同步，一次只能同步到一处。", "QingYu Cloud is in use. Notes can sync to one place at a time."), tr("改为同步到这里", "Sync here instead")),
+        Some(SyncBackend::S3) => (tr("正在用自定义 S3 同步，一次只能同步到一处。", "Custom S3 is in use. Notes can sync to one place at a time."), tr("改为同步到这里", "Sync here instead")),
+        None => (tr("当前笔记库还没有同步到任何地方。", "This note library isn’t syncing anywhere yet."), tr("同步到这里", "Sync here")),
     }
 }
 
@@ -247,6 +275,21 @@ fn ago(ms: u64) -> String {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
+fn qy_device_name(s: &DeviceSession) -> String {
+    if s.device_name.is_empty() { tr("未知设备", "Unknown device").to_string() } else { s.device_name.clone() }
+}
+
+/// 设备名下面那一行：系统、版本，别的设备再加最近活跃时间。
+#[cfg(not(target_family = "wasm"))]
+fn qy_device_about(s: &DeviceSession) -> String {
+    let mut parts = Vec::new();
+    if !s.platform.is_empty() { parts.push(fdl_core::device::platform_label(&s.platform).to_string()); }
+    if !s.app_version.is_empty() { parts.push(s.app_version.clone()); }
+    if !s.current && s.last_active_at > 0 { parts.push(crate::localized_format!("{}活跃", "Active {}", ago(s.last_active_at.saturating_mul(1000)))); }
+    parts.join(" · ")
+}
+
 /// 笔记库那一行的同步状态
 fn qy_status_text(v: &View) -> String {
     let syncing = matches!(v.sync, SyncPhase::Syncing);
@@ -257,7 +300,6 @@ fn qy_status_text(v: &View) -> String {
             Some((done, total)) if total > 0 => format!("{} ({done}/{total})", tr("正在同步", "Syncing")),
             _ => tr("正在同步…", "Syncing…").to_string(),
         },
-        SyncPhase::Paused => tr("已暂停", "Paused").to_string(),
         SyncPhase::Synced { at, uploaded, downloaded, conflicts, skipped_non_md } => {
             let mut parts = vec![format!("{} · {}", tr("已同步", "Synced"), ago(at.saturating_mul(1000)))];
             if *uploaded > 0 { parts.push(format!("{} {uploaded}", tr("上传", "Uploaded"))); }
@@ -293,54 +335,125 @@ fn fmt_bytes(bytes: u64) -> String {
 }
 
 impl Workspace {
+    /// 轻羽云这一边的整块内容，手机和网页用；桌面走 `qy_sync_page`
+    #[cfg(any(mobile, target_family = "wasm"))]
     pub(crate) fn qingyu_tab_body(&self, cx: &mut Context<Self>) -> Div {
         let v = QingYu::view(cx).clone();
-        let g = geo();
-        let col = div().w_full().flex().flex_col().gap(px(g.section_gap)).children(self.qy_messages(&v, cx));
-        if v.profile.is_none() { return col.child(self.qy_signed_out(&v, cx)); }
-        #[cfg(mobile)]
-        if crate::design::rows::NARROW.get() {
-            return col.child(self.qy_account_phone(&v, cx))
-                .child(self.qy_sync_group(SyncBackend::QingYu, &v, cx))
-                .child(crate::settings::phone_group("qy-footer", None, Some(tr("本机文件夹和笔记会保留，只是停止与轻羽云同步。", "Local folders and notes stay on this device; syncing with QingYu stops.")), vec![
-                    crate::design::mobile::ListRow::new("qy-sign-out").title(tr("退出登录", "Sign out")).destructive(true).centered()
-                        .on_click(cx.listener(|w, _, _, cx| QingYu::logout(w.window, cx))),
-                ]));
-        }
-        col.child(self.qy_account_card(&v, cx))
-            .child(self.qy_sync_group(SyncBackend::QingYu, &v, cx))
-            .child(self.qy_footer(cx))
+        let col = div().w_full().flex().flex_col().gap(px(geo().section_gap)).children(self.qy_messages(&v, cx));
+        let col = if v.profile.is_some() && (cfg!(target_family = "wasm") || v.sync_enabled) { col.child(self.qy_sync_group(SyncBackend::QingYu, &v, cx)) } else { col };
+        col.child(self.qy_cloud_panel(&v, cx))
     }
 
-    /// 同步设置页顶部的「云同步」总开关：关掉后本机笔记保持为普通文件且不发任何网络请求，登录态与配置保留。
+    /// 轻羽云自己的部分：登录了是套餐和空间，没登录是登录入口
+    fn qy_cloud_panel(&self, v: &View, cx: &mut Context<Self>) -> AnyElement {
+        if v.profile.is_some() { self.qy_plan_group(v, cx).into_any_element() }
+        else if v.expired.is_some() { self.qy_expired_notice(v, cx).into_any_element() }
+        else { self.qy_signed_out(false, v, cx).into_any_element() }
+    }
+
+    /// 桌面的同步页：最上面切换服务，下面一张卡片放开关、笔记库和密钥，再往下是这个服务自己的内容。
+    /// 云同步关着时切换照样在，只是没有笔记库和密钥两行。
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn qy_master_switch_group(&self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn qy_sync_page(&self, tab: SyncTab, window: &Window, cx: &mut Context<Self>) -> Div {
         let v = QingYu::view(cx).clone();
-        let on = v.sync_enabled;
-        let syncing = matches!(v.sync, SyncPhase::Syncing);
-        let locked = v.busy || syncing;
-        let desc = if on {
-            tr("在你的各台设备间端到端加密同步笔记。", "End-to-end encrypted sync across your devices.")
-        } else if cfg!(mobile) {
-            tr("笔记只在这台设备上，是普通文件。开启后可使用轻羽云或自定义 S3 同步。", "Your notes stay on this device as ordinary files. Turn this on to sync with QingYu Cloud or custom S3.")
-        } else {
-            tr("笔记只在这台电脑上，是普通文件。开启后可使用轻羽云或自定义 S3 同步。", "Your notes stay on this computer as ordinary files. Turn this on to sync with QingYu Cloud or custom S3.")
+        let (backend, connected) = match tab {
+            SyncTab::QingYu => (SyncBackend::QingYu, v.profile.is_some()),
+            SyncTab::CustomS3 => (SyncBackend::S3, v.bucket.is_some()),
         };
-        #[cfg(mobile)]
-        if crate::design::rows::NARROW.get() {
-            use crate::design::mobile::ListRow;
-            return crate::settings::phone_group("qy-master-sync", None, Some(desc), vec![
-                ListRow::new("qy-master-switch").title(tr("云同步", "Cloud sync"))
-                    .child(div().when(locked, |d| d.opacity(0.5)).child(crate::design::mobile::Switch::new(on)))
-                    .when(locked, |r| r.passive())
-                    .when(!locked, |r| r.on_click(cx.listener(|w, _, _, cx| w.qy_toggle_master_sync(cx)))),
-            ]);
+        let mut rows = vec![self.qy_master_row(&v, cx).into_any_element()];
+        if connected && v.sync_enabled { rows.extend(self.qy_sync_rows(backend, &v, cx)); }
+        let conflicts = v.folder.as_ref().filter(|_| v.sync_enabled && v.active == Some(backend) && !v.conflicts.is_empty()).map(|f| self.qy_conflicts(&f.path, &v, cx));
+        div().w_full().flex().flex_col().gap(px(geo().section_gap)).child(self.qy_service_tabs(tab, cx)).children(self.qy_messages(&v, cx))
+            .child(group("qy-master-sync", None, rows)).children(conflicts)
+            .child(match tab {
+                SyncTab::QingYu => self.qy_cloud_panel(&v, cx),
+                SyncTab::CustomS3 => self.qy_s3_panel(&v, window, cx).into_any_element(),
+            })
+    }
+
+    /// 轻羽云 / 自定义 S3：只换下面看哪一边，不改在用哪一边同步
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn qy_service_tabs(&self, selected: SyncTab, cx: &mut Context<Self>) -> Div {
+        div().w_full().flex().justify_center().child(Segmented::new("sync-server")
+            .child(Segment::new(("sync-server", 0usize), tr("轻羽云", "QingYu Cloud")).selected(selected == SyncTab::QingYu)
+                .on_click(cx.listener(|w, _, _, cx| { w.qingyu.tab = Some(SyncTab::QingYu); cx.notify(); })))
+            .child(Segment::new(("sync-server", 1usize), tr("自定义 S3 服务器", "Custom S3 Server")).selected(selected == SyncTab::CustomS3)
+                .on_click(cx.listener(|w, _, _, cx| { w.qingyu.tab = Some(SyncTab::CustomS3); cx.notify(); }))))
+    }
+
+    /// 「设置 › 账号」里轻羽账号的部分：资料上面的（登录入口、出错和过期提示）和下面的（添加设备、退出）。
+    pub(crate) fn qy_account_sections(&mut self, window: &Window, cx: &mut Context<Self>) -> (Vec<AnyElement>, Vec<AnyElement>) {
+        // 手机上登录、注册、解锁密钥时，这一步占满页面
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(form) = self.qy_flow_form(false, window, cx) { return (vec![form.into_any_element()], vec![]) }
+        #[cfg(target_family = "wasm")]
+        let _ = window;
+        let v = QingYu::view(cx).clone();
+        let mut above: Vec<AnyElement> = self.qy_error(&v, cx).into_iter().collect();
+        if v.expired.is_some() {
+            above.push(self.qy_expired_notice(&v, cx).into_any_element());
+        } else if v.profile.is_none() {
+            #[cfg(mobile)]
+            let card = if crate::design::rows::NARROW.get() { self.qy_choices(true, false, cx).into_any_element() } else { self.qy_signed_out(true, &v, cx).into_any_element() };
+            #[cfg(not(mobile))]
+            let card = self.qy_signed_out(true, &v, cx).into_any_element();
+            above.push(card);
+            #[cfg(target_family = "wasm")]
+            return (above, vec![self.server_sign_out_group(cx).into_any_element()]);
+            #[cfg(not(target_family = "wasm"))]
+            return (above, vec![]);
         }
-        let switch = crate::design::rows::switch("qy-master-switch", on).when(locked, |s| s.opacity(0.5))
-            .when(!locked, |s| s.on_click(cx.listener(|w, _, _, cx| w.qy_toggle_master_sync(cx))));
-        group("qy-master-sync", None, vec![
-            div().w_full().child(Item::new(tr("云同步", "Cloud sync").to_string()).description(Some(desc.to_string())).child(switch)).into_any_element(),
+        let sign_out = self.qy_sign_out_group(&v, cx).into_any_element();
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(profile) = &v.profile {
+            self.load_qy_devices(&profile.id, false, cx);
+            return (above, vec![self.qy_device_group(&v, cx).into_any_element(), sign_out]);
+        }
+        #[cfg(target_family = "wasm")]
+        return (above, vec![sign_out, self.server_sign_out_group(cx).into_any_element()]);
+        #[cfg(not(target_family = "wasm"))]
+        (above, vec![sign_out])
+    }
+
+    /// 自托管网页：结束这个浏览器在服务器上的登录，和轻羽账号无关。
+    #[cfg(target_family = "wasm")]
+    fn server_sign_out_group(&self, cx: &mut Context<Self>) -> Div {
+        group("server-session", Some(tr("服务器", "Server")), vec![div().w_full().child(Item::new(tr("退出这台服务器", "Sign out of this server").to_string())
+            .description(Some(tr("只退出当前浏览器，再次打开需要输入访问密码。", "Only this browser. Opening it again takes the server password.").to_string()))
+            .child(Button::outline("server-sign-out").sized(ButtonSize::Sm).label(tr("退出", "Sign Out"))
+                .on_click(cx.listener(|_, _, _, cx| crate::web::sign_out(cx))))).into_any_element()])
+    }
+
+    /// 登录过期：说清楚哪边停了，点一下带着原来的邮箱重新登录。
+    fn qy_expired_notice(&self, v: &View, cx: &mut Context<Self>) -> Notice {
+        let email = v.expired.as_ref().map(|p| p.email.clone()).unwrap_or_default();
+        Notice::new(if v.active == Some(SyncBackend::S3) { tr("登录已过期，请重新登录轻羽账号。", "Your session expired. Sign in to QingYu again.") }
+            else { tr("登录已过期，云同步已暂停。本机笔记不受影响。", "Your session expired and cloud sync is paused. Notes on this device aren’t affected.") })
+            .action(Button::primary("qy-sign-in-again").sized(ButtonSize::Sm).label(if v.busy { tr("正在登录…", "Signing in…") } else { tr("重新登录", "Sign In Again") })
+                .disabled(!v.ready || v.busy).relative().children(crate::devtools::anchor_probe("qy-sign-in-again"))
+                .on_click(cx.listener(move |w, _, window, cx| w.open_qy_login(&email, window, cx))))
+    }
+
+    /// 手机上「云同步」总开关单独一组
+    #[cfg(mobile)]
+    pub(crate) fn qy_master_phone(&self, v: &View, cx: &mut Context<Self>) -> Div {
+        use crate::design::mobile::ListRow;
+        let locked = v.busy || matches!(v.sync, SyncPhase::Syncing);
+        crate::settings::phone_group("qy-master-sync", None, Some(qy_master_desc(v.sync_enabled)), vec![
+            ListRow::new("qy-master-switch").title(tr("云同步", "Cloud sync"))
+                .child(div().when(locked, |d| d.opacity(0.5)).child(crate::design::mobile::Switch::new(v.sync_enabled)))
+                .when(locked, |r| r.passive())
+                .when(!locked, |r| r.on_click(cx.listener(|w, _, _, cx| w.qy_toggle_master_sync(cx)))),
         ])
+    }
+
+    /// 「云同步」总开关：关掉后不再同步，本机笔记保持为普通文件，登录态与配置保留，账号页照常可用。
+    #[cfg(not(target_family = "wasm"))]
+    fn qy_master_row(&self, v: &View, cx: &mut Context<Self>) -> Div {
+        let locked = v.busy || matches!(v.sync, SyncPhase::Syncing);
+        let switch = crate::design::rows::switch("qy-master-switch", v.sync_enabled).when(locked, |s| s.opacity(0.5))
+            .when(!locked, |s| s.on_click(cx.listener(|w, _, _, cx| w.qy_toggle_master_sync(cx))));
+        div().w_full().child(Item::new(tr("云同步", "Cloud sync").to_string()).description(Some(qy_master_desc(v.sync_enabled).to_string())).child(switch))
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -354,6 +467,9 @@ impl Workspace {
                 QingYu::set_sync_enabled(false, cx);
             }
         } else {
+            // 打开后还缺密钥的，和登录后一样接着问
+            #[cfg(not(mobile))]
+            { self.qingyu.auto_bind = v.profile.is_some(); }
             QingYu::set_sync_enabled(true, cx);
         }
     }
@@ -365,30 +481,19 @@ impl Workspace {
         self.show_toast_kind(crate::design::ToastTone::Success, tr("已复制同步日志", "Sync log copied"), cx);
     }
 
-    /// 两个页签顶上共用的出错提示与单文件下载失败隔离提示（成功的提示弹成 toast，见 `QingYu::set`）
+    /// 出错提示：账号页和两个同步页签共用（成功的提示弹成 toast，见 `QingYu::set`）
+    fn qy_error(&self, v: &View, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let n = Notice::new(v.error.clone()?);
+        #[cfg(not(target_family = "wasm"))]
+        let n = n.action(Button::ghost("qy-err-copy-log").sized(ButtonSize::Sm).label(tr("复制同步日志", "Copy sync log"))
+            .on_click(cx.listener(|w, _, _, cx| w.copy_qy_sync_log(cx))));
+        Some(n.action(Button::outline("qy-dismiss-err").sized(ButtonSize::Sm).label(tr("知道了", "OK"))
+            .on_click(cx.listener(|_, _, _, cx| QingYu::dismiss_message(cx)))).into_any_element())
+    }
+
+    /// 两个页签顶上共用的出错提示与单文件下载失败隔离提示
     pub(super) fn qy_messages(&self, v: &View, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut out = Vec::new();
-        if let Some(ref err) = v.error {
-            let mut n = Notice::new(err.clone());
-            #[cfg(not(target_family = "wasm"))]
-            {
-                n = n.action(
-                    div().flex().items_center().gap(px(6.))
-                        .child(Button::ghost("qy-err-copy-log").sized(ButtonSize::Sm).label(tr("复制同步日志", "Copy sync log"))
-                            .on_click(cx.listener(|w, _, _, cx| w.copy_qy_sync_log(cx))))
-                        .child(Button::outline("qy-dismiss-err").sized(ButtonSize::Sm).label(tr("知道了", "OK"))
-                            .on_click(cx.listener(|_, _, _, cx| QingYu::dismiss_message(cx)))),
-                );
-            }
-            #[cfg(target_family = "wasm")]
-            {
-                n = n.action(
-                    Button::outline("qy-dismiss-err").sized(ButtonSize::Sm).label(tr("知道了", "OK"))
-                        .on_click(cx.listener(|_, _, _, cx| QingYu::dismiss_message(cx))),
-                );
-            }
-            out.push(n.into_any_element());
-        }
+        let mut out: Vec<AnyElement> = self.qy_error(v, cx).into_iter().collect();
         #[cfg(not(target_family = "wasm"))]
         if v.sync_enabled && !v.missing_downloads.is_empty() {
             let first = &v.missing_downloads[0].label;
@@ -424,7 +529,8 @@ impl Workspace {
         out
     }
 
-    fn qy_signed_out(&self, v: &View, cx: &mut Context<Self>) -> Card {
+    /// 未登录的卡片：账号页说登录有什么用，同步页说轻羽云同步。
+    fn qy_signed_out(&self, account: bool, v: &View, cx: &mut Context<Self>) -> Card {
         let g = geo();
         // 手机能扫电脑上的二维码登录
         #[cfg(mobile)]
@@ -434,16 +540,30 @@ impl Workspace {
         let scan: Option<Button> = None;
         #[cfg(not(target_family = "wasm"))]
         let extra = [
-            Button::outline("qy-signup").label(tr("注册账号", "Sign up")).disabled(v.busy)
-                .on_click(cx.listener(|w, _, window, cx| w.open_qy_account(false, window, cx))),
-            Button::outline("qy-forget").label(tr("找回密码", "Forgot password")).disabled(v.busy)
-                .on_click(cx.listener(|w, _, window, cx| w.open_qy_account(true, window, cx))),
-        ];
+            Some(Button::outline("qy-signup").label(tr("注册账号", "Sign up")).disabled(v.busy)
+                .on_click(cx.listener(|w, _, window, cx| w.open_qy_account(false, window, cx)))),
+            account.then(|| Button::outline("qy-forget").label(tr("找回密码", "Forgot password")).disabled(v.busy)
+                .on_click(cx.listener(|w, _, window, cx| w.open_qy_account(true, window, cx)))),
+        ].into_iter().flatten();
         #[cfg(target_family = "wasm")]
         let extra = [
             Button::outline("qy-server-device-code").label(tr("使用轻羽设备码", "Use a QingYu device code")).disabled(!v.ready || v.busy)
                 .on_click(cx.listener(|w, _, window, cx| w.open_qy_server_code(window, cx))),
         ];
+        let (glyph, title, about) = if account {
+            ("ft-person", tr("登录轻羽账号", "Sign in to QingYu"), if cfg!(target_family = "wasm") {
+                tr("登录后可以使用轻羽云同步，昵称和头像也会跟着账号走。", "Sign in to sync with QingYu Cloud. Your name and picture come with your account.")
+            } else if cfg!(mobile) {
+                tr("登录后可以使用轻羽云同步，昵称和头像也会跟着账号走。不登录也能正常使用，笔记保存在这台设备上。",
+                    "Sign in to sync with QingYu Cloud. Your name and picture come with your account. You can also keep writing without one; notes stay on this device.")
+            } else {
+                tr("登录后可以使用轻羽云同步，昵称和头像也会跟着账号走。不登录也能正常使用，笔记保存在这台电脑上。",
+                    "Sign in to sync with QingYu Cloud. Your name and picture come with your account. You can also keep writing without one; notes stay on this computer.")
+            })
+        } else {
+            ("cloud", tr("使用轻羽云同步你的笔记", "Sync your notes with QingYu Cloud"), tr("笔记在你的各台设备间自动同步。内容经过端到端加密，除了你，没有人能看到。",
+                "Your notes sync automatically across your devices. They're end-to-end encrypted, so no one but you can read them."))
+        };
         Card::new("qy-intro")
             .w_full()
             .items_center()
@@ -458,7 +578,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(icon("cloud", 22., color::foreground())),
+                    .child(icon(glyph, 22., color::foreground())),
             )
             .child(
                 div()
@@ -467,7 +587,7 @@ impl Workspace {
                     .line_height(px(24.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(color::foreground())
-                    .child(tr("使用轻羽云同步你的笔记", "Sync your notes with QingYu Cloud")),
+                    .child(title),
             )
             .child(
                 div()
@@ -476,10 +596,7 @@ impl Workspace {
                     .text_size(px(g.text))
                     .line_height(px(g.text * 1.5))
                     .text_color(color::muted_foreground())
-                    .child(crate::ui::ui_para(SharedString::from(tr(
-                        "笔记在你的各台设备间自动同步。内容经过端到端加密，除了你，没有人能看到。",
-                        "Your notes sync automatically across your devices. They're end-to-end encrypted, so no one but you can read them.",
-                    )))),
+                    .child(crate::ui::ui_para(SharedString::from(about))),
             )
             .child(
                 div()
@@ -497,6 +614,7 @@ impl Workspace {
                                 tr("登录轻羽账号", "Sign in to QingYu")
                             })
                             .disabled(!v.ready || v.busy)
+                            .relative().children(crate::devtools::anchor_probe("qy-open-login"))
                             .on_click(cx.listener(|w, _, window, cx| w.open_qy_login("", window, cx))),
                     )
                     .children(scan)
@@ -504,128 +622,42 @@ impl Workspace {
             )
     }
 
-    fn qy_account_card(&self, v: &View, cx: &mut Context<Self>) -> Card {
-        let g = geo();
-        let p = v.profile.as_ref().unwrap();
-        let who = if !p.display_name.is_empty() {
-            p.display_name.clone()
-        } else if !p.name.is_empty() {
-            p.name.clone()
-        } else {
-            p.email.clone()
-        };
-        let sub_desc = match &v.subscription {
-            Some(s) if s.active => {
-                let kind = if s.paid { tr("付费套餐", "Paid plan") } else { tr("免费试用", "Free trial") };
-                match &s.expires_at {
-                    Some(exp) => format!("{kind} · {} {}", tr("到期", "Expires"), exp.split('T').next().unwrap_or(exp)),
-                    None => kind.to_string(),
-                }
-            }
-            Some(_) => tr("写入权益已到期（已有空间仍可读取）", "Write access expired (read-only)").to_string(),
-            None => API_ORIGIN.to_string(),
-        };
-
-        let actions = div().flex_none().flex().items_center().gap(px(6.));
-        #[cfg(not(any(target_family = "wasm", mobile)))]
-        let actions = actions
-            .child(
-                Button::outline("qy-add-device").sized(ButtonSize::Sm).label(tr("添加设备", "Add Device"))
-                    .disabled(v.busy).on_click(cx.listener(|w, _, _, cx| {
-                        let ticker = cx.spawn(async move |weak, cx| loop {
-                            cx.background_executor().timer(Duration::from_secs(1)).await;
-                            if !weak.update(cx, |w, cx| {
-                                if !matches!(w.qingyu.dialog, Some(QingYuDialog::DeviceLink { .. })) { return false }
-                                if QingYu::view(cx).device_link_refresh_due(Instant::now()) { QingYu::create_device_link(cx); }
-                                cx.notify();
-                                true
-                            }).unwrap_or(false) { break; }
-                        });
-                        w.qingyu.dialog = Some(QingYuDialog::DeviceLink { _ticker: ticker });
-                        QingYu::create_device_link(cx);
-                    })),
-            );
-        #[cfg(not(target_family = "wasm"))]
-        let actions = actions.when(can_redeem(), |a| a
-            .child(Button::outline("qy-redeem").sized(ButtonSize::Sm).label(tr("激活码", "Redeem")).disabled(v.busy)
-                .on_click(cx.listener(|w, _, window, cx| w.open_qy_redeem(window, cx)))));
-
-        let actions = actions.child(Button::ghost("qy-refresh").sized(ButtonSize::Sm).label(tr("刷新", "Refresh"))
-            .disabled(v.busy).on_click(cx.listener(|_, _, _, cx| QingYu::refresh_account(cx))));
-        let phone = crate::design::rows::NARROW.get();
-        let detail = |text: String| div().text_size(px(g.text - 1.)).text_color(color::muted_foreground()).truncate().child(text);
-        let names = div().flex_1().min_w_0().flex().flex_col().gap(px(2.))
-            .child(div().text_size(px(g.text)).font_weight(FontWeight::MEDIUM).text_color(color::foreground()).truncate().child(who.clone()))
-            .when(!phone, |d| d.child(detail(format!("{} · {}", p.email, sub_desc))))
-            .when(phone && who != p.email && !p.email.is_empty(), |d| d.child(detail(p.email.clone())))
-            .when(phone && v.subscription.is_some(), |d| d.child(div().text_size(px(g.text - 1.)).text_color(color::muted_foreground()).child(crate::ui::ui_para(sub_desc))));
-        let head = div().w_full().flex().items_center().gap(px(12.)).child(Avatar::new(&who).picture(v.avatar_path.clone()).sized(38.)).child(names);
+    /// 「轻羽云」分组：套餐和空间用量。账号是谁在「设置 › 账号」，这里不再写。
+    pub(crate) fn qy_plan_group(&self, v: &View, cx: &mut Context<Self>) -> Div {
         #[cfg(mobile)]
-        let head = head.when(phone, |d| d.child(Button::ghost("qy-account-actions").icon("ellipsis").size(px(crate::design::mobile::GLASS))
-            .tip(tr("账号操作", "Account actions"), None)
-            .on_click(cx.listener(|w, _, _, cx| { w.qingyu.dialog = Some(QingYuDialog::AccountActions); cx.notify(); }))));
-        let mut card = Card::new("qy-account").w_full()
-            .child(div().w_full().px(px(g.item_px)).py(px(g.item_py)).child(head.when(!phone, |d| d.child(actions))));
-
+        if crate::design::rows::NARROW.get() { return self.qy_plan_phone(v, cx); }
+        let g = geo();
+        let desc = v.subscription.as_ref().map(|s| if s.active {
+            let kind = if s.paid { tr("付费套餐", "Paid plan") } else { tr("免费试用", "Free trial") };
+            match &s.expires_at {
+                Some(exp) => format!("{kind} · {} {}", tr("到期", "Expires"), exp.split('T').next().unwrap_or(exp)),
+                None => kind.to_string(),
+            }
+        } else { tr("写入权益已到期（已有空间仍可读取）", "Write access expired (read-only)").to_string() });
+        let plan = Item::new(tr("套餐", "Plan").to_string()).description(desc)
+            .child(Button::ghost("qy-refresh").sized(ButtonSize::Sm).label(tr("刷新", "Refresh"))
+                .disabled(v.busy).on_click(cx.listener(|_, _, _, cx| QingYu::refresh_account(cx))));
+        #[cfg(not(target_family = "wasm"))]
+        let plan = plan.when(can_redeem(), |i| i.child(Button::outline("qy-redeem").sized(ButtonSize::Sm).label(tr("激活码", "Redeem")).disabled(v.busy)
+            .on_click(cx.listener(|w, _, window, cx| w.open_qy_redeem(window, cx)))));
+        let mut rows = vec![div().w_full().child(plan).into_any_element()];
         if let Some(ref u) = v.usage {
-            let quota = u.quota_bytes.max(1) as f32;
-            let ratio = (u.used_bytes as f32 / quota).clamp(0.0, 1.0);
-            card = card.child(Separator::new()).child(
-                div()
-                    .w_full()
-                    .px(px(g.item_px))
-                    .py(px(g.item_py))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(px(g.text))
-                                    .text_color(color::foreground())
-                                    .child(tr("轻羽云空间", "QingYu storage")),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(g.text - 1.))
-                                    .text_color(color::muted_foreground())
-                                    .child(format!(
-                                        "{} / {}",
-                                        fmt_bytes(u.used_bytes),
-                                        fmt_bytes(u.quota_bytes)
-                                    )),
-                            ),
-                    )
-                    .child(Progress::new(ratio)),
-            );
+            let ratio = (u.used_bytes as f32 / u.quota_bytes.max(1) as f32).clamp(0.0, 1.0);
+            rows.push(div().w_full().px(px(g.item_px)).py(px(g.item_py)).flex().flex_col().gap(px(8.))
+                .child(div().flex().items_baseline().justify_between()
+                    .child(div().text_size(px(g.text)).text_color(color::foreground()).child(tr("轻羽云空间", "QingYu storage")))
+                    .child(div().text_size(px(g.text - 1.)).text_color(color::muted_foreground())
+                        .child(format!("{} / {}", fmt_bytes(u.used_bytes), fmt_bytes(u.quota_bytes)))))
+                .child(Progress::new(ratio)).into_any_element());
         }
-        card
+        group("qy-plan-group", Some(tr("轻羽云", "QingYu Cloud")), rows)
     }
 
-    /// 手机上的账号分组：头像那一行点开「账号操作」，下面是套餐、激活码和空间用量，和其他设置页一样是 ListRow 分组。
+    /// 手机上的「轻羽云」分组：套餐、激活码、刷新和空间用量，和其他设置页一样是 ListRow。
     #[cfg(mobile)]
-    fn qy_account_phone(&self, v: &View, cx: &mut Context<Self>) -> Div {
-        use crate::design::mobile::{ListRow, tone, GROUP_R, ROW_PX};
-        let t = crate::platform::text;
-        let p = v.profile.as_ref().unwrap();
-        let who = [&p.display_name, &p.name, &p.email].into_iter().find(|s| !s.is_empty()).cloned().unwrap_or_default();
-        let head = div().id("qy-account-head").w_full().px(px(ROW_PX)).py(px(14.)).flex().items_center().gap(px(14.))
-            .rounded_t(px(GROUP_R)).active(|s| s.bg(tone::pressed()))
-            .child(Avatar::new(&who).picture(v.avatar_path.clone()).sized(48.))
-            .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.))
-                .child(div().text_size(px(t(17.))).line_height(px(t(22.))).font_weight(FontWeight::SEMIBOLD).text_color(tone::title()).truncate().child(who.clone()))
-                .when(who != p.email && !p.email.is_empty(), |d| d.child(div().text_size(px(t(15.))).line_height(px(t(20.))).text_color(tone::caption()).truncate().child(p.email.clone()))))
-            .child(icon("chevron-right", 16., tone::chevron()).flex_none())
-            .on_click(cx.listener(|w, _, _, cx| {
-                crate::platform::haptic(crate::platform::Haptic::Light);
-                w.qingyu.dialog = Some(QingYuDialog::AccountActions);
-                cx.notify();
-            }));
-        let mut rows = vec![head.into_any_element()];
+    fn qy_plan_phone(&self, v: &View, cx: &mut Context<Self>) -> Div {
+        use crate::design::mobile::{ListRow, tone, ROW_PX};
+        let mut rows = Vec::new();
         if let Some(s) = &v.subscription {
             let kind = if !s.active { tr("已到期", "Expired") } else if s.paid { tr("付费套餐", "Paid plan") } else { tr("免费试用", "Free trial") };
             let sub = if !s.active { Some(tr("写入权益已到期，已有空间仍可读取", "Write access expired; existing storage stays readable").to_string()) }
@@ -633,11 +665,13 @@ impl Workspace {
             rows.push(ListRow::new("qy-plan").passive().title(tr("套餐", "Plan")).subtitle(sub).detail(kind).into_any_element());
         }
         if can_redeem() {
-            rows.push(ListRow::new("qy-redeem").title(tr("激活码", "Redeem")).chevron()
-                .when(v.usage.is_none(), |r| r.ends(false, true))
+            rows.push(ListRow::new("qy-redeem").title(tr("激活码", "Redeem")).chevron().ends(rows.is_empty(), false)
                 .when(v.busy, |r| r.passive().opacity(0.5))
                 .when(!v.busy, |r| r.on_click(cx.listener(|w, _, window, cx| w.open_qy_redeem(window, cx)))).into_any_element());
         }
+        rows.push(ListRow::new("qy-refresh").title(tr("刷新", "Refresh")).ends(rows.is_empty(), v.usage.is_none())
+            .when(v.busy, |r| r.passive().opacity(0.5))
+            .when(!v.busy, |r| r.on_click(cx.listener(|_, _, _, cx| QingYu::refresh_account(cx)))).into_any_element());
         if let Some(ref u) = v.usage {
             let ratio = (u.used_bytes as f32 / u.quota_bytes.max(1) as f32).clamp(0.0, 1.0);
             rows.push(div().w_full().flex().flex_col()
@@ -647,25 +681,192 @@ impl Workspace {
                     .child(div().h_full().w(relative(ratio)).min_w(px(6.)).rounded_full().bg(tone::accent())))
                 .into_any_element());
         }
-        crate::settings::phone_group_mixed("qy-account", None, None, rows)
+        crate::settings::phone_group_mixed("qy-plan-group", Some(tr("轻羽云", "QingYu Cloud")), None, rows)
     }
 
-    /// 手机上的「同步」：开关、笔记库和「立即同步」一组，密钥单独一组，说明放在组下面，
+    #[cfg(not(any(target_family = "wasm", mobile)))]
+    fn qy_add_device_row(&self, v: &View, cx: &mut Context<Self>) -> AnyElement {
+        let add = Button::outline("qy-add-device").sized(ButtonSize::Sm).label(tr("添加设备", "Add Device")).disabled(v.busy)
+            .on_click(cx.listener(|w, _, _, cx| {
+                let ticker = cx.spawn(async move |weak, cx| loop {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    if !weak.update(cx, |w, cx| {
+                        if !matches!(w.qingyu.dialog, Some(QingYuDialog::DeviceLink { .. })) { return false }
+                        if QingYu::view(cx).device_link_refresh_due(Instant::now()) { QingYu::create_device_link(cx); }
+                        cx.notify();
+                        true
+                    }).unwrap_or(false) { break; }
+                });
+                w.qingyu.dialog = Some(QingYuDialog::DeviceLink { _ticker: ticker });
+                QingYu::create_device_link(cx);
+            }));
+        div().w_full().child(Item::new(tr("添加设备", "Add Device").to_string())
+            .description(Some(tr("用手机扫码登录同一账号。二维码 5 分钟内有效。", "Scan with your phone to sign in to the same account. The code lasts 5 minutes.").to_string()))
+            .child(add)).into_any_element()
+    }
+
+    /// 取设备列表。每次画账号页都会来问，只有换了账号、过了 `DEVICES_FRESH` 或 `force` 才真的去取。
+    #[cfg(not(target_family = "wasm"))]
+    fn load_qy_devices(&mut self, account: &str, force: bool, cx: &mut Context<Self>) {
+        let d = &mut self.qingyu.devices;
+        if d.account != account { *d = Devices { account: account.to_string(), ..Devices::default() }; }
+        if d.loading || d.revoking || !force && d.asked.is_some_and(|at| at.elapsed() < DEVICES_FRESH) { return }
+        let Some(rx) = super::runtime::device_sessions(cx) else { return };
+        d.asked = Some(Instant::now());
+        d.loading = true;
+        d.turn += 1;
+        let turn = d.turn;
+        let account = account.to_string();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_executor().spawn(async move { rx.recv() }).await;
+            let _ = this.update(cx, |w, cx| {
+                let d = &mut w.qingyu.devices;
+                if d.account != account || d.turn != turn { return }
+                d.loading = false;
+                match result {
+                    Ok(Ok(list)) => { d.list = list; d.failed = false; }
+                    _ => d.failed = true,
+                }
+                cx.refresh_windows();
+            });
+        }).detach();
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn revoke_qy_device(&mut self, device: Option<DeviceSession>, cx: &mut Context<Self>) {
+        let d = &mut self.qingyu.devices;
+        if d.revoking { return }
+        let id = device.map(|d| d.id);
+        let Some(rx) = super::runtime::revoke_sessions(id.clone(), cx) else { return };
+        d.revoking = true;
+        d.loading = false;
+        d.turn += 1;
+        let account = d.account.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_executor().spawn(async move { rx.recv() }).await;
+            let _ = this.update(cx, |w, cx| {
+                let d = &mut w.qingyu.devices;
+                if d.account != account { return }
+                d.revoking = false;
+                if matches!(result, Ok(Ok(()))) {
+                    d.list.retain(|s| s.current || id.as_ref().is_some_and(|id| *id != s.id));
+                    let done = if id.is_some() { tr("已让这台设备退出登录", "Device signed out") } else { tr("已让其他设备退出登录", "Other devices signed out") };
+                    w.show_toast_kind(crate::design::ToastTone::Success, done, cx);
+                } else {
+                    w.show_toast_kind(crate::design::ToastTone::Error, tr("没能让设备退出登录，请稍后重试", "Couldn’t sign the device out. Try again later."), cx);
+                }
+                w.load_qy_devices(&account, true, cx);
+                cx.refresh_windows();
+            });
+        }).detach();
+        cx.notify();
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn qy_device_group(&self, v: &View, cx: &mut Context<Self>) -> Div {
+        let d = &self.qingyu.devices;
+        let others = d.list.iter().filter(|s| !s.current).count();
+        let busy = v.busy || d.revoking;
+        #[cfg(not(mobile))]
+        let add = self.qy_add_device_row(v, cx);
+        let ask = |device: Option<DeviceSession>| cx.listener(move |w: &mut Self, _: &ClickEvent, _, cx| {
+            w.qingyu.dialog = Some(QingYuDialog::SignOutDevice(device.clone()));
+            cx.notify();
+        });
+        let retry = cx.listener(|w: &mut Self, _: &ClickEvent, _, cx| {
+            let account = w.qingyu.devices.account.clone();
+            w.load_qy_devices(&account, true, cx);
+            cx.notify();
+        });
+        let failed = tr("没能获取设备列表", "Couldn’t load your devices");
+        #[cfg(mobile)]
+        if crate::design::rows::NARROW.get() {
+            use crate::design::mobile::{ListRow, tone};
+            // 能点的字用强调色，和灰色的「本机」分开
+            let action = |s: &'static str| div().text_size(px(crate::platform::text(17.))).text_color(tone::accent()).child(s);
+            let mut rows: Vec<ListRow> = d.list.iter().map(|s| {
+                let row = ListRow::new(SharedString::from(format!("qy-device-{}", s.id))).title(qy_device_name(s)).subtitle(Some(qy_device_about(s)));
+                if s.current { row.passive().detail(tr("本机", "This device")) }
+                else {
+                    row.child(action(tr("退出登录", "Sign out")))
+                        .when(busy, |r| r.passive().opacity(0.5)).when(!busy, |r| r.on_click(ask(Some(s.clone()))))
+                }
+            }).collect();
+            if d.failed { rows.push(ListRow::new("qy-devices-retry").title(failed).child(action(tr("重试", "Retry"))).on_click(retry)); }
+            else if d.list.is_empty() && (d.loading || d.asked.is_none()) { rows.push(ListRow::new("qy-devices-loading").passive().title(tr("正在获取设备列表…", "Loading devices…"))); }
+            if others > 1 {
+                rows.push(ListRow::new("qy-devices-all").title(tr("退出其他所有设备", "Sign Out All Other Devices")).destructive(true).centered()
+                    .when(busy, |r| r.passive().opacity(0.5)).when(!busy, |r| r.on_click(ask(None))));
+            }
+            return crate::settings::phone_group("qy-devices", Some(tr("设备", "Devices")), None, rows);
+        }
+        #[cfg(not(mobile))]
+        let mut rows = vec![add];
+        #[cfg(mobile)]
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for s in &d.list {
+            let item = Item::new(qy_device_name(s)).description(Some(qy_device_about(s)));
+            rows.push(div().w_full().child(if s.current { item.child(crate::design::Badge::outline(tr("本机", "This device"))) }
+                else {
+                    item.child(Button::outline(SharedString::from(format!("qy-device-out-{}", s.id))).sized(ButtonSize::Sm).label(tr("退出登录", "Sign out"))
+                        .disabled(busy).on_click(ask(Some(s.clone()))))
+                }).into_any_element());
+        }
+        if d.failed {
+            rows.push(div().w_full().child(Item::new(failed)
+                .child(Button::outline("qy-devices-retry").sized(ButtonSize::Sm).label(tr("重试", "Retry")).disabled(d.loading).on_click(retry))).into_any_element());
+        } else if d.list.is_empty() && (d.loading || d.asked.is_none()) {
+            rows.push(div().w_full().child(Item::new(tr("正在获取设备列表…", "Loading devices…")).child(Spinner::new(16.).id("qy-devices-busy"))).into_any_element());
+        }
+        if others > 1 {
+            rows.push(div().w_full().child(Item::new(tr("退出其他所有设备", "Sign Out All Other Devices"))
+                .description(Some(tr("只保留本机的登录。", "Only this device stays signed in.")))
+                .child(Button::destructive("qy-devices-all").sized(ButtonSize::Sm).label(tr("全部退出", "Sign out all")).disabled(busy).on_click(ask(None)))).into_any_element());
+        }
+        group("qy-devices", Some(tr("设备", "Devices")), rows)
+    }
+
+    fn qy_sign_out_group(&self, v: &View, cx: &mut Context<Self>) -> Div {
+        let desc = if cfg!(target_family = "wasm") {
+            tr("服务器上的笔记会保留，只是停止与轻羽云同步。", "Notes stay on the server and stop syncing with QingYu.")
+        } else if cfg!(mobile) {
+            tr("笔记会留在这台设备上，轻羽云同步会停止。", "Your notes stay on this device; syncing with QingYu Cloud stops.")
+        } else {
+            tr("笔记会留在这台电脑上，轻羽云同步会停止。", "Your notes stay on this computer; syncing with QingYu Cloud stops.")
+        };
+        let ask = cx.listener(|w: &mut Self, _: &ClickEvent, _, cx| { w.qingyu.dialog = Some(QingYuDialog::SignOut); cx.notify(); });
+        #[cfg(mobile)]
+        if crate::design::rows::NARROW.get() {
+            return crate::settings::phone_group("qy-footer", None, Some(desc), vec![
+                crate::design::mobile::ListRow::new("qy-sign-out").title(tr("退出登录", "Sign out")).destructive(true).centered()
+                    .when(v.busy, |r| r.passive().opacity(0.5)).when(!v.busy, |r| r.on_click(ask)),
+            ]);
+        }
+        group("qy-footer", None, vec![div().w_full().child(Item::new(tr("退出轻羽账号", "Sign out of QingYu").to_string()).description(Some(desc.to_string()))
+            .child(Button::outline("qy-sign-out").sized(ButtonSize::Sm).label(tr("退出登录", "Sign out")).disabled(v.busy)
+                .relative().children(crate::devtools::anchor_probe("qy-sign-out")).on_click(ask))).into_any_element()])
+    }
+
+    /// 手机上的「同步」：笔记库和「立即同步」一组，密钥单独一组，说明放在组下面，
     /// 不再把桌面的按钮挤进一行里。
     #[cfg(mobile)]
     fn qy_sync_phone(&self, backend: SyncBackend, v: &View, cx: &mut Context<Self>) -> Div {
         use crate::design::mobile::ListRow;
         use crate::settings::phone_group;
         let here = v.active == Some(backend);
-        let on = v.syncing_to(backend);
         let syncing = matches!(v.sync, SyncPhase::Syncing);
-        let locked = v.busy || syncing;
-        let title = match backend { SyncBackend::QingYu => tr("同步到轻羽云", "Sync to QingYu Cloud"), SyncBackend::S3 => tr("同步到自定义 S3", "Sync to custom S3") };
-        let mut rows = vec![ListRow::new(("qy-sync-switch", backend as usize)).title(title)
-            .child(div().when(locked, |d| d.opacity(0.5)).child(crate::design::mobile::Switch::new(on)))
-            .when(locked, |r| r.passive())
-            .when(!locked, |r| r.on_click(cx.listener(move |w, _, window, cx| w.qy_toggle_sync(backend, window, cx))))];
-        if here && let Some(ref f) = v.folder {
+        let col = div().w_full().flex().flex_col().gap(px(geo().section_gap));
+        if !here {
+            let (desc, label) = qy_use_prompt(v);
+            let locked = v.busy || syncing;
+            return col.child(phone_group(("qy-sync-group", backend as usize), Some(tr("同步", "Sync")), Some(desc), vec![
+                ListRow::new(("qy-use", backend as usize)).title(label)
+                    .when(locked, |r| r.passive().opacity(0.5))
+                    .when(!locked, |r| r.on_click(cx.listener(move |w, _, _, cx| w.qy_use_backend(backend, cx)))),
+            ]));
+        }
+        let mut rows = Vec::new();
+        if let Some(ref f) = v.folder {
             rows.push(ListRow::new("qy-folder").passive().title(f.name.clone()).subtitle(Some(qy_status_text(v)))
                 .when(syncing, |r| r.child(Spinner::new(16.).id("qy-sync-spin"))));
             let idle = syncing || v.busy;
@@ -682,11 +883,7 @@ impl Workspace {
                     w.copy_qy_sync_log(cx);
                 })));
         }
-        // 开着同步时状态已经写在笔记库那一行，说明只在没同步时给
-        let desc = if on { None } else { Some(qy_switch_desc(backend, v)) };
-        let col = div().w_full().flex().flex_col().gap(px(geo().section_gap))
-            .child(phone_group(("qy-sync-group", backend as usize), Some(tr("同步", "Sync")), desc, rows));
-        if !here { return col; }
+        let col = col.when(!rows.is_empty(), |d| d.child(phone_group(("qy-sync-group", backend as usize), Some(tr("同步", "Sync")), None, rows)));
         let custom_s3 = v.active == Some(SyncBackend::S3);
         let key = if v.key_unlocked {
             let desc = if v.recovered {
@@ -715,7 +912,7 @@ impl Workspace {
                     .when(v.busy, |r| r.passive().opacity(0.5))
                     .when(!v.busy, |r| r.on_click(cx.listener(move |w, _, window, cx| {
                         if matches!(QingYu::view(cx).key_state, Some(KeyState::MissingKey)) { QingYu::refresh_account(cx); }
-                        else { w.open_qy_unlock(is_new, false, window, cx); }
+                        else { w.open_qy_unlock(is_new, window, cx); }
                     }))),
             ]))
         };
@@ -724,71 +921,39 @@ impl Workspace {
         col
     }
 
-    #[cfg(mobile)]
-    pub(super) fn close_qy_account_actions(&mut self, cx: &mut Context<Self>) {
-        crate::phone::sheet_closed("qy-account-actions");
-        self.qingyu.dialog = None;
-        cx.notify();
-    }
-
-    #[cfg(mobile)]
-    fn qy_account_actions(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        use crate::design::mobile::{self, ListRow};
-        let busy = QingYu::view(cx).busy;
-        let body = div().id("qy-account-actions-list").min_h_0().overflow_y_scroll().pb(px(8.)).flex().flex_col()
-            .child(ListRow::new("qy-refresh").title(tr("刷新", "Refresh"))
-                .when(busy, |r| r.passive().opacity(0.5))
-                .when(!busy, |r| r.on_click(cx.listener(|w, _, _, cx| { w.close_qy_account_actions(cx); QingYu::refresh_account(cx); }))));
-        crate::settings::phone_sheet("qy-account-actions", tr("账号操作", "Account actions").into(), false,
-            body.px(px(mobile::EDGE)).into_any_element(), |w, _, cx| w.close_qy_account_actions(cx), window, cx)
-    }
-
-    /// 「同步」分组，轻羽云和自定义 S3 共用：第一行是这一边的同步开关，这一边是当前后端时下面接
-    /// 密钥和笔记库两行（有冲突时再接一组待处理冲突）。
+    /// 手机和网页的「同步」分组，轻羽云和自定义 S3 共用。桌面把这几行并进了第一张卡片（`qy_sync_page`）。
+    #[cfg(any(mobile, target_family = "wasm"))]
     pub(super) fn qy_sync_group(&self, backend: SyncBackend, v: &View, cx: &mut Context<Self>) -> Div {
         #[cfg(mobile)]
         if crate::design::rows::NARROW.get() { return self.qy_sync_phone(backend, v, cx); }
-        let g = geo();
-        let mut rows: Vec<AnyElement> = Vec::new();
-        #[cfg(not(target_family = "wasm"))]
-        rows.push(self.qy_switch_row(backend, v, cx).into_any_element());
-        let here = v.active == Some(backend);
-        if here {
-            rows.push(self.qy_key_row(v, cx).into_any_element());
-            rows.extend(self.qy_folder_rows(v, cx));
-        }
-        let sync = group(("qy-sync-group", backend as usize), Some(tr("同步", "Sync")), rows);
-        #[cfg(not(target_family = "wasm"))]
-        if here && !v.conflicts.is_empty() && let Some(ref f) = v.folder {
-            return div().w_full().flex().flex_col().gap(px(g.section_gap)).child(sync).child(self.qy_conflicts(&f.path, v, cx));
-        }
-        let _ = g;
-        sync
+        group(("qy-sync-group", backend as usize), Some(tr("同步", "Sync")), self.qy_sync_rows(backend, v, cx))
     }
 
-    /// 同步开关：打开就是让这一边同步。另一边正在同步时先确认，确认后那边停下、账号和配置都留着；
-    /// 这一边本来就是当前后端时，开关就是暂停 / 继续。同步进行中不让拨，免得半路换后端。
-    #[cfg(not(target_family = "wasm"))]
-    fn qy_switch_row(&self, backend: SyncBackend, v: &View, cx: &mut Context<Self>) -> Div {
-        let on = v.syncing_to(backend);
-        let title = match backend { SyncBackend::QingYu => tr("同步到轻羽云", "Sync to QingYu Cloud"), SyncBackend::S3 => tr("同步到自定义 S3", "Sync to custom S3") };
-        let desc = qy_switch_desc(backend, v);
-        let locked = v.busy || matches!(v.sync, SyncPhase::Syncing);
-        let id = SharedString::from(format!("qy-sync-switch-{}", backend as usize));
-        let switch = crate::design::rows::switch(id.clone(), on).when(locked, |s| s.opacity(0.5))
-            .when(!locked, |s| s.on_click(cx.listener(move |w, _, window, cx| w.qy_toggle_sync(backend, window, cx))));
-        div().w_full().child(Item::new(title.to_string()).description(Some(desc.to_string()))
-            .child(div().relative().child(switch).children(crate::devtools::anchor_probe(id))))
+    /// 正在用的那一边是笔记库和密钥两行，没在用的那一边只有一行，给按钮换过来。
+    fn qy_sync_rows(&self, backend: SyncBackend, v: &View, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        #[cfg(not(target_family = "wasm"))]
+        if v.active != Some(backend) { return vec![self.qy_use_row(backend, v, cx).into_any_element()]; }
+        if v.active != Some(backend) { return vec![]; }
+        let mut rows = self.qy_folder_rows(v, cx);
+        rows.push(self.qy_key_row(v, cx).into_any_element());
+        rows
     }
 
+    /// 这一边没在同步：给一个按钮换过来。同步进行中不让点，免得半路换后端。
     #[cfg(not(target_family = "wasm"))]
-    fn qy_toggle_sync(&mut self, backend: SyncBackend, window: &mut Window, cx: &mut Context<Self>) {
-        let v = QingYu::view(cx);
-        if v.active == Some(backend) {
-            if v.key_unlocked { QingYu::pause(!v.paused, cx); }
-            else { self.open_qy_key_for_sync(window, cx); }
-        }
-        else if v.active.is_some() { self.qingyu.dialog = Some(QingYuDialog::Switch(backend)); cx.notify(); }
+    fn qy_use_row(&self, backend: SyncBackend, v: &View, cx: &mut Context<Self>) -> Div {
+        let (desc, label) = qy_use_prompt(v);
+        let id = SharedString::from(format!("qy-use-{}", backend as usize));
+        div().w_full().child(Item::new(tr("没有同步到这里", "Not syncing here").to_string()).description(Some(desc.to_string()))
+            .child(Button::outline(id.clone()).sized(ButtonSize::Sm).label(label).relative().children(crate::devtools::anchor_probe(id))
+                .disabled(v.busy || matches!(v.sync, SyncPhase::Syncing))
+                .on_click(cx.listener(move |w, _, _, cx| w.qy_use_backend(backend, cx)))))
+    }
+
+    /// 改用这一边同步。另一边正在用时先确认，换过来后那边停下、账号和配置都留着。
+    #[cfg(not(target_family = "wasm"))]
+    fn qy_use_backend(&mut self, backend: SyncBackend, cx: &mut Context<Self>) {
+        if QingYu::view(cx).active.is_some() { self.qingyu.dialog = Some(QingYuDialog::Switch(backend)); cx.notify(); }
         else { QingYu::activate(backend, cx); }
     }
 
@@ -829,7 +994,7 @@ impl Workspace {
         let (desc, btn_label, is_new) = qy_key_prompt(custom_s3, v.key_state.as_ref());
         div().w_full().child(row.description(Some(desc.to_string()))
             .when(!(custom_s3 && v.key_state == Some(KeyState::V1Ready)), |i| i.child(
-                Button::outline("qy-unlock-btn")
+                Button::primary("qy-unlock-btn")
                     .sized(ButtonSize::Sm)
                     .label(btn_label)
                     .relative().children(crate::devtools::anchor_probe("qy-unlock-btn"))
@@ -838,7 +1003,7 @@ impl Workspace {
                         if matches!(QingYu::view(cx).key_state, Some(KeyState::MissingKey)) {
                             QingYu::refresh_account(cx);
                         } else {
-                            w.open_qy_unlock(is_new, false, window, cx);
+                            w.open_qy_unlock(is_new, window, cx);
                         }
                     })),
             )))
@@ -849,7 +1014,8 @@ impl Workspace {
         #[cfg(not(target_family = "wasm"))]
         let g = geo();
         let syncing = matches!(v.sync, SyncPhase::Syncing);
-        let sync_now = Button::primary("qy-sync-now")
+        // 没解锁时主按钮是下一行的「输入密钥」
+        let sync_now = Button::new("qy-sync-now", if v.key_unlocked { ButtonVariant::Primary } else { ButtonVariant::Outline })
             .sized(ButtonSize::Sm)
             .label(tr("立即同步", "Sync now"))
             .disabled(syncing || v.busy || cfg!(target_family = "wasm") && !v.key_unlocked)
@@ -949,37 +1115,6 @@ impl Workspace {
         group("qy-conflicts-group", Some(tr("待处理冲突", "Conflicts to Review")), conflict_rows)
     }
 
-    fn qy_footer(&self, cx: &mut Context<Self>) -> Div {
-        group(
-            "qy-footer",
-            None,
-            vec![
-                div()
-                    .w_full()
-                    .child(
-                        Item::new(tr("退出轻羽账号", "Sign out of QingYu").to_string())
-                            .description(Some(
-                                if cfg!(target_family = "wasm") {
-                                    tr("服务器上的笔记会保留，只是停止与轻羽云同步。", "Notes stay on the server and stop syncing with QingYu.")
-                                } else if cfg!(mobile) {
-                                    tr("本机文件夹和笔记会保留，只是停止与轻羽云同步。", "Local folders and notes stay on this device; syncing with QingYu stops.")
-                                } else {
-                                    tr("本机文件夹和笔记会保留，只是停止与轻羽云同步。", "Local folders and notes stay on this computer; syncing with QingYu stops.")
-                                }.to_string(),
-                            ))
-                            .child(
-                                Button::outline("qy-sign-out")
-                                    .sized(ButtonSize::Sm)
-                                    .label(tr("退出登录", "Sign out"))
-                                    .disabled(cfg!(target_family = "wasm") && QingYu::view(cx).busy)
-                                    .on_click(cx.listener(|w, _, _, cx| QingYu::logout(w.window, cx))),
-                            ),
-                    )
-                    .into_any_element(),
-            ],
-        )
-    }
-
     // ---------- 弹窗打开与提交 ----------
 
     pub(super) fn open_qy_login(&mut self, prefill: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -1031,12 +1166,23 @@ impl Workspace {
             cx.notify();
             return;
         }
-        #[cfg(mobile)]
+        #[cfg(not(target_family = "wasm"))]
         { self.qingyu.auto_bind = true; }
         #[cfg(not(mobile))]
         { self.qingyu.dialog = None; }
         QingYu::login(e, p, self.window, cx);
         cx.notify();
+    }
+
+    /// 桌面端登录成功后：轻羽云接手同步、又还没有可用的密钥时，接着弹出输入或设置密钥。
+    #[cfg(not(any(target_family = "wasm", mobile)))]
+    pub(super) fn qy_after_login(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let v = QingYu::view(cx);
+        if !self.qingyu.auto_bind || v.busy || v.profile.is_none() || self.qingyu.dialog.is_some() { return; }
+        let key = v.key_needed();
+        self.qingyu.auto_bind = false;
+        self.qingyu.tab = None;
+        if let Some(is_new) = key { self.open_qy_unlock(is_new, window, cx); }
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -1045,11 +1191,11 @@ impl Workspace {
         match v.key_state {
             Some(KeyState::MissingKey) => QingYu::refresh_account(cx),
             Some(KeyState::V1Ready) if v.active == Some(SyncBackend::S3) => QingYu::refresh_account(cx),
-            _ => self.open_qy_unlock(v.key_state == Some(KeyState::New), true, window, cx),
+            _ => self.open_qy_unlock(v.key_state == Some(KeyState::New), window, cx),
         }
     }
 
-    pub(super) fn open_qy_unlock(&mut self, is_new: bool, resume_sync: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_qy_unlock(&mut self, is_new: bool, window: &mut Window, cx: &mut Context<Self>) {
         let password = cx.new(|cx| {
             let mut f = TextField::password(
                 if is_new {
@@ -1078,11 +1224,7 @@ impl Workspace {
         }
         let h = password.focus_handle(cx);
         window.focus(&h, cx);
-        #[cfg(target_family = "wasm")]
-        let _ = resume_sync;
         self.qingyu.dialog = Some(QingYuDialog::Unlock { password, confirm, recovery: None, is_new,
-            #[cfg(not(target_family = "wasm"))]
-            resume_sync,
             submitting: false, error: None });
         cx.notify();
     }
@@ -1150,13 +1292,13 @@ impl Workspace {
 
     #[cfg(not(target_family = "wasm"))]
     fn run_qy_unlock(&mut self, key: super::runtime::UnlockKey, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(QingYuDialog::Unlock { password, is_new, resume_sync, submitting, error, .. }) = &mut self.qingyu.dialog else { return };
+        let Some(QingYuDialog::Unlock { password, is_new, submitting, error, .. }) = &mut self.qingyu.dialog else { return };
         let id = password.entity_id();
         let fresh_key = if *is_new && let super::runtime::UnlockKey::Password(p) = &key { Some(p.clone()) } else { None };
         *submitting = true;
         *error = None;
         window.blur(cx);
-        let rx = super::runtime::unlock(key, *resume_sync, cx);
+        let rx = super::runtime::unlock(key, cx);
         let task = cx.background_spawn(async move {
             rx.recv().unwrap_or_else(|_| Err(tr("无法解锁数据仓库，请重试。", "Could not unlock the vault. Try again.").into()))
         });
@@ -1407,8 +1549,52 @@ impl Workspace {
     ) -> Option<AnyElement> {
         let dlg = self.qingyu.dialog.as_ref()?;
         match dlg {
-            #[cfg(mobile)]
-            QingYuDialog::AccountActions => Some(self.qy_account_actions(window, cx)),
+            QingYuDialog::SignOut => {
+                let v = QingYu::view(cx);
+                let w = (f32::from(window.viewport_size().width) - 32.).clamp(240., 420.);
+                // 密钥解开着才导得出恢复密钥；退出会清掉本机记住的密钥
+                let unsaved = !cfg!(target_family = "wasm") && v.sync_enabled && v.active == Some(SyncBackend::QingYu) && v.key_unlocked && !v.recovery_saved && !v.recovered;
+                let desc = if cfg!(target_family = "wasm") {
+                    tr("服务器上的笔记会保留，只是停止与轻羽云同步。", "Notes stay on the server and stop syncing with QingYu.")
+                } else if cfg!(mobile) {
+                    tr("笔记会留在这台设备上，轻羽云同步会停止。再次登录后，要重新输入数据仓库密钥才能继续同步。", "Your notes stay on this device and syncing with QingYu Cloud stops. After signing in again, you’ll need your vault key to resume syncing.")
+                } else {
+                    tr("笔记会留在这台电脑上，轻羽云同步会停止。再次登录后，要重新输入数据仓库密钥才能继续同步。", "Your notes stay on this computer and syncing with QingYu Cloud stops. After signing in again, you’ll need your vault key to resume syncing.")
+                };
+                let footer = div().flex().flex_wrap().items_center().gap(px(8.));
+                #[cfg(not(target_family = "wasm"))]
+                let footer = footer.when(unsaved, |d| d.child(Button::ghost("qy-sign-out-export").sized(ButtonSize::Sm).label(tr("导出恢复密钥", "Export Recovery Key"))
+                    .on_click(cx.listener(|w, _, window, cx| w.open_qy_export(window, cx)))));
+                Some(scrim().child(Dialog::new("qy-sign-out-dialog").w(px(w)).title(tr("退出轻羽账号？", "Sign out of QingYu?")).description(desc)
+                    .closable(cx.listener(|w, _, _, cx| { w.qingyu.dialog = None; cx.notify(); }))
+                    .when(unsaved, |d| d.child(Notice::new(tr("还没有保存恢复密钥。忘了数据仓库密钥又没有恢复密钥，云端笔记将无法解密。",
+                        "You haven’t saved your recovery key. If you forget your vault key without it, your cloud notes can’t be decrypted."))))
+                    .footer(footer.child(div().flex_1())
+                        .child(Button::outline("qy-sign-out-cancel").label(tr("取消", "Cancel"))
+                            .on_click(cx.listener(|w, _, _, cx| { w.qingyu.dialog = None; cx.notify(); })))
+                        .child(Button::destructive("qy-sign-out-ok").label(tr("退出登录", "Sign out"))
+                            .on_click(cx.listener(|w, _, _, cx| { w.qingyu.dialog = None; QingYu::logout(w.window, cx); cx.notify(); })))))
+                    .into_any_element())
+            }
+            #[cfg(not(target_family = "wasm"))]
+            QingYuDialog::SignOutDevice(device) => {
+                let w = (f32::from(window.viewport_size().width) - 32.).clamp(240., 420.);
+                let title = match device {
+                    Some(s) => crate::localized_format!("让「{}」退出登录？", "Sign out “{}”?", qy_device_name(s)),
+                    None => tr("退出其他所有设备？", "Sign out all other devices?").to_string(),
+                };
+                let device = device.clone();
+                Some(scrim().child(Dialog::new("qy-device-out-dialog").w(px(w)).title(title)
+                    .description(tr("轻羽云同步会停止，已经下载的笔记仍留在那边。如果设备丢了，或者别人知道你的密码，还要修改账号密码。",
+                        "Syncing with QingYu Cloud stops there, but notes already downloaded stay. If a device is lost or someone knows your password, change your password too."))
+                    .closable(cx.listener(|w, _, _, cx| { w.qingyu.dialog = None; cx.notify(); }))
+                    .footer(div().flex().justify_end().gap(px(8.))
+                        .child(Button::outline("qy-device-out-cancel").label(tr("取消", "Cancel"))
+                            .on_click(cx.listener(|w, _, _, cx| { w.qingyu.dialog = None; cx.notify(); })))
+                        .child(Button::destructive("qy-device-out-ok").label(tr("退出登录", "Sign out"))
+                            .on_click(cx.listener(move |w, _, _, cx| { w.qingyu.dialog = None; w.revoke_qy_device(device.clone(), cx); })))))
+                    .into_any_element())
+            }
             // 移动端这几步在设置页/欢迎页里走，不弹窗
             #[cfg(mobile)]
             QingYuDialog::Account(_) | QingYuDialog::Login { .. } | QingYuDialog::Unlock { .. } => None,

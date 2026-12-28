@@ -507,7 +507,7 @@ impl Workspace {
             }
             (Choice::Login, ShareNotice::Failure(_)) => {
                 self.close_doc_share(cx);
-                self.open_settings(Page::Sync, cx);
+                self.open_settings(Page::Account, cx);
             }
             (Choice::Refresh, ShareNotice::Failure(_)) => {
                 if self.current.as_deref() == Some(&request.id) && account(cx) == Some(request.account.as_str()) {
@@ -572,7 +572,7 @@ impl Workspace {
             return controls.child(share_hint(hint))
                 .child(web_excerpt(&p.title, &p.excerpt))
                 .child(Button::primary("share-account").sized(ButtonSize::Tool).w_full().label(tr("打开账号设置", "Open account settings"))
-                    .on_click(cx.listener(|w, _, _, cx| { w.close_doc_share(cx); w.open_settings(Page::Sync, cx); })));
+                    .on_click(cx.listener(|w, _, _, cx| { w.close_doc_share(cx); w.open_settings(Page::Account, cx); })));
         };
         if web.account.as_deref() != Some(account) { return controls.child(refresh()); }
         let controls = controls.when_some(web.error.clone(), |el, error| el.child(share_hint(error)));

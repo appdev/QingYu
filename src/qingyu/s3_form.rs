@@ -3,6 +3,7 @@ use super::{QingYu, SyncBackend, SyncPhase, View, runtime, ui::{SyncTab, qy_text
 use super::ui::QingYuDialog;
 use crate::app::Workspace;
 use crate::design::{Button, ButtonSize, Card, Field, FieldGroup, Item, Label, Notice, Switch, geo};
+use crate::design::rows::group;
 use crate::input::TextField;
 use crate::l10n::{diagnostic, tr};
 use crate::ui::TipExt;
@@ -108,22 +109,30 @@ impl Workspace {
         cx.notify();
     }
 
+    /// 手机上自定义 S3 页签的整块内容；桌面走 `qy_sync_page`
+    #[cfg(mobile)]
     pub(crate) fn custom_s3_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let v = QingYu::view(cx).clone();
         let col = div().w_full().flex().flex_col().gap(px(geo().section_gap)).children(self.qy_messages(&v, cx));
+        let col = if v.bucket.is_some() && v.sync_enabled { col.child(self.qy_sync_group(SyncBackend::S3, &v, cx)) } else { col };
+        col.child(self.qy_s3_panel(&v, window, cx))
+    }
+
+    /// 自定义 S3 自己的部分：连上了是桶和断开，没连上是配置表单
+    pub(super) fn qy_s3_panel(&self, v: &View, window: &Window, cx: &mut Context<Self>) -> Div {
+        let col = div().w_full().flex().flex_col().gap(px(geo().section_gap));
         if let Some((bucket, endpoint)) = &v.bucket {
             let here = v.active == Some(SyncBackend::S3);
             let syncing = matches!(v.sync, SyncPhase::Syncing);
-            return col.child(Card::new("qy-s3-server").child(Item::new(bucket.clone()).description(Some(endpoint.clone()))
+            return col.child(group("qy-s3-server", Some(tr("自定义 S3 服务器", "Custom S3 Server")), vec![div().w_full().child(Item::new(bucket.clone()).description(Some(endpoint.clone()))
                 .child(Button::outline("qy-s3-disconnect").sized(ButtonSize::Sm).label(tr("断开连接", "Disconnect"))
                     .disabled(v.busy || here && syncing)
-                    .on_click(cx.listener(|w, _, _, cx| { w.open_s3_tab(cx); QingYu::disconnect_s3(w.window, cx); })))))
+                    .on_click(cx.listener(|w, _, _, cx| { w.open_s3_tab(cx); QingYu::disconnect_s3(w.window, cx); })))).into_any_element()]))
                 .when(here && !v.conditional_writes, |d| d.child(Notice::new(tr("这个存储不支持条件写入，多台设备同时改同一篇时可能互相覆盖。",
-                    "This storage does not support conditional writes. Simultaneous edits may overwrite one another."))))
-                .child(self.qy_sync_group(SyncBackend::S3, &v, cx));
+                    "This storage does not support conditional writes. Simultaneous edits may overwrite one another."))));
         }
         if let Some(form) = &self.qingyu.s3_form {
-            return col.child(Card::new("qy-s3-config").w_full().px(px(geo().item_px)).py(px(geo().item_py)).child(form.render(&v, window, cx)));
+            return col.child(Card::new("qy-s3-config").w_full().px(px(geo().item_px)).py(px(geo().item_py)).child(form.render(v, window, cx)));
         }
         col.child(Button::outline("qy-s3-configure").label(tr("配置自定义 S3", "Configure custom S3"))
             .on_click(cx.listener(|w, _, _, cx| w.open_s3_tab(cx))))

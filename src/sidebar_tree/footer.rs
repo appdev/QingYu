@@ -22,7 +22,7 @@ pub(crate) enum FootAct {
     /// The account menu hung off these bounds (the row's), or shut.
     Account(Option<Bounds<Pixels>>),
     SignIn,
-    /// From the account menu: 设置, 账号 (设置 › 同步), 退出登录.
+    /// From the account menu: 设置, 账号 (设置 › 账号), 退出登录.
     MenuSettings,
     MenuAccount,
     SignOut,

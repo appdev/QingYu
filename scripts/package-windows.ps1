@@ -38,7 +38,10 @@ try {
     if (!$env:VCToolsRedistDir) { throw 'Run from a Visual Studio developer shell to locate the C++ runtime' }
     $runtime = Get-ChildItem (Join-Path $env:VCToolsRedistDir 'x64/Microsoft.VC*.CRT/vcruntime140.dll') | Select-Object -First 1
     if (!$runtime) { throw 'The redistributable x64 vcruntime140.dll was not found' }
-    Copy-Item $runtime.FullName $stage -Force
+    $runtimeNames = @('vcruntime140.dll', 'vcruntime140_1.dll')
+    foreach ($runtimeName in $runtimeNames) {
+        Copy-Item (Join-Path $runtime.DirectoryName $runtimeName) $stage -Force
+    }
     $compilerArgs = @("/DAppVersion=$version", "/DAppSource=$stage", "/O$stage")
     if ($signed) {
         $signScript = Join-Path $PSScriptRoot 'sign-windows-file.ps1'

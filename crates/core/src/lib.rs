@@ -27,6 +27,8 @@ pub mod doc_stats;
 pub mod drop_later;
 pub mod docxml;
 pub mod doc_kind;
+#[cfg(not(any(target_family = "wasm", target_os = "ios", target_os = "android")))]
+pub mod text_file;
 pub mod editor;
 pub mod file_ids;
 pub mod file_diff;
@@ -37,6 +39,8 @@ mod format_fuzz_tests;
 pub mod asset_users;
 pub mod guides;
 pub mod highlight;
+#[cfg(feature = "hotpatch")]
+pub mod kept;
 pub mod html_page;
 pub mod markdown;
 pub mod merge;

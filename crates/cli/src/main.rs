@@ -48,7 +48,7 @@ pub struct Args {
     read: std::cell::RefCell<std::collections::HashSet<String>>,
 }
 
-const FLAGS: &[&str] = &["force", "focus", "json", "dry-run", "section", "no-heading", "recursive", "done", "undone", "markdown", "start", "end", "help", "version", "replace", "full", "any", "create-fields", "two-way", "single", "stats", "open", "trash", "seq-auto", "no-seq-auto", "relative", "all", "regex", "page", "solved", "paths", "exit", "png"];
+const FLAGS: &[&str] = &["compact", "exact", "force", "focus", "json", "dry-run", "section", "no-heading", "recursive", "done", "undone", "markdown", "start", "end", "help", "version", "replace", "full", "any", "create-fields", "two-way", "single", "stats", "open", "trash", "seq-auto", "no-seq-auto", "relative", "all", "regex", "page", "solved", "paths", "exit", "png"];
 
 pub fn parse(raw: Vec<String>) -> R<Args> {
     let a = parse_as(raw.clone(), false)?;
@@ -67,6 +67,7 @@ fn parse_as(raw: Vec<String>, table: bool) -> R<Args> {
             Some(n) if n.contains('=') => { let (k, v) = n.split_once('=').unwrap(); a.opt.entry(k.to_string()).or_default().push(v.to_string()); }
             // `--stats` alone, or `--stats sum,average` / `--stats 页数=sum` (after DOC, any word: a wrong one is reported)
             Some(n) if table && n == "stats" && it.peek().is_some_and(|v| !v.starts_with("--") && (a.pos.len() >= 2 || v.contains('=') || v.split(',').all(|x| tables::stat_named(x).is_some()))) => { let v = it.next().unwrap(); a.opt.entry(n).or_default().push(v); }
+            Some(n) if n == "title" && matches!(a.pos.first().map(String::as_str), Some("find" | "search")) => a.flags.push(n),
             Some(n) if FLAGS.contains(&n.as_str()) && !(table && matches!(n.as_str(), "start" | "end")) => a.flags.push(n),
             Some(n) => { let v = it.next().ok_or_else(|| fail("usage", format!("--{n} needs a value")))?; a.opt.entry(n).or_default().push(v); }
             None => a.pos.push(s),
@@ -116,6 +117,15 @@ impl Input {
         match a.get(k) { Some("-") => Ok(Some(self.text()?)), Some(s) => Ok(Some(s.to_string())), None => Ok(None) }
     }
 
+    /// The Markdown a command writes: `--md TEXT`, `--md -` or `--md-file PATH`, one of them.
+    fn markdown(&mut self, a: &Args) -> R<Option<String>> {
+        if a.all("md-file").len() > 1 || a.all("md").len() > 1 { return Err(fail("usage", "supply Markdown only once (--md or --md-file)")); }
+        let Some(path) = a.get("md-file") else { return self.value(a, "md") };
+        if a.get("md").is_some() { return Err(fail("usage", "choose either --md or --md-file")); }
+        let text = std::fs::read_to_string(path).map_err(|e| fail("bad_args", format!("--md-file {path}: {e}")))?;
+        Ok(Some(match text.strip_prefix('\u{feff}') { Some(body) => body.to_owned(), None => text }))
+    }
+
     /// An option holding JSON (or `-`).
     fn json(&mut self, a: &Args, k: &str) -> R<Option<Value>> {
         match self.value(a, k)? { Some(s) => serde_json::from_str(&s).map(Some).map_err(|e| fail("bad_args", format!("--{k}: not JSON: {e}"))), None => Ok(None) }
@@ -124,7 +134,14 @@ impl Input {
 
 
 /// `--done` / `--undone`.
-fn done(a: &Args) -> Option<bool> { if a.has("done") { Some(true) } else if a.has("undone") { Some(false) } else { None } }
+fn done(a: &Args) -> R<Option<bool>> {
+    match (a.has("done"), a.has("undone")) {
+        (true, true) => Err(fail("usage", "choose either --done or --undone")),
+        (true, false) => Ok(Some(true)),
+        (false, true) => Ok(Some(false)),
+        _ => Ok(None),
+    }
+}
 
 /// `--seq-auto` / `--no-seq-auto` (also `--seq-auto=true|false`): whether a heading numbers itself.
 fn seq_auto(a: &Args) -> R<Option<bool>> {
@@ -275,7 +292,14 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
     let num = |k: &str| a.get(k).and_then(|n| n.parse::<u64>().ok());
     let op = match (cmd, sub.as_deref()) {
         ("ls", _) => { put(&mut v, "folder", a.pos.first().cloned()); if a.has("recursive") { v["recursive"] = json!(true); } put(&mut v, "kind", a.get("kind")); put(&mut v, "sort", a.get("sort")); "ls" }
-        ("find" | "search", _) => { if a.pos.is_empty() { return Err(fail("usage", "find needs a query")); } v["query"] = json!(a.pos.join(" ")); put(&mut v, "folder", a.get("in")); put(&mut v, "limit", num("limit")); "find" }
+        ("find" | "search", _) => {
+            if a.pos.is_empty() { return Err(fail("usage", "find needs a query")); }
+            v["query"] = json!(a.pos.join(" "));
+            put(&mut v, "folder", a.get("in")); put(&mut v, "limit", num("limit"));
+            if a.has("title") { v["title_only"] = json!(true); }
+            if a.has("exact") { v["exact"] = json!(true); }
+            "find"
+        }
         ("outline", _) => { with_doc(&mut v, false)?; "outline" }
         // 评论 (comments.md 6): `comments [DOC] [--in FOLDER] [--status …]`.
         ("comments", _) => {
@@ -308,7 +332,7 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
             match num("max-chars") { Some(0) => {} Some(n) => v["max_chars"] = json!(n), None => v["max_chars"] = json!(READ_CAP) }
             "read"
         }
-        ("blocks", _) => { with_doc(&mut v, false)?; put(&mut v, "kind", a.get("kind")); put(&mut v, "grep", a.get("grep")); put(&mut v, "done", done(a)); "blocks" }
+        ("blocks", _) => { with_doc(&mut v, false)?; put(&mut v, "kind", a.get("kind")); put(&mut v, "grep", a.get("grep")); put(&mut v, "done", done(a)?); "blocks" }
         ("links", _) => { with_doc(&mut v, false)?; "links" }
         ("path", _) => { v["doc"] = json!(a.nth(0, "a document or folder")?); if a.has("relative") { v["relative"] = json!(true); } "path" }
         ("check", _) => "check",
@@ -464,6 +488,7 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
         }
         ("board", Some(_)) => { with_doc(&mut v, false)?; if a.pos.len() < 2 { return Err(fail("usage", "board rm needs element ids")); } v["ids"] = json!(a.pos[1..]); "board_remove" }
         ("new", _) if a.get("template").is_some() => {
+            if a.get("md").is_some() || a.get("md-file").is_some() { return Err(fail("usage", "choose a template or Markdown, not both")); }
             v["template"] = json!(a.get("template")); put(&mut v, "title", a.pos.first().cloned()); put(&mut v, "folder", a.get("in"));
             "template_new"
         }
@@ -471,7 +496,7 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
         ("template", Some("save")) => { with_doc(&mut v, false)?; "template_save" }
         ("template", _) => return Err(fail("usage", "template save ITEM; `qingyu templates` lists them, `qingyu new --template NAME` makes a page from one")),
         ("new", _) => {
-            v["title"] = json!(a.nth(0, "a title")?); put(&mut v, "folder", a.get("in")); put(&mut v, "md", input.value(a, "md")?); put(&mut v, "kind", a.get("kind"));
+            v["title"] = json!(a.nth(0, "a title")?); put(&mut v, "folder", a.get("in")); put(&mut v, "md", input.markdown(a)?); put(&mut v, "kind", a.get("kind"));
             put(&mut v, "csv", input.value(a, "csv")?); put(&mut v, "fields", a.get("fields").map(|f| f.split(',').map(str::trim).collect::<Vec<_>>()));
             if a.has("markdown") { v["markdown"] = json!(true); }
             put(&mut v, "child_of", a.get("child-of"));
@@ -482,13 +507,13 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
             with_doc(&mut v, false)?;
             v["ref_is_after"] = json!(a.get("after").is_none() && a.get("end-of").is_none());
             place(&mut v);
-            v["md"] = json!(input.value(a, "md")?.ok_or_else(|| fail("usage", "insert needs --md TEXT (or --md - to read stdin)"))?);
+            v["md"] = json!(input.markdown(a)?.ok_or_else(|| fail("usage", "insert needs --md TEXT, --md - or --md-file PATH"))?);
             "insert"
         }
-        ("replace", _) => { with_doc(&mut v, true)?; v["md"] = json!(input.value(a, "md")?.ok_or_else(|| fail("usage", "replace needs --md TEXT (or --md - to read stdin)"))?); "replace" }
+        ("replace", _) => { with_doc(&mut v, true)?; v["md"] = json!(input.markdown(a)?.ok_or_else(|| fail("usage", "replace needs --md TEXT, --md - or --md-file PATH"))?); "replace" }
         ("delete", _) => { with_doc(&mut v, true)?; "remove" }
         ("move", _) => { with_doc(&mut v, true)?; place(&mut v); "move" }
-        ("set", _) => { with_doc(&mut v, true)?; put(&mut v, "text", input.value(a, "text")?); put(&mut v, "kind", a.get("kind")); put(&mut v, "done", done(a)); put(&mut v, "seq_auto", seq_auto(a)?);
+        ("set", _) => { with_doc(&mut v, true)?; put(&mut v, "text", input.value(a, "text")?); put(&mut v, "kind", a.get("kind")); put(&mut v, "done", done(a)?); put(&mut v, "seq_auto", seq_auto(a)?);
             for k in ["align", "bg", "color", "highlight", "wrap", "nowrap"] { put(&mut v, k, a.get(k)); }
             "set" }
         ("rename", _) => { with_doc(&mut v, false)?; v["title"] = json!(a.nth(1, "the new title")?); "rename" }
@@ -591,7 +616,22 @@ fn run(a: &mut Args, mut input: Input, out: &mut String) -> R<()> {
     match cmd.as_str() {
         "help" => { *out += &help::of(a.pos.first().map(String::as_str))?; return Ok(()); }
         // `guide import`: a write like the others, below.
-        "guide" | "skill" if a.pos.first().map(String::as_str) != Some("import") => { *out += GUIDE; return Ok(()); }
+        "guide" | "skill" if a.pos.first().map(String::as_str) != Some("import") => {
+            if !a.has("compact") { *out += GUIDE; return Ok(()); }
+            // The essentials: how to address and work, and each everyday command's usage line.
+            for part in GUIDE.split("\n## ") {
+                if part.starts_with("Addressing") || part.starts_with("Working well") || part.starts_with("Working in someone") {
+                    *out += &format!("## {part}\n");
+                } else if part.starts_with("Commands") {
+                    *out += "## Commands (qingyu help COMMAND for details)\n";
+                    for cmd in ["ls", "find", "outline", "read", "blocks", "new", "insert", "replace", "delete", "move", "render"] {
+                        if let Some(usage) = help::of(Some(cmd))?.lines().next() { *out += &format!("{usage}\n"); }
+                    }
+                    out.push('\n');
+                }
+            }
+            return Ok(());
+        }
         "version" => { *out += &format!("qingyu {}\n", env!("CARGO_PKG_VERSION")); return Ok(()); }
         "telemetry" => { *out += &usage::command(a.pos.first().map(String::as_str))?; return Ok(()); }
         _ if a.has("help") => { *out += &help::of(Some(&cmd))?; return Ok(()); }

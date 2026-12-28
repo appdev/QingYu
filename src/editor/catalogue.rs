@@ -32,8 +32,9 @@ const CAT_STEP: f32 = 20.;
 const EDITOR_MIN: f32 = 520.;
 /// RESPONSE_MAX.
 const RESPONSE_MAX: f32 = 265.;
-/// Catalogue padding-top; the pin row (PIN_HEIGHT 40) sits below it.
-const CAT_TOP: f32 = 54.;
+/// Catalogue padding-top; the pin row (PIN_HEIGHT 40) sits below it. Keeps the
+/// folded outline's button level with the title (`TITLE_GAP`).
+const CAT_TOP: f32 = 30.;
 const PIN_H: f32 = 40.;
 /// Item height: a 22px line plus 8px padding-bottom.
 /// 36pt on touch: denser than a 44pt list, a long outline reads at a glance.
@@ -294,11 +295,16 @@ fn rich_label(id: BlockId, text: &RichText, color: Hsla, strong: bool) -> crate:
     spec.caption_math = true;
     spec.color = color;
     spec.weight = if strong { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
+    crate::rich_text::text::RichTextElement { fit_content: true, ..still_text(id, text, spec, Align::Left) }
+}
+
+/// Text as the editor sets it, drawn only: no caret, nothing to hover or press.
+pub(crate) fn still_text(id: BlockId, text: &RichText, spec: crate::rich_text::text::TextSpec, align: Align) -> crate::rich_text::text::RichTextElement {
     crate::rich_text::text::RichTextElement {
         id,
         text: text.clone(),
         spec,
-        align: Align::Left,
+        align,
         placeholder: None,
         placeholder_color: None,
         placeholder_dx: 0.,
@@ -309,6 +315,7 @@ fn rich_label(id: BlockId, text: &RichText, color: Hsla, strong: bool) -> crate:
         cache: Default::default(),
         secondary: Vec::new(),
         secondary_ends: Vec::new(),
+        caret_color: None,
         show_caret: false,
         block_caret: false,
         line_select: false,
@@ -319,7 +326,7 @@ fn rich_label(id: BlockId, text: &RichText, color: Hsla, strong: bool) -> crate:
         eq_counter: 0,
         button_edit: None,
         scroll: None,
-        fit_content: true,
+        fit_content: false,
         inert: true,
         glide: None,
     }
@@ -477,11 +484,13 @@ impl Editor {
         let o = f32::from(self.pane_size().width) - column;
         // 外观 › 文档大纲 off, or 专注模式: as a document without headings, no outline and no button
         let p = crate::prefs::prefs();
-        let shown = !p.hide_outline && !self.focus_mode && !self.embedded && !self.cat_entries.is_empty();
+        let shown = !p.hide_outline && !self.focus_mode && !self.embedded && self.card.is_none() && !self.cat_entries.is_empty();
         let pinned = if crate::theme::compact(o) { self.cat_float } else { self.cat_pinned };
         self.layout = page_layout(o, self.column_max(), shown.then_some(self.cat_width.1), pinned, p.outline_right && column == 0.);
         self.layout.mr += column;
         self.layout.column = column;
+        // a card's text keeps the card's own margins
+        if let Some(c) = &self.card { let m = c.pad_x; self.layout = PageLayout { ml: m, mr: m + column, content: (o - 2. * m).max(0.), ..self.layout }; return }
         // a 嵌入's preview: the text near the frame's sides, as a card's
         if self.embedded { let m = EMBED_PAD + column; self.layout = PageLayout { ml: EMBED_PAD, mr: m, content: (o + column - EMBED_PAD - m).max(0.), ..self.layout } }
     }
@@ -1185,13 +1194,13 @@ mod tests {
     #[test]
     fn unpinned_outline_button_detects_narrow_margin_handle_overlap() {
         let btn = unpinned_button_bounds(point(px(280.), px(48.)), size(px(620.), px(652.)), CAT_TOP, false);
-        assert_eq!(btn, Bounds::new(point(px(298.), px(112.)), size(px(28.), px(24.))));
+        assert_eq!(btn, Bounds::new(point(px(298.), px(88.)), size(px(28.), px(24.))));
         let narrow = page_layout(620., None, Some(140.), false, false);
-        let narrow_handle = Bounds::new(point(px(280. + narrow.ml - 48.), px(110.)), size(px(42.), px(26.)));
+        let narrow_handle = Bounds::new(point(px(280. + narrow.ml - 48.), px(86.)), size(px(42.), px(26.)));
         assert!(narrow_handle.intersects(&btn));
         assert!(narrow_handle.right() >= btn.right() + px(12.), "grip side stays reachable");
         let wide = page_layout(1380., Some(820.), Some(140.), false, false);
-        let wide_handle = Bounds::new(point(px(280. + wide.ml - 48.), px(110.)), size(px(42.), px(26.)));
+        let wide_handle = Bounds::new(point(px(280. + wide.ml - 48.), px(86.)), size(px(42.), px(26.)));
         assert!(!wide_handle.intersects(&btn));
     }
 }

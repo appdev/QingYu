@@ -102,6 +102,8 @@ for f in changed:
     elif f.startswith(("crates/core/", "crates/document/", "crates/html/")): crates |= set(ALL); guides = wasm = True
     elif f.startswith("crates/cli/"): crates.add("quiet_cli")
     elif f.startswith("crates/web-server/"): crates.add("quiet_web_server")
+    elif f.startswith("crates/pdf/"): crates.add("quiet_pdf")  # depends on nothing else in the workspace
+    elif f.startswith("crates/highlight/"): crates.add("quiet_highlight")  # nor does this
     elif top in ("src", "tests", "assets") or f == "build.rs": crates.add("quiet_md"); wasm = True
     elif f.startswith("tools/vendor-sync/"): vendor_sync = True
     elif f.startswith("tools/dsm/"): layering = True

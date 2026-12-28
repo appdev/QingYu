@@ -256,6 +256,9 @@ impl Editor {
 
     // ---- header
 
+    /// 标题上方要让出的顶栏高度。有封面时顶栏盖在封面上，标题不用再让。
+    pub(super) fn title_inset(&self) -> Pixels { if self.core.doc.cover.is_some() { px(0.) } else { self.header_overlap } }
+
     /// The 添加图标 / 添加封面 row: shown on header hover.
     /// Touch has no hover: the row shows, in its own line above the title, while the title has the
     /// caret (a hidden row over a phone's title took the taps meant for the title).
@@ -272,7 +275,8 @@ impl Editor {
         if touch && !(self.core.sel.head.block == TITLE && self.focus.is_focused(window)) { return None }
         Some(
             div()
-                .when(!touch, |d| d.absolute().top(self.header_overlap + px(20.)))
+                // 紧贴顶栏（或封面）：28 高的按钮只压到标题行高的空白，不碰字
+                .when(!touch, |d| d.absolute().top(self.title_inset()))
                 .when(touch, |d| d.mb(px(8.)))
                 // optically flush: the first glyph, not the ghost's box, lines up with the title;
                 // the hover fill may stand out to the left (the ghost's px-2)

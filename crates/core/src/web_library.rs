@@ -2,6 +2,7 @@
 
 use crate::remote::qingyu::model::{Profile, Subscription, SyncReport, Usage};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 pub const SNAPSHOT: &str = "/api/library";
 pub const FILE: &str = "/api/library/file";
@@ -60,10 +61,14 @@ impl From<SyncReport> for QingYuReport {
     }
 }
 
+/// Each file's version on the server, by path. Opaque to the browser, which hands them back in `Save::base`.
+pub type Stamps = BTreeMap<String, String>;
+
 #[derive(Serialize, Deserialize)]
 pub struct Snapshot {
     pub revision: String,
     pub files: Vec<Change>,
+    pub stamps: Stamps,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -71,11 +76,27 @@ pub struct Save {
     pub id: String,
     pub revision: String,
     pub changes: Vec<Change>,
+    /// The versions this edit started from, for every changed file and all under a deleted folder.
+    /// Without it (a draft kept by an older page) the whole library must still be at `revision`.
+    #[serde(default)]
+    pub base: Option<Stamps>,
+    /// The page load it comes from.
+    #[serde(default)]
+    pub client: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Saved {
     pub revision: String,
+    /// The versions of the files this save wrote.
+    #[serde(default)]
+    pub stamps: Stamps,
+    /// The library had moved on since the page read it: there is more to see after a reload.
+    #[serde(default)]
+    pub behind: bool,
+    /// Files someone else had changed too. Theirs stay in place, this page's went to these copies.
+    #[serde(default)]
+    pub copies: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]

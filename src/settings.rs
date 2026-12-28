@@ -153,11 +153,12 @@ pub(crate) fn open_in_editor(p: &std::path::Path, cx: &mut App) {
 // ---- the view
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Page { #[default] General, Appearance, Editing, Shortcuts, Sync, Privacy, Agents, Changes, About }
+pub enum Page { #[default] Account, General, Appearance, Editing, Shortcuts, Sync, Privacy, Agents, Changes, About }
 
 impl Page {
     pub(crate) fn title(self) -> &'static str {
         match self {
+            Page::Account => tr("账号", "Account"),
             Page::General => tr("通用", "General"),
             Page::Appearance => tr("外观", "Appearance"),
             Page::Editing => tr("编辑", "Editing"),
@@ -171,6 +172,7 @@ impl Page {
     }
     pub(crate) fn icon(self) -> &'static str {
         match self {
+            Page::Account => "ft-person",
             Page::General => "view-settings",
             Page::Appearance => "palette",
             Page::Editing => "pen-line",
@@ -184,10 +186,10 @@ impl Page {
     }
 }
 
-/// The sidebar list, one evenly spaced run (ten rows need no unlabelled
+/// The sidebar list, one evenly spaced run (eleven rows need no unlabelled
 /// groups); `None` is 回收站 (its own view, shown with this sidebar). 更新日志
 /// sits by 关于, which says where updates stand.
-pub(crate) const NAV: [Option<Page>; 10] = [Some(Page::General), Some(Page::Appearance), Some(Page::Editing), Some(Page::Agents), Some(Page::Shortcuts), Some(Page::Sync), Some(Page::Privacy), None, Some(Page::Changes), Some(Page::About)];
+pub(crate) const NAV: [Option<Page>; 11] = [Some(Page::Account), Some(Page::General), Some(Page::Appearance), Some(Page::Editing), Some(Page::Agents), Some(Page::Shortcuts), Some(Page::Sync), Some(Page::Privacy), None, Some(Page::Changes), Some(Page::About)];
 
 /// 外观 › 主题 CSS (duplicate, edit, restore a theme's stylesheet): hidden in
 /// this release while editing themes by hand settles.

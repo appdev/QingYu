@@ -1,4 +1,4 @@
-"""设置 › 通用 › 你的资料 (0.2.7): a name and a picture with no cloud account. The old 评论署名 comes over as the
+"""设置 › 账号 › 你的资料 (0.2.7): a name and a picture with no cloud account. The old 评论署名 comes over as the
 name (preferences.json's `comment_author` read as `profile_name`); 选择图片… (a scripted `pick`) opens the
 dialog that cuts it round, a drag moves it, 保存 keeps a square PNG in the settings folder, not among the
 library's pages; a comment written under that name then shows the picture. 移除 takes it away again. Build with
@@ -36,7 +36,7 @@ im.save(pic, quality=92)
 out = work / "run"
 script = work / "script.txt"
 script.write_text("\n".join([
-    "resize 1440 900", "wait 1500", "row 设置", "wait 800", "shot settings",
+    "resize 1440 900", "wait 1500", "row 设置", "wait 600", "row 账号", "wait 500", "shot settings",
     f"pick {pic}", "clickat profile-avatar", "wait 600", "shot crop",
     "downat avatar-stage", "dragat avatar-stage 0.6 0.5", "dragat avatar-stage 0.7 0.5", "upat avatar-stage 0.7 0.5", "wait 200", "shot moved",
     "clickat avatar-save", "wait 600", "shot saved",
@@ -58,7 +58,7 @@ r, g, b = a.convert("RGB").getpixel((a.size[0] // 2, a.size[1] // 2))[:3]
 assert r > 180 and b < 120, f"the drag didn't move what is kept: middle {r, g, b}"
 # 移除: the initial again, the file gone (a second run on the library as the first left it)
 again = work / "again.txt"
-again.write_text("\n".join(["resize 1440 900", "wait 1500", "row 设置", "wait 800", "clickat profile-remove", "wait 400", "shot removed",
+again.write_text("\n".join(["resize 1440 900", "wait 1500", "row 设置", "wait 600", "row 账号", "wait 500", "clickat profile-remove", "wait 400", "shot removed",
     "key escape", "wait 500", "row 计划", "wait 900", "move 700 850", "wait 300", "shot comment-removed", "quit", ""]))
 out2 = work / "run2"
 code = subprocess.run([sys.executable, str(here / "run.py"), str(again), str(lib), str(out2)]).returncode

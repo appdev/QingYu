@@ -7,7 +7,7 @@ use super::{AccountHttp, BoundFolder, DeviceCode, DeviceLinkFailure, QingYu, Syn
 use crate::design::{toast, Toast, ToastTone};
 use crate::l10n::{diagnostic, tr};
 use fdl_core::remote::qingyu::api::{
-    now_secs, ApiClient, ApiError, DeviceLink, Profile, Tokens, API_ORIGIN,
+    now_secs, ApiClient, ApiError, DeviceLink, DeviceSession, Profile, Tokens, API_ORIGIN,
 };
 use fdl_core::remote::qingyu::crypto::{decode_cached_key, decode_recovery_key, encode_cached_key, encode_recovery_key, sha256_hex, SyncKey, REMOTE_MANIFEST_KEY};
 use fdl_core::remote::qingyu::model::{Subscription, Usage};
@@ -63,13 +63,17 @@ struct SavedState {
     api_origin: String,
     #[serde(default)]
     profile: Option<Profile>,
+    /// 登录过期的账号：账号页照样显示头像和邮箱，等重新登录
+    #[serde(default)]
+    expired: Option<Profile>,
     #[serde(default)]
     folder_key: Option<String>,
     #[serde(default)]
     folder_name: Option<String>,
     #[serde(default)]
     folder_path: Option<PathBuf>,
-    #[serde(default)]
+    /// 旧版单独的暂停状态，读入时并进 `sync_enabled`
+    #[serde(default, skip_serializing)]
     paused: bool,
     /// 云同步总开关（None 表示旧版升级：已登录或已配 S3 默认开，全新安装默认关）
     #[serde(default)]
@@ -309,7 +313,7 @@ enum Cmd {
     RedeemLink { code: String, window: AnyWindowHandle },
     ConnectS3(CustomS3Config),
     Logout { window: AnyWindowHandle },
-    Unlock { key: UnlockKey, resume_sync: bool, reply: Sender<Result<(), String>> },
+    Unlock { key: UnlockKey, reply: Sender<Result<(), String>> },
     Redeem { code: String },
     RefreshAccount,
     UpdateProfile { display_name: Option<String>, avatar: Option<String>, reply: Sender<Result<(), String>> },
@@ -327,7 +331,6 @@ enum Cmd {
     Blurred,
     #[cfg(target_os = "android")]
     Online,
-    Pause(bool),
     SetSyncEnabled(bool),
     Quit(Sender<()>),
 }
@@ -477,9 +480,11 @@ pub fn init(cx: &mut App) {
                         (who, v.avatar_path.clone())
                     }));
                     QingYu::set(cx, v);
-                    #[cfg(mobile)]
                     for window in crate::app::workspaces(cx) {
+                        #[cfg(mobile)]
                         let _ = window.update(cx, |w, window, cx| w.qy_mobile_update(window, cx));
+                        #[cfg(not(mobile))]
+                        let _ = window.update(cx, |w, window, cx| w.qy_after_login(window, cx));
                     }
                     for (window, message) in toasts {
                         toast::show(window, Toast::new(ToastTone::Success, message), cx);
@@ -521,6 +526,30 @@ pub(crate) fn share_request(account: String, source: String, action: share::Acti
         let _ = runtime.tx.send(Cmd::Share { account, source, action: Box::new(action), control: control.clone(), reply });
     }
     (rx, control)
+}
+
+/// 登录着这个账号的设备。同步线程可能正忙着传文件，这里另开线程问，不排队。
+pub(super) fn device_sessions(cx: &App) -> Option<Receiver<Result<Vec<DeviceSession>, ApiError>>> {
+    account_request(|api| api.device_sessions(), cx)
+}
+
+/// 让另一台设备退出登录；`None` 是本机以外的全部。
+pub(super) fn revoke_sessions(id: Option<String>, cx: &App) -> Option<Receiver<Result<(), ApiError>>> {
+    account_request(move |api| api.revoke_sessions(id.as_deref()), cx)
+}
+
+fn account_request<T: Send + 'static>(ask: impl FnOnce(&ApiClient<AccountHttp>) -> Result<T, ApiError> + Send + 'static, cx: &App) -> Option<Receiver<Result<T, ApiError>>> {
+    let runtime = cx.try_global::<Runtime>()?;
+    let api = runtime.share_api.borrow().clone()?;
+    let (reply, rx) = channel();
+    let tx = runtime.tx.clone();
+    let _ = std::thread::Builder::new().name("qingyu-devices".into()).spawn(move || {
+        let result = ask(&api);
+        // 本机自己被踢了：让同步线程去核对，账号页换成重新登录
+        if result.as_ref().is_err_and(ApiError::is_auth_expired) { let _ = tx.send(Cmd::RefreshAccount); }
+        let _ = reply.send(result);
+    });
+    Some(rx)
 }
 
 pub(crate) fn queue_share_update(account: String, source: String, note: share::SavedNote, cx: &App) {
@@ -570,10 +599,10 @@ pub fn logout(window: AnyWindowHandle, cx: &mut App) {
     send(Cmd::Logout { window }, cx);
 }
 
-pub(super) fn unlock(key: UnlockKey, resume_sync: bool, cx: &mut App) -> Receiver<Result<(), String>> {
+pub(super) fn unlock(key: UnlockKey, cx: &mut App) -> Receiver<Result<(), String>> {
     let (reply, rx) = channel();
     if let Some(runtime) = cx.try_global::<Runtime>()
-        && runtime.tx.send(Cmd::Unlock { key, resume_sync, reply }).is_ok()
+        && runtime.tx.send(Cmd::Unlock { key, reply }).is_ok()
     {
         pending(cx);
     }
@@ -636,10 +665,6 @@ pub fn online(cx: &mut App) {
     send(Cmd::Online, cx);
 }
 
-pub fn pause(paused: bool, cx: &mut App) {
-    send(Cmd::Pause(paused), cx);
-}
-
 pub fn set_sync_enabled(enabled: bool, cx: &mut App) {
     send(Cmd::SetSyncEnabled(enabled), cx);
 }
@@ -682,8 +707,8 @@ pub fn sync_log(view: &View) -> String {
     };
     let _ = writeln!(
         out,
-        "backend: {backend} | sync_enabled: {} | paused: {} | key_unlocked: {}",
-        view.sync_enabled, view.paused, view.key_unlocked
+        "backend: {backend} | sync_enabled: {} | key_unlocked: {}",
+        view.sync_enabled, view.key_unlocked
     );
     let _ = writeln!(out, "phase: {:?}", view.sync);
     if let Some(ref f) = view.folder {
@@ -775,7 +800,6 @@ struct Worker {
     store: Option<Box<dyn ObjectStore>>,
     sync_key: Option<SyncKey>,
     workspace: Option<BoundFolder>,
-    paused: bool,
     sync_enabled: bool,
     foreground: bool,
     live: Option<LiveWatcher>,
@@ -808,12 +832,15 @@ impl Worker {
                 secrets.tokens = None;
                 secrets.forget_keys(Backend::Official);
                 state.profile = None;
+                state.expired = None;
                 state.subscription = None;
                 state.usage = None;
             }
         }
         let has_official = secrets.tokens.is_some() && state.profile.is_some();
         let has_s3 = secrets.s3.is_some();
+        // 旧版停在暂停的，升级后按关闭云同步算，不擅自恢复
+        if std::mem::take(&mut state.paused) { state.sync_enabled = Some(false); }
         let sync_enabled = state.sync_enabled.unwrap_or(has_official || has_s3);
         let active_backend = match state.backend {
             Backend::Official if has_official => Some(Backend::Official),
@@ -839,11 +866,9 @@ impl Worker {
             .zip(state.last_repo.as_deref())
             .map(|(f, repo)| Checkpoint::load(&f.path, repo).missing_downloads.into_values().collect())
             .unwrap_or_default();
-        let avatar_path = cached_avatar_for(state.profile.as_ref());
+        let avatar_path = cached_avatar_for(state.profile.as_ref().or(state.expired.as_ref()));
         let initial_sync = if !sync_enabled {
             SyncPhase::Idle
-        } else if state.paused {
-            SyncPhase::Paused
         } else if let Some(at) = state.last_synced_at.filter(|_| active_backend.is_some() && cached_key_unlocked) {
             SyncPhase::Synced { at, uploaded: 0, downloaded: 0, conflicts: 0, skipped_non_md: 0 }
         } else {
@@ -854,6 +879,7 @@ impl Worker {
             busy: false,
             sync_enabled,
             profile: state.profile.clone(),
+            expired: state.expired.clone(),
             avatar_path,
             bucket: secrets.s3.as_ref().map(|c| (c.bucket.clone(), c.endpoint.clone())),
             active: active_backend.map(Backend::public),
@@ -866,7 +892,6 @@ impl Worker {
             recovery_saved: false,
             recovered: false,
             folder,
-            paused: state.paused,
             sync: initial_sync,
             progress: None,
             conflicts: Vec::new(),
@@ -875,7 +900,6 @@ impl Worker {
             error: None,
             notice: None,
         };
-        let paused = state.paused;
         Self {
             state,
             secrets,
@@ -883,7 +907,6 @@ impl Worker {
             store: None,
             sync_key: None,
             workspace: None,
-            paused,
             sync_enabled,
             foreground: true,
             live: None,
@@ -911,7 +934,9 @@ impl Worker {
         view.active = self.active().map(Backend::public);
         view.sync_enabled = self.sync_enabled;
         view.bucket = self.secrets.s3.as_ref().map(|c| (c.bucket.clone(), c.endpoint.clone()));
-        view.recovery_saved = self.key_id().is_some_and(|id| self.state.recovery_saved.contains(&id));
+        // 还没连上仓库（离线、关着同步）时按上次的仓库认，免得误报没保存过
+        view.recovery_saved = self.key_id().or_else(|| Some(format!("{}{}", self.active()?.tag(), self.state.last_repo.as_ref()?)))
+            .is_some_and(|id| self.state.recovery_saved.contains(&id));
         view.recovered = self.recovered && self.sync_key.is_some();
         self.tx.send(Update { view, share_api, toast, poke });
     }
@@ -935,11 +960,8 @@ impl Worker {
         self.store = None;
         self.sync_key = None;
         self.recovered = false;
-        self.state.paused = false;
-        self.paused = false;
         self.last_focus_sync = None;
         self.pending_save_at = None;
-        self.view.paused = false;
         self.view.key_state = None;
         self.view.key_unlocked = false;
         self.view.conflicts.clear();
@@ -1000,20 +1022,41 @@ impl Worker {
         self.refresh_conflicts();
         // 先把本地缓存的账号、空间、密钥和同步状态立即推给界面，避免启动或打开同步设置时逐项跳动。
         self.view.ready = true;
+        // 云同步关着也建好账号连接，改资料、添加设备照常可用；这里不发请求
+        if let Some(tokens) = self.secrets.tokens.clone() {
+            self.api = Some(Self::session_api(account_api(Some(tokens))));
+        }
         self.emit();
         if !self.sync_enabled {
             return;
-        }
-        if let Some(tokens) = self.secrets.tokens.clone() {
-            self.api = Some(Self::session_api(account_api(Some(tokens))));
         }
         self.refresh_account_inner(false);
         self.ensure_workspace_bound();
         self.refresh_conflicts();
         self.emit();
-        if !self.paused && self.sync_key.is_some() && self.view.folder.is_some() {
+        if self.sync_key.is_some() && self.view.folder.is_some() {
             self.handle_sync(false);
         }
+    }
+
+    /// 登录过期：轻羽云停下，头像和邮箱留给账号页提示重新登录。
+    fn expire_session(&mut self) {
+        self.mark_expired();
+        save_state(&self.state);
+    }
+
+    fn mark_expired(&mut self) {
+        if self.active() == Some(Backend::Official) { self.stop_active(); }
+        if let Some(profile) = self.view.profile.take() {
+            self.state.expired = Some(profile.clone());
+            self.view.expired = Some(profile);
+        }
+        self.view.device_link = None;
+        self.view.subscription = None;
+        self.view.usage = None;
+        self.state.profile = None;
+        self.state.subscription = None;
+        self.state.usage = None;
     }
 
     /// 刷新轻羽账号（登录着就刷，不论在不在同步），再重连正在同步的那一边。
@@ -1030,6 +1073,7 @@ impl Worker {
         if let Some(api) = self.api.clone() {
             match api.me() {
                 Ok(profile) => {
+                    self.state.expired = None; self.view.expired = None;
                     self.state.profile = Some(profile.clone());
                     self.view.avatar_path = fetch_avatar_for(Some(&profile)); self.view.profile = Some(profile);
                     if let Ok(sub) = api.subscription() {
@@ -1045,19 +1089,14 @@ impl Worker {
                 Err(e) => {
                     account_ok = false;
                     if e.is_auth_expired() {
-                        self.view.error = Some(tr("登录已过期，请重新登录轻羽账号。", "Your session expired. Sign in to QingYu again.").into());
-                        if self.active() == Some(Backend::Official) { self.stop_active(); }
-                        self.view.profile = None; self.view.avatar_path = None;
-                        self.view.subscription = None; self.view.usage = None;
-                        self.state.profile = None; self.state.subscription = None; self.state.usage = None;
-                        save_state(&self.state);
+                        self.expire_session();
                     } else {
                         self.view.error = Some(crate::localized_format!("获取轻羽账号信息失败：{}", "Couldn’t load your QingYu account: {}", e));
                     }
                 }
             }
         }
-        if self.active() == Some(Backend::CustomS3) || account_ok && self.active().is_some() {
+        if self.sync_enabled && (self.active() == Some(Backend::CustomS3) || account_ok && self.active().is_some()) {
             self.connect_store_and_key();
         }
         self.view.busy = false;
@@ -1144,8 +1183,9 @@ impl Worker {
                     self.share_updates.clear();
                     self.view.share_errors.clear();
                 }
-                // 自定义 S3 正在同步时登录只是登上账号，不抢同步
-                let s3_syncing = self.active() == Some(Backend::CustomS3);
+                // 自定义 S3 正在同步时登录只是登上账号，不抢同步；总开关关着就不算在同步
+                let s3_syncing = self.sync_enabled && self.active() == Some(Backend::CustomS3);
+                self.state.expired = None; self.view.expired = None;
                 self.state.profile = Some(profile.clone());
                 self.view.avatar_path = fetch_avatar_for(Some(&profile)); self.view.profile = Some(profile);
                 // Replace the credentials before recording their issuer.
@@ -1165,7 +1205,7 @@ impl Worker {
                 if self.view.error.is_none() {
                     self.emit_update(Some((window, tr("已登录轻羽账号。", "Signed in to QingYu."))));
                 }
-                if self.sync_enabled && !self.paused && self.sync_key.is_some() && self.view.folder.is_some() {
+                if self.sync_enabled && self.sync_key.is_some() && self.view.folder.is_some() {
                     self.handle_sync(false);
                 }
             }
@@ -1177,13 +1217,14 @@ impl Worker {
         }
     }
 
-    /// 保存一份 S3 配置。轻羽云正在同步时只存下来，等用户打开 S3 的同步开关；否则直接开始同步到这里。
+    /// 保存一份 S3 配置。轻羽云正在同步时只存下来，等用户在 S3 页签里点「改为同步到这里」；否则直接开始同步到这里。
     fn handle_connect_s3(&mut self, config: CustomS3Config) {
         self.view.busy = true;
         self.view.error = None;
         self.view.notice = None;
         self.emit();
-        let take_over = self.active() != Some(Backend::Official);
+        // 云同步关着时不算轻羽云在同步，免得一保存反而把它打开
+        let take_over = !(self.sync_enabled && self.active() == Some(Backend::Official));
         match CustomS3Store::connect(config.clone()).and_then(|store| {
             let status = key_status(&store)?;
             if status.0 == KeyState::V1Ready { return Err(LEGACY_PASSWORDLESS.into()); }
@@ -1208,15 +1249,15 @@ impl Worker {
                     self.ensure_workspace_bound();
                 } else {
                     save_state(&self.state);
-                    self.view.notice = Some(tr("已保存自定义 S3。打开「同步到自定义 S3」后改为同步到这里。",
-                        "Custom S3 saved. Turn on Sync to custom S3 to sync there instead.").into());
+                    self.view.notice = Some(tr("已保存自定义 S3。点「改为同步到这里」就换过来。",
+                        "Custom S3 saved. Choose Sync here instead to switch to it.").into());
                 }
             }
             Err(e) => self.view.error = Some(diagnostic(&e)),
         }
         self.view.busy = false;
         self.emit();
-        if take_over && self.sync_enabled && !self.paused && self.sync_key.is_some() && self.view.folder.is_some() {
+        if take_over && self.sync_enabled && self.sync_key.is_some() && self.view.folder.is_some() {
             self.handle_sync(false);
         }
     }
@@ -1230,7 +1271,6 @@ impl Worker {
         if !ready || self.active() == Some(backend) {
             self.view.busy = false;
             self.emit();
-            if ready && self.paused { self.handle_pause(false); }
             return;
         }
         self.sync_enabled = true;
@@ -1285,6 +1325,7 @@ impl Worker {
         self.secrets.tokens = None;
         self.secrets.forget_keys(Backend::Official);
         self.state.profile = None;
+        self.state.expired = None;
         self.state.subscription = None;
         self.state.usage = None;
         self.state.recovery_saved.retain(|k| !k.starts_with(Backend::Official.tag()));
@@ -1293,7 +1334,7 @@ impl Worker {
             self.state.sync_enabled = Some(false);
             self.view.sync_enabled = false;
         }
-        self.view.profile = None; self.view.avatar_path = None;
+        self.view.profile = None; self.view.expired = None; self.view.avatar_path = None;
         self.view.device_link = None;
         self.view.subscription = None;
         self.view.usage = None;
@@ -1329,7 +1370,7 @@ impl Worker {
     }
 
     /// 解开了：数据密钥按仓库记在本机，之后这台设备不再问。
-    fn unlocked(&mut self, sk: SyncKey, recovered: bool, resume_sync: bool) {
+    fn unlocked(&mut self, sk: SyncKey, recovered: bool) {
         if let Some(id) = self.key_id() {
             let encoded = encode_cached_key(sk.raw());
             self.secrets.cached_keys.insert(id.clone(), encoded.clone());
@@ -1348,19 +1389,13 @@ impl Worker {
             self.state.last_repo = Some(store.repository().to_string());
         }
         self.view.notice = recovered.then(|| tr("已用恢复密钥解锁。", "Unlocked with the recovery key.").into());
-        if resume_sync && self.paused {
-            self.paused = false;
-            self.state.paused = false;
-            self.view.paused = false;
-            self.view.sync = SyncPhase::Idle;
-        }
         save_state(&self.state);
         self.view.busy = false;
         self.ensure_workspace_bound();
         self.emit();
     }
 
-    fn handle_unlock(&mut self, key: UnlockKey, resume_sync: bool, reply: Sender<Result<(), String>>) {
+    fn handle_unlock(&mut self, key: UnlockKey, reply: Sender<Result<(), String>>) {
         self.view.busy = true;
         self.view.error = None;
         self.view.notice = None;
@@ -1384,9 +1419,9 @@ impl Worker {
         };
         match result {
             Ok(sk) => {
-                self.unlocked(sk, recovered, resume_sync);
+                self.unlocked(sk, recovered);
                 let _ = reply.send(Ok(()));
-                if self.sync_enabled && !self.paused && self.view.folder.is_some() { self.handle_sync(false); }
+                if self.sync_enabled && self.view.folder.is_some() { self.handle_sync(false); }
             }
             Err(error) => {
                 self.view.busy = false;
@@ -1475,16 +1510,7 @@ impl Worker {
             }
             Err(e) => {
                 if e.is_auth_expired() {
-                    self.view.error = Some(tr("登录已过期，请重新登录轻羽账号。", "Your session expired. Sign in to QingYu again.").into());
-                    if self.active() == Some(Backend::Official) { self.stop_active(); }
-                    self.view.profile = None;
-                    self.view.avatar_path = None;
-                    self.view.subscription = None;
-                    self.view.usage = None;
-                    self.state.profile = None;
-                    self.state.subscription = None;
-                    self.state.usage = None;
-                    save_state(&self.state);
+                    self.expire_session();
                     self.emit();
                 }
                 let _ = reply.send(Err(e.to_string()));
@@ -1496,7 +1522,7 @@ impl Worker {
         self.workspace = Some(ws);
         if self.ensure_workspace_bound() {
             self.emit();
-            if self.sync_enabled && !self.paused && self.sync_key.is_some() {
+            if self.sync_enabled && self.sync_key.is_some() {
                 self.handle_sync(false);
             }
         }
@@ -1520,7 +1546,6 @@ impl Worker {
     fn ensure_live(&mut self, cmd_tx: &Sender<Cmd>) {
         let want_account = (self.sync_enabled
             && self.active() == Some(Backend::Official)
-            && !self.paused
             && self.sync_key.is_some()
             && self.view.folder.is_some()
             && (!cfg!(mobile) || self.foreground))
@@ -1548,7 +1573,7 @@ impl Worker {
     fn handle_online(&mut self) {
         if !self.sync_enabled { return; }
         self.ensure_workspace_bound();
-        if !self.paused && self.sync_key.is_some() && self.view.folder.is_some() {
+        if self.sync_key.is_some() && self.view.folder.is_some() {
             self.handle_sync(false);
         }
     }
@@ -1563,7 +1588,7 @@ impl Worker {
             self.pending_save_at = None;
             self.view.busy = false;
             self.view.progress = None;
-            self.view.sync = if self.paused { SyncPhase::Paused } else { SyncPhase::Idle };
+            self.view.sync = SyncPhase::Idle;
             self.emit();
             return;
         }
@@ -1576,27 +1601,8 @@ impl Worker {
             self.refresh_conflicts();
         }
         self.emit();
-        if !self.paused && self.sync_key.is_some() && self.view.folder.is_some() {
+        if self.sync_key.is_some() && self.view.folder.is_some() {
             self.handle_sync(false);
-        }
-    }
-
-    fn handle_pause(&mut self, paused: bool) {
-        self.paused = paused;
-        self.state.paused = paused;
-        save_state(&self.state);
-        self.view.paused = paused;
-        if paused {
-            self.pending_save_at = None;
-            self.view.sync = SyncPhase::Paused;
-            self.emit();
-        } else {
-            self.view.sync = SyncPhase::Idle;
-            self.ensure_workspace_bound();
-            self.emit();
-            if self.sync_enabled && self.sync_key.is_some() && self.view.folder.is_some() {
-                self.handle_sync(false);
-            }
         }
     }
 
@@ -1606,12 +1612,6 @@ impl Worker {
             self.state.sync_enabled = Some(true);
             self.view.sync_enabled = true;
             save_state(&self.state);
-        }
-        if self.paused {
-            self.paused = false;
-            self.state.paused = false;
-            save_state(&self.state);
-            self.view.paused = false;
         }
         self.ensure_workspace_bound();
         self.handle_sync(true);
@@ -1626,7 +1626,7 @@ impl Worker {
         }
         if self.sync_enabled {
             self.ensure_workspace_bound();
-            if !self.paused && self.sync_key.is_some() && self.view.folder.is_some() {
+            if self.sync_key.is_some() && self.view.folder.is_some() {
                 self.handle_sync(false);
             }
         }
@@ -1644,7 +1644,7 @@ impl Worker {
             return;
         }
         self.ensure_workspace_bound();
-        if self.paused || self.view.folder.is_none() || self.sync_key.is_none() {
+        if self.view.folder.is_none() || self.sync_key.is_none() {
             return;
         }
         self.pending_save_at = Some(now + SAVE_SYNC_DEBOUNCE);
@@ -1668,8 +1668,7 @@ impl Worker {
             _ => Err(ApiError::new(401, "invalid_token", "尚未登录轻羽账号").into()),
         };
         if result.as_ref().is_err_and(share::auth_error) && self.view.profile.as_ref().is_some_and(|p| p.id == account) {
-            if self.active() == Some(Backend::Official) { self.stop_active(); }
-            self.view.profile = None; self.view.avatar_path = None;
+            self.expire_session();
             self.share_updates.clear();
             self.view.share_errors.clear();
             self.emit();
@@ -1819,14 +1818,14 @@ impl Worker {
     }
 
     fn should_focus_sync(&self, now: Instant) -> bool {
-        if !self.sync_enabled || self.paused || self.view.folder.is_none() || self.sync_key.is_none() {
+        if !self.sync_enabled || self.view.folder.is_none() || self.sync_key.is_none() {
             return false;
         }
         self.last_focus_sync.is_none_or(|t| now.saturating_duration_since(t) >= FOCUS_SYNC_THROTTLE)
     }
 
     fn auto_sync_interval(&self) -> Option<Duration> {
-        if !self.sync_enabled || self.paused || self.view.folder.is_none() || self.sync_key.is_none() {
+        if !self.sync_enabled || self.view.folder.is_none() || self.sync_key.is_none() {
             return None;
         }
         Some(if matches!(self.view.sync, SyncPhase::Error(_)) {
@@ -2041,7 +2040,7 @@ fn worker_loop(rx: Receiver<Cmd>, cmd_tx: Sender<Cmd>, tx: UpdateTx, initial_ws:
             Ok(Cmd::ChangeKey { old, new }) => w.handle_change_key(old, new),
             Ok(Cmd::ExportRecovery { password, reply }) => w.handle_export_recovery(password, reply),
             Ok(Cmd::Logout { window }) => w.handle_logout(window),
-            Ok(Cmd::Unlock { key, resume_sync, reply }) => w.handle_unlock(key, resume_sync, reply),
+            Ok(Cmd::Unlock { key, reply }) => w.handle_unlock(key, reply),
             Ok(Cmd::Redeem { code }) => w.handle_redeem(code),
             Ok(Cmd::RefreshAccount) => w.refresh_account_inner(true),
             Ok(Cmd::UpdateProfile { display_name, avatar, reply }) => w.handle_update_profile(display_name, avatar, reply),
@@ -2068,7 +2067,7 @@ fn worker_loop(rx: Receiver<Cmd>, cmd_tx: Sender<Cmd>, tx: UpdateTx, initial_ws:
             Ok(Cmd::SetWorkspace(ws)) => w.handle_set_workspace(ws),
             Ok(Cmd::SyncNow) => w.handle_sync_now(),
             Ok(Cmd::RemotePoke) => {
-                if w.sync_enabled && !w.paused && w.sync_key.is_some() && w.view.folder.is_some() {
+                if w.sync_enabled && w.sync_key.is_some() && w.view.folder.is_some() {
                     w.handle_sync(false);
                 }
             }
@@ -2076,10 +2075,7 @@ fn worker_loop(rx: Receiver<Cmd>, cmd_tx: Sender<Cmd>, tx: UpdateTx, initial_ws:
                 if !w.live.as_ref().is_some_and(|l| Arc::ptr_eq(&l.stop, &who)) { continue; }
                 w.live = None;
                 if w.view.profile.is_some() {
-                    w.view.error = Some(tr("登录已过期，请重新登录轻羽账号。", "Your session expired. Sign in to QingYu again.").into());
-                    if w.active() == Some(Backend::Official) { w.stop_active(); }
-                    w.view.profile = None;
-                    w.view.avatar_path = None;
+                    w.expire_session();
                     w.emit();
                 }
             }
@@ -2089,7 +2085,6 @@ fn worker_loop(rx: Receiver<Cmd>, cmd_tx: Sender<Cmd>, tx: UpdateTx, initial_ws:
             Ok(Cmd::Blurred) => w.handle_blurred(),
             #[cfg(target_os = "android")]
             Ok(Cmd::Online) => w.handle_online(),
-            Ok(Cmd::Pause(p)) => w.handle_pause(p),
             Ok(Cmd::SetSyncEnabled(e)) => w.handle_set_sync_enabled(e),
             Ok(Cmd::Quit(done)) => { w.live = None; w.handle_quit(done); break; }
             Err(RecvTimeoutError::Timeout) => {
@@ -2165,6 +2160,11 @@ mod tests {
             assert_eq!(worker.view.profile.is_some(), trusted);
             assert_eq!(worker.view.folder.is_some(), trusted);
         }
+    }
+
+    /// 仓库已解锁、云同步开着时，选中的后端才能同步
+    fn syncing_to(view: &View, backend: SyncBackend) -> bool {
+        view.sync_enabled && view.active == Some(backend) && view.key_unlocked
     }
 
     fn both_backends() -> (SavedState, SavedSecrets) {
@@ -2252,21 +2252,20 @@ mod tests {
             worker.emit();
             let view = rx.try_recv().unwrap().view;
             assert_eq!(view.active, Some(backend.public()));
-            assert!(!view.paused);
-            assert!(!view.syncing_to(backend.public()));
+            assert!(!syncing_to(&view, backend.public()));
 
             worker.sync_key = Some(SyncKey::from_raw([7u8; 32]).unwrap());
             worker.view.key_unlocked = true;
             worker.emit();
             let mut view = rx.try_recv().unwrap().view;
-            assert!(view.syncing_to(backend.public()));
-            view.paused = true;
-            assert!(!view.syncing_to(backend.public()));
+            assert!(syncing_to(&view, backend.public()));
+            view.sync_enabled = false;
+            assert!(!syncing_to(&view, backend.public()));
         }
     }
 
     #[test]
-    fn sync_triggers_respect_intervals_throttle_and_pause() {
+    fn sync_triggers_respect_intervals_throttle_and_master_switch() {
         let now = Instant::now();
         let mut worker = Worker::restore(SavedState::default(), SavedSecrets::default(), channel().0);
         worker.sync_enabled = true;
@@ -2288,15 +2287,15 @@ mod tests {
         assert!(!worker.should_focus_sync(now + Duration::from_secs(2)));
         assert!(worker.should_focus_sync(now + FOCUS_SYNC_THROTTLE));
 
-        // 暂停后禁用自动同步与前台触发
-        worker.paused = true;
+        // 关掉云同步后，定时、前台、保存都不再触发
+        worker.sync_enabled = false;
         assert!(!worker.should_auto_sync(now + Duration::from_secs(600)));
         assert!(!worker.should_focus_sync(now + Duration::from_secs(600)));
         worker.handle_saved(now);
         assert!(worker.pending_save_at.is_none());
 
         // 保存即触发：2s 防抖，连续保存向后顺延
-        worker.paused = false;
+        worker.sync_enabled = true;
         worker.handle_saved(now);
         assert!(!worker.pending_save_due(now + Duration::from_millis(1999)));
         assert!(worker.pending_save_due(now + Duration::from_secs(2)));
@@ -2304,6 +2303,21 @@ mod tests {
         worker.handle_saved(now + Duration::from_secs(1));
         assert!(!worker.pending_save_due(now + Duration::from_secs(2)));
         assert!(worker.pending_save_due(now + Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn paused_from_an_older_version_becomes_sync_off() {
+        let (mut state, secrets) = both_backends();
+        state.sync_enabled = Some(true);
+        let mut saved = serde_json::to_value(&state).unwrap();
+        saved["paused"] = true.into();
+        let worker = Worker::restore(serde_json::from_value(saved).unwrap(), secrets, channel().0);
+        assert!(!worker.sync_enabled && !worker.view.sync_enabled);
+        assert!(worker.view.profile.is_some());
+        // 之后存下来的不再带暂停，重新打开云同步就不会又被它关掉
+        let saved = serde_json::to_value(&worker.state).unwrap();
+        assert_eq!(saved["syncEnabled"], false);
+        assert!(saved.get("paused").is_none());
     }
 
     #[test]
@@ -2320,7 +2334,7 @@ mod tests {
         worker.last_sync_attempt = now;
         assert_eq!(worker.next_timeout(now), Some(AUTO_SYNC_INTERVAL));
 
-        worker.paused = true;
+        worker.sync_enabled = false;
         assert_eq!(worker.next_timeout(now), None);
 
         let sem = Arc::new(async_lock::Semaphore::new(0));
@@ -2403,13 +2417,13 @@ mod tests {
         worker.view.key_unlocked = true;
         worker.last_sync_attempt = now;
         assert!(worker.sync_enabled);
-        assert!(worker.view.syncing_to(SyncBackend::QingYu));
+        assert!(syncing_to(&worker.view, SyncBackend::QingYu));
 
         // Turn off master switch: stops all triggers while preserving session, profile, S3 config, and cached keys.
         worker.sync_enabled = false;
         worker.state.sync_enabled = Some(false);
         worker.view.sync_enabled = false;
-        assert!(!worker.view.syncing_to(SyncBackend::QingYu));
+        assert!(!syncing_to(&worker.view, SyncBackend::QingYu));
         assert!(!worker.should_auto_sync(now + Duration::from_secs(600)));
         assert!(!worker.should_focus_sync(now + Duration::from_secs(600)));
         worker.handle_saved(now);
@@ -2419,6 +2433,45 @@ mod tests {
         // Fresh install (no tokens, no S3, sync_enabled = None) starts OFF.
         let fresh = Worker::restore(SavedState::default(), SavedSecrets::default(), channel().0);
         assert!(!fresh.sync_enabled && !fresh.view.sync_enabled);
+    }
+
+    #[test]
+    fn expired_session_keeps_who_it_was_until_signing_out() {
+        let (mut state, secrets) = both_backends();
+        state.backend = Backend::Official;
+        let mut worker = Worker::restore(state.clone(), secrets.clone(), channel().0);
+        let who = worker.view.profile.clone().unwrap();
+        worker.mark_expired();
+        assert!(worker.view.profile.is_none() && worker.state.profile.is_none());
+        assert_eq!(worker.view.expired.as_ref(), Some(&who));
+        assert_eq!(worker.active(), None);
+        assert!(worker.secrets.s3.is_some() && worker.secrets.cached_keys.contains_key("qingyu:cloud-repo"), "same account signs back in without the key");
+
+        // 重启后还认得，资料仍不算已登录
+        let restarted = Worker::restore(worker.state.clone(), secrets.clone(), channel().0);
+        assert!(restarted.view.profile.is_none() && restarted.view.expired.is_some());
+        worker.sign_out();
+        assert!(worker.view.expired.is_none() && worker.state.expired.is_none());
+
+        // S3 在同步时，轻羽账号过期不影响它
+        state.backend = Backend::CustomS3;
+        let mut worker = Worker::restore(state, secrets, channel().0);
+        worker.mark_expired();
+        assert_eq!(worker.active(), Some(Backend::CustomS3));
+    }
+
+    #[test]
+    fn booting_with_sync_off_still_connects_the_account() {
+        let (mut state, secrets) = both_backends();
+        state.backend = Backend::Official;
+        state.sync_enabled = Some(false);
+        let (tx, rx) = channel();
+        let mut worker = Worker::restore(state, secrets, tx);
+        worker.boot();
+        assert!(worker.api.is_some() && worker.store.is_none());
+        let updates: Vec<_> = rx.try_iter().collect();
+        assert_eq!(updates.len(), 1, "no refresh goes out while sync is off");
+        assert!(updates[0].view.ready && updates[0].view.profile.is_some() && !updates[0].view.sync_enabled);
     }
 
     #[test]

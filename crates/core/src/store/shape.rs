@@ -45,7 +45,7 @@ fn read(root: &Path, observe: &mut impl FnMut(&Path), cache: &mut Digests) -> (u
     let found = layout::scan_observing(&directory(root), &mut |_, _, _, _| true, observe);
     let mut h = std::collections::hash_map::DefaultHasher::new();
     // a folder of pictures shows by its pictures (`Store::list_with`)
-    (found.dirs, found.docs, found.pending, found.pictured).hash(&mut h);
+    (found.dirs, found.docs, found.pdfs, found.pending, found.pictured).hash(&mut h);
     let mut next = Digests::default();
     let mut complete = !found.partial;
     for dir in [".quiet/meta", ".quiet/comments", ".quiet/trash", ".quiet/themes"] {

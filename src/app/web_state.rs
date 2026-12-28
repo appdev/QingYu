@@ -6,7 +6,7 @@ use crate::web_state::*;
 use crate::settings::Page;
 
 /// The settings pages by the names `Window::page` keeps.
-pub(crate) const PAGES: [Page; 9] = [Page::General, Page::Appearance, Page::Editing, Page::Shortcuts, Page::Sync, Page::Privacy, Page::Agents, Page::Changes, Page::About];
+pub(crate) const PAGES: [Page; 10] = [Page::Account, Page::General, Page::Appearance, Page::Editing, Page::Shortcuts, Page::Sync, Page::Privacy, Page::Agents, Page::Changes, Page::About];
 
 impl Window {
     fn of(w: &Workspace, cx: &App) -> Window {

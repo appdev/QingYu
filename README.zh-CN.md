@@ -28,6 +28,7 @@
 
 <p align="center">
   <a href="https://qynotes.com"><b>官网</b></a> ·
+  <a href="https://demo.qynotes.com"><b>在线体验</b></a> ·
   <a href="#下载"><b>下载</b></a> ·
   <a href="#功能">功能</a> ·
   <a href="#性能">性能</a> ·
@@ -106,6 +107,8 @@
 - [ ] 网页剪藏
 
 ## 下载
+
+想先体验再安装？直接在浏览器打开 **[在线 Demo](https://demo.qynotes.com)**（纯本地内存运行，刷新即重置）。
 
 <p align="center">
   <a href="https://download.qynotes.com/qingyu/latest/QingYu-macos-arm64.dmg"><img src="docs/images/download-macos.svg" height="56" alt="下载 macOS 版"></a>

@@ -101,7 +101,7 @@ END
 /// What the web build loads after its first screen (prefixes ending in `/`, or whole paths).
 /// Boards' own icons come with boards' fonts (an icon not here yet draws once it is: GPUI's atlas keeps
 /// no misses).
-const LATE: &[&str] = &["fonts/excalidraw/", "fonts/katex/", "covers/", "branding/app-icon.png", "icons/excalidraw/", "icons/LICENSE-lucide", "editor-icons/LICENSE-lucide"];
+const LATE: &[&str] = &["fonts/excalidraw/", "fonts/katex/", "covers/", "folder-covers/", "branding/app-icon.png", "icons/excalidraw/", "icons/LICENSE-lucide", "editor-icons/LICENSE-lucide"];
 
 const SKIP: &[&str] = &["branding/hamster-source.png", "branding/quiet-q/", "branding/app-icon-dev.png", "branding/app-icon.ico", "themes/"];
 

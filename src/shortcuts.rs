@@ -212,6 +212,55 @@ mod tests {
         }
     }
     #[test]
+    fn focus_defaults_reset_without_relaxing_recording() {
+        for key in ["f6", "shift-f6"] {
+            let seq = super::sequence(key).unwrap();
+            assert!(super::valid_start(&seq[0], true));
+            assert!(!super::valid_start(&seq[0], false));
+        }
+        assert!(!super::valid_start(&super::sequence("j").unwrap()[0], false));
+    }
+    #[test]
+    fn pc_search_and_read_mode_remain_window_bindings() {
+        for (b, key) in [
+            (KeyBinding::new("cmd-j", crate::shell::FocusSearch, None), "ctrl-j"),
+            (KeyBinding::new("ctrl-alt-v", crate::shell::ReadMode, None), "ctrl-alt-v"),
+        ] {
+            let pc = pc_binding(b).unwrap();
+            assert_eq!(pc.keystrokes().iter().map(unparse).collect::<Vec<_>>(), [key]);
+            assert!(pc.predicate().is_none());
+        }
+    }
+
+    // #955 #990: resolve against the editor's bindings as well as the window's.
+    #[gpui::test]
+    fn pc_search_and_read_mode_reach_the_window_from_the_editor(cx: &mut gpui::TestAppContext) {
+        use gpui::{Context, FocusHandle, Render, Window, div, prelude::*};
+        struct Probe { focus: FocusHandle, context: &'static str, actions: Vec<&'static str> }
+        impl Render for Probe {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(div().key_context(self.context).track_focus(&self.focus).size_full())
+                    .on_action(cx.listener(|p, _: &crate::shell::FocusSearch, _, _| p.actions.push("search")))
+                    .on_action(cx.listener(|p, _: &crate::shell::ReadMode, _, _| p.actions.push("read")))
+                    .on_action(cx.listener(|p, _: &crate::shell::EditMode, _, _| p.actions.push("edit")))
+            }
+        }
+        cx.update(|cx| {
+            crate::editor::keymap::bind_keys(cx);
+            crate::app::bind_keys(cx);
+            let keys = super::for_pc(cx.key_bindings().borrow().bindings().cloned().collect());
+            cx.clear_key_bindings();
+            cx.bind_keys(keys);
+        });
+        for context in ["Editor", "EditorRO", "EditorVim"] {
+            let (probe, vcx) = cx.add_window_view(|_, cx| Probe { focus: cx.focus_handle(), context, actions: vec![] });
+            vcx.update(|window, cx| { let f = probe.read(cx).focus.clone(); window.focus(&f, cx); });
+            vcx.simulate_keystrokes("ctrl-j ctrl-alt-v ctrl-alt-e ctrl-j");
+            assert_eq!(probe.read_with(vcx, |p, _| p.actions.clone()), ["search", "read", "edit", "search"], "{context}");
+        }
+    }
+
+    #[test]
     fn copy_and_inline_code_keep_distinct_pc_shortcuts() {
         use crate::editor::keymap::{Copy, InlineCode};
         let copy = pc_binding(KeyBinding::new("cmd-c", Copy, Some("Editor"))).unwrap();
@@ -449,6 +498,7 @@ pub(crate) fn info(name: &str) -> Option<(usize, &'static str, &'static str)> {
         "Minimize" => (0, "最小化窗口", "Minimize window"),
         "ToggleFullScreen" => (0, "进入 / 退出全屏", "Enter / exit full screen"),
         "OpenSettings" => (0, "打开设置", "Open Settings"),
+        "ToggleLayout" => (0, "切换双栏 / 三栏布局", "Toggle two / three columns"),
         "ToggleSidebar" => (0, "展开 / 收起侧栏", "Show / hide sidebar"),
         "RevealInSidebar" => (0, "在侧栏中显示", "Reveal in sidebar"),
         "CopyPath" => (1, "复制路径", "Copy path"),
@@ -462,7 +512,7 @@ pub(crate) fn info(name: &str) -> Option<(usize, &'static str, &'static str)> {
         "ToggleShortcuts" => (0, "查看快捷键", "Show shortcuts"),
         "FocusNextPart" => (0, "焦点移到下一个区域", "Focus next part"),
         "FocusPrevPart" => (0, "焦点移到上一个区域", "Focus previous part"),
-        "OpenFile" => (1, "打开 Markdown 文件", "Open Markdown file"),
+        "OpenFile" => (1, "打开文件", "Open file"),
         "OpenFolder" => (1, "添加文件夹", "Add folder"),
         "ImportDoc" => (1, "导入文档", "Import documents"),
         "Save" => (1, "保存文档", "Save document"),
@@ -634,15 +684,20 @@ pub(crate) fn conflicts(s: &Shortcuts, id: &str, key: &str) -> Vec<String> {
     }
     found
 }
+fn valid_start(first: &Keystroke, resetting: bool) -> bool {
+    let m = first.modifiers;
+    resetting || m.platform || m.control || m.alt
+}
+
 pub(crate) fn change(id: &str, key: Option<String>, cx: &mut App) -> anyhow::Result<()> {
     let s = cx.global::<Shortcuts>();
     let mut custom = s.custom.clone();
+    let resetting = key.is_none();
     let key = key.unwrap_or_else(|| default_key(s, id));
     let parsed = sequence(&key)?;
     if !parsed.is_empty() {
         anyhow::ensure!(parsed.len() <= if is_global(id) { 1 } else { 4 }, tr("应用快捷键最多四组，全局快捷键只支持一组", "Use up to four strokes, or one for a global shortcut"));
-        let m = parsed[0].modifiers;
-        anyhow::ensure!(m.platform || m.control || m.alt, first_group_hint());
+        anyhow::ensure!(valid_start(&parsed[0], resetting), first_group_hint());
         let global = s.custom.get("global").map(String::as_str).unwrap_or(GLOBAL_DEFAULT);
         if id != "global" {
             anyhow::ensure!(!overlaps(&parsed, &sequence(global)?), tr("与全局快速新建快捷键冲突，请先修改全局快捷键", "Change the global quick note shortcut first"));

@@ -2,8 +2,8 @@
 
 Each case runs in a scratch library, a folder Project with pages in it:
 
-  tabs     36 pages ⌘-clicked open one by one: 37 tabs; the tabs give way together down to their
-           icon and close button, then scroll, and "+" stays in the window (shots `many`, without
+  tabs     36 pages ⌘-clicked open one by one: 37 tabs; the tabs give way together, their
+           titles still shown, then scroll, and "+" stays in the window (shots `many`, without
            the sidebar (a 1500-tall window, every row in view) `bare` next to the traffic lights, `narrow` in a 760-wide window). A page
            a tab already shows, ⌘-clicked again or opened with the row menu's 在新标签页中打开,
            brings that tab forward: still 37 tabs.

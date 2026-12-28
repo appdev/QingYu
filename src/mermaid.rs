@@ -252,6 +252,9 @@ thread_local! {
 }
 static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn drawing() -> bool { STATE.with_borrow(|s| !s.drawing.is_empty()) }
+
 /// Changes whenever a drawing finishes: rows with diagrams measure again.
 pub fn generation() -> u64 { GENERATION.load(std::sync::atomic::Ordering::Relaxed) }
 

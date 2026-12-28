@@ -1,4 +1,4 @@
-//! 你的资料 (设置 › 通用): the name and picture this computer's comments, their 表态 and the
+//! 你的资料 (设置 › 账号): the name and picture this computer's comments, their 表态 and the
 //! version history go by, with or without the cloud. What is set here comes first; left empty, the
 //! cloud account's (signed in), else the system account's name and the initial on its colour
 //! (`design::Avatar::tinted`). The picture is a square PNG cut from one picked (`AvatarCrop`), kept

@@ -13,8 +13,8 @@ use fdl_core::remote::qingyu::sync::KeyState;
 use gpui::{prelude::FluentBuilder, *};
 
 fn scan_hint() -> &'static str {
-    tr("在电脑的「设置 › 同步 › 轻羽云」中点击「添加设备」，即可显示二维码。",
-        "On your computer, go to Settings › Sync › QingYu Cloud and select Add Device to show the QR code.")
+    tr("在电脑的「设置 › 账号」中点击「添加设备」，即可显示二维码。",
+        "On your computer, go to Settings › Account and select Add Device to show the QR code.")
 }
 
 impl Workspace {
@@ -34,8 +34,8 @@ impl Workspace {
         let view = QingYu::view(cx);
         if view.busy { return; }
         if view.profile.is_some() {
-            self.show_toast_kind(crate::design::ToastTone::Info, tr("已经登录了轻羽云。要换账号，先在「设置 › 同步」退出登录。",
-                "You’re already signed in to QingYu Cloud. To switch accounts, sign out in Settings › Sync first."), cx);
+            self.show_toast_kind(crate::design::ToastTone::Info, tr("已经登录了轻羽云。要换账号，先在「设置 › 账号」退出登录。",
+                "You’re already signed in to QingYu Cloud. To switch accounts, sign out in Settings › Account first."), cx);
             return;
         }
         if prefs::prefs().welcomed { self.open_settings(Page::Sync, cx); }
@@ -69,7 +69,7 @@ impl Workspace {
         if !view.key_unlocked {
             if self.qingyu.auto_bind && let Some(key @ (KeyState::Locked | KeyState::New)) = view.key_state
             {
-                self.open_qy_unlock(key == KeyState::New, false, window, cx);
+                self.open_qy_unlock(key == KeyState::New, window, cx);
             }
             return;
         }
@@ -97,14 +97,15 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(crate) fn qy_choices(&self, in_settings: bool, cx: &mut Context<Self>) -> Div {
+    /// 登录、扫码、自定义 S3 三个入口；账号页里没有 S3（`s3` 为 false）。
+    pub(crate) fn qy_choices(&self, in_settings: bool, s3: bool, cx: &mut Context<Self>) -> Div {
         let busy = QingYu::view(cx).busy;
         let login_title = tr("登录轻羽云", "Sign in to QingYu Cloud");
         let scan_title = tr("扫码登录", "Scan to sign in");
         let s3_title = tr("使用自定义 S3", "Use custom S3");
         let login = cx.listener(|w, _, window, cx| { haptic(Haptic::Light); QingYu::dismiss_message(cx); w.open_qy_login("", window, cx); });
         let scan = cx.listener(|w, _, _, cx| { haptic(Haptic::Light); w.qy_scan(true, cx); });
-        let s3 = cx.listener(|w, _, _, cx| {
+        let open_s3 = cx.listener(|w, _, _, cx| {
             haptic(Haptic::Light);
             QingYu::dismiss_message(cx);
             w.qingyu.dialog = Some(QingYuDialog::S3(S3Form::new(cx)));
@@ -114,11 +115,12 @@ impl Workspace {
             use crate::design::mobile::{ListRow, tone};
             let row = |id, glyph, title, color| ListRow::new(id).icon(glyph, color).title(title).chevron()
                 .when(busy, |r| r.passive().opacity(0.5));
-            return settings::phone_group("qy-sync-choices", None, None, vec![
+            let mut rows = vec![
                 row("qy-sync-login", "cloud", login_title, Some(tone::accent())).strong().when(!busy, |r| r.on_click(login)),
                 row("qy-sync-scan", "qr-code", scan_title, None).when(!busy, |r| r.on_click(scan)),
-                row("qy-sync-s3", "server", s3_title, None).when(!busy, |r| r.on_click(s3)),
-            ]);
+            ];
+            if s3 { rows.push(row("qy-sync-s3", "server", s3_title, None).when(!busy, |r| r.on_click(open_s3))); }
+            return settings::phone_group("qy-sync-choices", None, None, rows);
         }
         // 引导页的按钮：50pt 胶囊，主操作实心，其余灰底，不描边不加阴影
         let option = |id, glyph, label, primary| {
@@ -131,7 +133,7 @@ impl Workspace {
         div().w_full().flex().flex_col().gap(px(10.))
             .child(option("qy-welcome-login", "cloud", login_title, true).when(!busy, |d| d.on_click(login)))
             .child(option("qy-welcome-scan", "qr-code", scan_title, false).when(!busy, |d| d.on_click(scan)))
-            .child(option("qy-welcome-s3", "server", s3_title, false).when(!busy, |d| d.on_click(s3)))
+            .child(option("qy-welcome-s3", "server", s3_title, false).when(!busy, |d| d.on_click(open_s3)))
     }
 
     /// 扫码登录这一步：外部送来的设备码先确认；失败了说清原因、重新扫；iOS 没有 App 内扫码，说明怎么用系统相机。
@@ -176,7 +178,7 @@ impl Workspace {
                 .child(Button::outline("qy-welcome-logout").label(tr("退出登录", "Sign out")).disabled(v.busy)
                     .on_click(cx.listener(|w, _, _, cx| QingYu::logout(w.window, cx))));
         }
-        col.child(self.qy_choices(false, cx))
+        col.child(self.qy_choices(false, true, cx))
     }
 
     pub(crate) fn render_qy_welcome(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -212,8 +214,8 @@ impl Workspace {
                         w.qingyu.auto_bind = false;
                         window.blur(cx);
                         w.finish_welcome(cx);
-                        w.show_toast_kind(crate::design::ToastTone::Info, tr("先在本机写着，想同步时到「设置 › 同步」登录轻羽云。",
-                            "Notes stay on this device for now. Sign in to QingYu Cloud any time in Settings › Sync."), cx);
+                        w.show_toast_kind(crate::design::ToastTone::Info, tr("先在本机写着，想同步时到「设置 › 账号」登录轻羽云。",
+                            "Notes stay on this device for now. Sign in to QingYu Cloud any time in Settings › Account."), cx);
                     })));
             return base.pt(insets.safe_area.top).pb(px(pad_bottom))
                 .px(px(24.)).flex().flex_col().items_center()

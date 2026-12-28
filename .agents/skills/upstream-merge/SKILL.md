@@ -112,6 +112,12 @@ description: >-
 6. **文档标题与本地偏好字段**：保留 `Preferences` 中本地新增字段（`share_picture_*`、`welcomed`、`comment_pane`、`line_height`、`para_gap`、`link_schemes`、`image_align`、`custom_colors` 等）。
 7. **多语言文件（`src/l10n/*.rs` 与 `src/l10n/strings/*.rs`）**：冲突时保留两边仍被源码引用的条目并按 key 去重；不要把已删除子系统（Quiet Cloud / 飞书同步 / GitHub 同步 / 多顶级库）的文案带回 `src/l10n/strings/*.rs`，否则 `l10n::tests::every_key_is_in_the_source` 会报错。
 8. **单工作区边界**：合并上游涉及 `TopFolders`、`SharedStore`、`sidebar_view`、`tree_writes`、`file_history`、`move_dialog`、`search/dialog`、`crates/cli` 的提交时，只合入单工作区同样适用的修复与优化，不要恢复 `single_workspace()` 分支、多顶级库列表或 `move_across`。
+9. **多标签悬浮毛玻璃顶栏（`doc_floating` + `overlay_strip` + `strip_around`）**：
+   - `src/app.rs`（`doc_floating`、`render_main` 中 `toolbar_top = safe_top + if floating && self.tabs.strip() { px(crate::tabs::STRIP_H) } else { px(0.) }` 与向上延伸 `-toolbar_top` 的共享 `glass`）必须与 `src/app/tabs.rs`、`src/tabs.rs` 成对保留，绝不能只保留一侧：
+     - `src/app/tabs.rs` 的 `pane_shell` 必须保留 `let overlay_strip = strip && self.doc_floating(cx);`，`overlay_strip` 为真时将 `render_strip(..., true, cx)` 以 `absolute().top_0().left_0().right_0()` 悬浮叠在 `body` 之上（若被上游改回普通 `flex_col` 放在 `body` 上方，会导致多标签时标签栏与文档顶栏之间多出一整条 `STRIP_H` 空白毛玻璃带）。
+     - `src/app/tabs.rs` 的 `render_strip(..., floating: bool, cx)` 必须保留 `floating` 分支的透明底色（`strip_bg = transparent_black()`）、`room`/`holed` 测量及 `strip_around(b, f)` 挖空激活标签面的半透明 `tint`。
+     - `src/tabs.rs` 保留 `pub(crate) fn strip_around`，不要在合并时删掉调用或退回 `#[allow(dead_code)]`。
+10. **侧栏顶栏不显示全局排序按钮**：`src/app/session/sidebar_view.rs` 的 `render_sidebar` 固定传入 `self.sidebar_header(None::<Div>, cx)`，合并上游侧栏提交时不要恢复 `sidebar_sort_button` / `SORT_SLOT`。
 
 ---
 

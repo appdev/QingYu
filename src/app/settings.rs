@@ -112,6 +112,10 @@ pub(crate) fn prefs_changed(cx: &mut App) {
     for w in cx.windows() {
         let Some(h) = crate::app::Win::of(w, cx) else { continue };
         let _ = h.update(cx, |ws, _, cx| {
+            // 打开文档时展开目录 just turned on: the pages open already, in every tab, show theirs too
+            if p.outline_open && !old.outline_open && !cfg!(mobile) {
+                for ed in ws.all_editors() { ed.update(cx, |e, cx| { e.cat_pinned = true; cx.notify(); }); }
+            }
             if let Some(ed) = ws.editor.clone() {
                 if (p.vim, p.vim_ime) != (old.vim, old.vim_ime) { ed.update(cx, |e, cx| e.vim_pref_changed(cx)); }
                 if p.typewriter != old.typewriter { ed.update(cx, |e, cx| e.typewriter_changed(cx)); }
@@ -209,6 +213,7 @@ impl Workspace {
         let me = cx.entity().downgrade();
         let nav_ws = me.clone();
         let sync_ws = me.clone();
+        let account_ws = me.clone();
         let changes_ws = me.clone();
         let flow_title_ws = me.clone();
         let flow_back_ws = me.clone();
@@ -217,6 +222,16 @@ impl Workspace {
             nav: std::rc::Rc::new(move |_, cx| nav_ws.update(cx, |w, cx| w.tabs.corner.get().then(|| w.header_navigation(cx))).ok().flatten()),
             track,
             sync_sections: std::rc::Rc::new(move |window, cx| sync_ws.update(cx, |w, cx| vec![w.sync_page(window, cx)]).unwrap_or_default()),
+            account_sections: std::rc::Rc::new(move |window, cx| {
+                #[cfg(any(not(target_family = "wasm"), feature = "web-library"))]
+                {
+                    #[cfg(target_family = "wasm")]
+                    if !crate::web::server_library() { return (vec![], vec![]) }
+                    account_ws.update(cx, |w, cx| w.qy_account_sections(window, cx)).unwrap_or_default()
+                }
+                #[cfg(all(target_family = "wasm", not(feature = "web-library")))]
+                { let _ = (&account_ws, window, cx); (vec![], vec![]) }
+            }),
             changes_page: std::rc::Rc::new(move |cx| changes_ws.update(cx, |w, cx| w.changes_page(cx)).unwrap_or_else(|_| div().into_any_element())),
             flow_title: std::rc::Rc::new(move |cx| {
                 #[cfg(not(target_family = "wasm"))]
@@ -334,6 +349,8 @@ impl Workspace {
     pub(crate) fn close_settings(&mut self, cx: &mut Context<Self>) {
         // One of 同步's own pages (Esc, a phone's 返回): back to its home first.
         let (_page, index, phone) = { let s = self.settings.read(cx); (s.settings_page, s.settings_index, s.settings_phone.get()) };
+        // 昵称's sheet on a phone closes before its page does.
+        if self.settings.read(cx).name_sheet { return self.settings.update(cx, |s, cx| s.close_name_sheet(cx)) }
         // 回收站 opened from a phone's 设置 list: back to that list.
         if self.view == View::Trash && self.trash_from_settings { self.trash_from_settings = false; self.settings.update(cx, |s, _| s.settings_index = true); return self.show_view(View::Settings, cx) }
         // A phone's page: back to 设置's list first.
@@ -363,25 +380,20 @@ impl Workspace {
         }
         #[cfg(not(target_family = "wasm"))]
         {
-            use crate::design::{Segment, Segmented, geo};
-            use crate::l10n::tr;
+            use crate::design::geo;
             use crate::qingyu::{QingYu, ui::SyncTab};
             // 登录、注册、解锁密钥：这一步占满页面，标题和返回由设置页换掉
             if let Some(form) = self.qy_flow_form(false, _window, cx) { return form.into_any_element() }
-            let sync_tabs = |selected: SyncTab, cx: &mut Context<Self>| {
-                div().w_full().flex().justify_center().child(Segmented::new("sync-server")
-                    .child(Segment::new(("sync-server", 0usize), tr("轻羽云", "QingYu Cloud")).selected(selected == SyncTab::QingYu)
-                        .on_click(cx.listener(|w, _, _, cx| { w.qingyu.tab = Some(SyncTab::QingYu); cx.notify(); })))
-                    .child(Segment::new(("sync-server", 1usize), tr("自定义 S3 服务器", "Custom S3 Server")).selected(selected == SyncTab::CustomS3)
-                        .on_click(cx.listener(|w, _, _, cx| { w.qingyu.tab = Some(SyncTab::CustomS3); cx.notify(); }))))
-            };
             let body = div().w_full().flex().flex_col().gap(px(geo().section_gap));
             #[cfg(mobile)]
             {
                 use crate::design::{Button, ButtonSize, Notice, mobile};
+                use crate::l10n::tr;
                 let v = QingYu::view(cx).clone();
                 let storage = self.mobile_storage_group(cx);
                 if v.profile.is_none() && v.bucket.is_none() {
+                    // 登录过期：和页签里一样提示重新登录
+                    if v.expired.is_some() { return body.child(self.qingyu_tab_body(cx)).child(storage).into_any_element(); }
                     return body
                         .when_some(v.error, |d, err| d.child(Notice::new(err).action(
                             Button::outline("qy-dismiss-err").sized(ButtonSize::Sm).label(tr("知道了", "OK"))
@@ -390,35 +402,24 @@ impl Workspace {
                             .child(mobile::section_footer(tr("用轻羽云在手机和电脑之间同步笔记，端到端加密，也能和轻羽 App 互通。",
                                 "Sync notes between your phone and computer with QingYu Cloud, end-to-end encrypted and shared with the QingYu app."))
                                 .px(px(mobile::ROW_PX)).pt(px(0.)))
-                            .child(self.qy_choices(true, cx)))
+                            .child(self.qy_choices(true, true, cx)))
                         .child(storage)
                         .into_any_element();
                 }
-                let master = self.qy_master_switch_group(cx);
-                if !v.sync_enabled {
-                    return body.child(master).child(storage).into_any_element();
-                }
-                let tab = self.qingyu.tab.unwrap_or(if v.active == Some(crate::qingyu::SyncBackend::S3) || v.profile.is_none() { SyncTab::CustomS3 } else { SyncTab::QingYu });
+                let tab = self.qingyu.tab.unwrap_or(if v.active == Some(crate::qingyu::SyncBackend::S3) || v.profile.is_none() && v.expired.is_none() { SyncTab::CustomS3 } else { SyncTab::QingYu });
+                if !crate::design::rows::NARROW.get() { return body.child(self.qy_sync_page(tab, _window, cx)).child(storage).into_any_element(); }
                 let panel = match tab {
                     SyncTab::QingYu => self.qingyu_tab_body(cx),
                     SyncTab::CustomS3 => self.custom_s3_page(_window, cx),
                 };
-                body.child(master).child(sync_tabs(tab, cx)).child(panel).child(storage).into_any_element()
+                body.child(self.qy_service_tabs(tab, cx)).child(self.qy_master_phone(&v, cx)).child(panel).child(storage).into_any_element()
             }
             #[cfg(not(mobile))]
             {
                 let v = QingYu::view(cx).clone();
-                let storage = Some(self.local_workspace_group(cx));
-                let master = self.qy_master_switch_group(cx);
-                if !v.sync_enabled {
-                    return body.child(master).children(storage).into_any_element();
-                }
+                let storage = self.local_workspace_group(cx);
                 let tab = self.qingyu.tab.unwrap_or_else(|| if v.active == Some(crate::qingyu::SyncBackend::S3) { SyncTab::CustomS3 } else { SyncTab::QingYu });
-                let panel = match tab {
-                    SyncTab::QingYu => self.qingyu_tab_body(cx),
-                    SyncTab::CustomS3 => self.custom_s3_page(_window, cx),
-                };
-                body.child(master).child(sync_tabs(tab, cx)).child(panel).children(storage).into_any_element()
+                body.child(self.qy_sync_page(tab, _window, cx)).child(storage).into_any_element()
             }
         }
     }

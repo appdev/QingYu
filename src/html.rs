@@ -161,7 +161,9 @@ fn data_uri_in(src: &str, root: &std::path::Path) -> Option<String> {
         Err(_) if inside => "image/png",
         Err(_) => return None,
     };
-    Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+    let mut uri = format!("data:{mime};base64,");
+    base64::engine::general_purpose::STANDARD.encode_string(bytes, &mut uri);
+    Some(uri)
 }
 
 #[cfg(test)]

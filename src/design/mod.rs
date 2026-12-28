@@ -20,6 +20,8 @@ pub mod badge;
 pub mod button;
 pub mod calendar;
 pub mod card;
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+pub mod code;
 pub mod control;
 #[cfg(test)]
 mod contract;
@@ -84,7 +86,7 @@ use gpui::{BoxShadow, Hsla, point, px, rgb};
 
 pub use crate::theme::neutral;
 
-fn hex(v: u32) -> Hsla { rgb(v).into() }
+pub(crate) fn hex(v: u32) -> Hsla { rgb(v).into() }
 /// `light` in the light look, `dark` in the dark one.
 fn pick(light: u32, dark_v: u32) -> Hsla { hex(if dark() { dark_v } else { light }) }
 /// `c / a` in Tailwind: the colour at an opacity.
@@ -534,6 +536,9 @@ pub mod shadow {
     /// faintest lift, cast from a box inset as the folder card's shadow is; the sheet draws its own
     /// squircle hairline, so no ring.
     pub fn sheet() -> Vec<BoxShadow> { vec![drop(0.035, 8., 22., -2.)] }
+    /// Level 1, a document's card on a folder page: near and soft, so the white page between two cards
+    /// stays white (the maintainer, 2026-12-28). Cast from the card's own box.
+    pub fn paper() -> Vec<BoxShadow> { vec![drop(0.05, 3., 10., -2.)] }
     /// Level 0: the note plane's left edge over the sidebar, a faint shade cast leftward so the two
     /// read as layers (the plane meets the window's other edges, where nothing shows).
     pub fn plane() -> Vec<BoxShadow> {

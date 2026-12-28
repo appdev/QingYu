@@ -17,7 +17,7 @@
 //!   confirmation when there is something to lose; a `.excalidrawlib` goes
 //!   into the library, as `loadSceneOrLibraryFromBlob` sends it.
 //!
-//! Differs: no ⌘O (the app's 打开 Markdown 文件 keeps it) and no ⌘S (a board
+//! Differs: no ⌘O (the app's 打开文件 keeps it) and no ⌘S (a board
 //! saves as it is edited); the save dialog is the system's, which asks
 //! before overwriting a file; files are written whole, not through the File
 //! System Access API's handle.

@@ -48,10 +48,14 @@ struct Transaction {
     dirs: BTreeSet<String>,
     files: BTreeMap<String, usize>,
     deletes: BTreeSet<String>,
+    #[serde(default)]
+    behind: bool,
+    #[serde(default)]
+    copies: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
-struct Receipt { id: String, revision: String }
+struct Receipt { id: String, #[serde(flatten)] saved: Saved }
 
 type Entries = BTreeMap<String, Metadata>;
 
@@ -112,6 +116,7 @@ impl Library {
         self.recover()?;
         let entries = self.entries()?;
         let revision = revision(&entries);
+        let stamps = entries.iter().filter(|(_, m)| m.is_file()).map(|(p, m)| (p.clone(), stamp(m))).collect();
         let files = entries.into_iter().map(|(path, meta)| {
             let value = if meta.is_dir() { Contents::Directory }
                 else if is_lazy(&path) { Contents::Lazy }
@@ -119,7 +124,7 @@ impl Library {
             Ok(Change { path, value })
         }).collect::<Result<Vec<_>>>()?;
         if revision != self.revision()? { return Err(Error::Conflict) }
-        Ok(Snapshot { revision, files })
+        Ok(Snapshot { revision, files, stamps })
     }
 
     pub fn read_file(&mut self, rel: &str) -> Result<Vec<u8>, Error> {
@@ -142,13 +147,25 @@ impl Library {
             return Err(Error::Invalid);
         }
         if let Some(receipt) = read_json::<Receipt>(&self.state.join("receipt"))?
-            && receipt.id == save.id { return Ok(Saved { revision: receipt.revision }); }
+            && receipt.id == save.id { return Ok(receipt.saved); }
         let entries = self.entries()?;
-        if save.revision != revision(&entries) { return Err(Error::Conflict) }
-        let mut tx = Transaction { id: save.id, dirs: BTreeSet::new(), files: BTreeMap::new(), deletes: BTreeSet::new() };
+        let current = revision(&entries);
+        let behind = save.revision != current;
+        if behind && save.base.is_none() { return Err(Error::Conflict) }
+        // Only a library that moved on needs comparing file by file.
+        let base = save.base.filter(|_| behind);
+        let untouched = |path: &str| base.as_ref().is_none_or(|b| entries.get(path).is_none_or(|m| m.is_dir() || b.get(path) == Some(&stamp(m))));
+        let mut tx = Transaction { id: save.id, dirs: BTreeSet::new(), files: BTreeMap::new(), deletes: BTreeSet::new(), behind, copies: vec![] };
         let mut paths = BTreeSet::new();
         let stage = self.state.join("stage");
         fs::create_dir(&stage)?;
+        let mut copies = vec![];
+        let mut keep_both = |path: String| -> Result<String, Error> {
+            let copy = copy_name(&path, base.as_ref().and_then(|b| b.get(&path)), &save.client);
+            self.checked(&copy)?;
+            copies.push(copy.clone());
+            Ok(copy)
+        };
         let prepared = (|| -> Result<(), Error> {
             for (number, change) in save.changes.into_iter().enumerate() {
                 let Change { path, value } = change;
@@ -157,20 +174,32 @@ impl Library {
                 match value {
                     Contents::Directory if entries.get(&path).is_none_or(|m| m.is_dir()) => { tx.dirs.insert(path); }
                     Contents::Delete if entries.contains_key(&path) => {
-                        check_delete(&target, &path)?;
-                        tx.deletes.insert(path);
+                        // What others changed or added meanwhile stays; the rest goes.
+                        let under = path.clone() + "/";
+                        let inside: Vec<_> = entries.range(under.clone()..).take_while(|(p, _)| p.starts_with(&under)).collect();
+                        if untouched(&path) && inside.iter().all(|(p, _)| untouched(p)) {
+                            check_delete(&target, &path)?;
+                            tx.deletes.insert(path);
+                        } else {
+                            tx.deletes.extend(inside.into_iter().filter(|(p, m)| m.is_file() && untouched(p)).map(|(p, _)| p.clone()));
+                        }
                     }
                     Contents::Delete => {}
                     Contents::File(data) if entries.get(&path).is_none_or(|m| m.is_file()) => {
                         let data = STANDARD.decode(data).map_err(|_| Error::Invalid)?;
+                        // The app's own records (`.quiet/`) take the last write. Anything else keeps both.
+                        let path = if untouched(&path) || path.starts_with(".quiet/") || fs::read(&target)? == data { path } else { keep_both(path)? };
                         // Windows needs a writable handle to flush the staged file.
                         let mut staged = File::create_new(stage.join(number.to_string()))?;
                         staged.write_all(&data)?;
                         staged.sync_all()?;
                         tx.files.insert(path, number);
                     }
+                    // Its source went away on the server meanwhile: nothing left to move.
+                    Contents::Copy(source) if behind && visible(&source) && !entries.contains_key(&source) => {}
                     Contents::Copy(source) if visible(&source) && entries.get(&source).is_some_and(|m| m.is_file()) && entries.get(&path).is_none_or(|m| m.is_file()) => {
                         let src_path = self.checked(&source).map_err(|_| Error::Invalid)?;
+                        let path = if untouched(&path) { path } else { keep_both(path)? };
                         let mut input = File::open(src_path)?;
                         let mut staged = File::create_new(stage.join(number.to_string()))?;
                         io::copy(&mut input, &mut staged)?;
@@ -194,16 +223,17 @@ impl Library {
                     if names.insert(path.to_lowercase(), path).is_some_and(|old| old != path) { return Err(Error::Invalid) }
                 }
             }
-            if self.revision()? != save.revision { return Err(Error::Conflict) }
+            if self.revision()? != current { return Err(Error::Conflict) }
             Ok(())
         })();
         if let Err(error) = prepared {
             fs::remove_dir_all(stage)?;
             return Err(error);
         }
+        tx.copies = copies;
         sync_dir(&stage)?;
         atomic(&self.state.join("pending"), |out| Ok(serde_json::to_writer(out, &tx)?))?;
-        Ok(Saved { revision: self.finish(&tx)? })
+        Ok(self.finish(&tx)?)
     }
 
     fn checked(&self, rel: &str) -> Result<PathBuf> {
@@ -229,7 +259,7 @@ impl Library {
 
     // Staging and the journal are flushed before publishing any path. Readers run
     // after recovery, so they never see an interrupted rename or half a save.
-    fn finish(&self, tx: &Transaction) -> Result<String> {
+    fn finish(&self, tx: &Transaction) -> Result<Saved> {
         // Remove the old name first, including renames that only differ by case.
         for rel in tx.deletes.iter().rev() {
             let path = self.checked(rel)?;
@@ -249,14 +279,16 @@ impl Library {
             let target = self.checked(rel)?;
             mkdir(target.parent().context("no parent")?)?;
             let mut input = File::open(self.state.join("stage").join(number.to_string()))?;
-            atomic(&target, |out| { io::copy(&mut input, out)?; Ok(()) })?;
+            publish(&target, &mut input)?;
         }
-        let revision = self.revision()?;
-        atomic(&self.state.join("receipt"), |out| Ok(serde_json::to_writer(out, &Receipt { id: tx.id.clone(), revision: revision.clone() })?))?;
+        let entries = self.entries()?;
+        let stamps = tx.files.keys().filter(|p| !tx.copies.contains(p)).filter_map(|p| Some((p.clone(), stamp(entries.get(p)?)))).collect();
+        let saved = Saved { revision: revision(&entries), stamps, behind: tx.behind, copies: tx.copies.clone() };
+        atomic(&self.state.join("receipt"), |out| Ok(serde_json::to_writer(out, &Receipt { id: tx.id.clone(), saved: saved.clone() })?))?;
         fs::remove_file(self.state.join("pending"))?;
         sync_dir(&self.state)?;
         fs::remove_dir_all(self.state.join("stage"))?;
-        Ok(revision)
+        Ok(saved)
     }
 }
 
@@ -272,6 +304,21 @@ fn revision(entries: &Entries) -> String {
         }
     }
     format!("{:x}", digest.finalize())
+}
+
+fn stamp(meta: &Metadata) -> String {
+    let modified = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |t| t.as_nanos());
+    format!("{}-{modified}", meta.len())
+}
+
+/// Where a page's text goes when the note has changed under it. The name stays the same while that page
+/// keeps typing, so it leaves one copy. It isn't the sync's own conflict name, which never uploads.
+fn copy_name(path: &str, base: Option<&String>, client: &str) -> String {
+    let (dir, name) = path.rsplit_once('/').map_or(("", path), |(d, n)| (d, n));
+    let (stem, ext) = name.rsplit_once('.').filter(|(s, _)| !s.is_empty()).map_or((name, String::new()), |(s, e)| (s, format!(".{e}")));
+    let tag = format!("{:x}", Sha256::digest(format!("{client}\n{path}\n{}", base.map_or("", String::as_str))));
+    let slash = if dir.is_empty() { "" } else { "/" };
+    format!("{dir}{slash}{stem}（网页副本-{}）{ext}", &tag[..8])
 }
 
 pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
@@ -313,6 +360,24 @@ fn sync_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Put a file in the library. Others on the server read it too (a NAS share, a backup), so it keeps the
+/// mode it had, and a new one gets the usual default rather than a temporary file's 0600.
+fn publish(path: &Path, input: &mut File) -> Result<()> {
+    let parent = path.parent().context("no parent")?;
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".qingyu-tmp-");
+    #[cfg(unix)]
+    let builder = { use std::os::unix::fs::PermissionsExt; builder.permissions(fs::Permissions::from_mode(0o666)) };
+    let mut file = builder.tempfile_in(parent)?;
+    io::copy(input, file.as_file_mut())?;
+    // Some mounts (exFAT, SMB) have no modes to set.
+    if let Ok(old) = fs::metadata(path) { let _ = file.as_file().set_permissions(old.permissions()); }
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    sync_dir(parent)
+}
+
+/// The server's own state: private to its user.
 pub fn atomic(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Result<()> {
     let parent = path.parent().context("no parent")?;
     let mut file = tempfile::Builder::new().prefix(".qingyu-tmp-").tempfile_in(parent)?;
@@ -338,15 +403,15 @@ mod tests {
         let root = temp.path();
         let mut lib = Library::open(root).unwrap();
         let before = lib.snapshot().unwrap().revision;
-        let saved = lib.save(Save { id: FIRST.into(), revision: before.clone(), changes: vec![
+        let saved = lib.save(Save { id: FIRST.into(), base: None, client: String::new(), revision: before.clone(), changes: vec![
             body("folder/note.xml", b"<title>Note</title><p>Saved</p>"),
             body("folder/.assets/attachment.txt", b"attachment"),
         ] }).unwrap();
         assert_ne!(before, saved.revision);
-        assert!(matches!(lib.save(Save { id: SECOND.into(), revision: before.clone(), changes: vec![body("folder/note.xml", b"stale")] }), Err(Error::Conflict)));
-        let replay = lib.save(Save { id: FIRST.into(), revision: before, changes: vec![body("folder/note.xml", b"stale")] }).unwrap();
+        assert!(matches!(lib.save(Save { id: SECOND.into(), base: None, client: String::new(), revision: before.clone(), changes: vec![body("folder/note.xml", b"stale")] }), Err(Error::Conflict)));
+        let replay = lib.save(Save { id: FIRST.into(), base: None, client: String::new(), revision: before, changes: vec![body("folder/note.xml", b"stale")] }).unwrap();
         assert_eq!(replay.revision, saved.revision);
-        lib.save(Save { id: SECOND.into(), revision: saved.revision, changes: vec![
+        lib.save(Save { id: SECOND.into(), base: None, client: String::new(), revision: saved.revision, changes: vec![
             body("renamed/note.xml", b"<title>Note</title><p>Saved</p>"),
             body("renamed/.assets/attachment.txt", b"attachment"),
             Change { path: "renamed/empty".into(), value: Contents::Directory },
@@ -373,6 +438,8 @@ mod tests {
             dirs: BTreeSet::new(),
             files: BTreeMap::from([("new/note.md".into(), 0)]),
             deletes: BTreeSet::from(["old.md".into()]),
+            behind: false,
+            copies: vec![],
         };
         fs::write(root.join("old.md"), b"old text").unwrap();
         fs::write(lib.state.join("pending"), serde_json::to_vec(&tx).unwrap()).unwrap();
@@ -391,7 +458,7 @@ mod tests {
         let mut lib = Library::open(root).unwrap();
         let revision = lib.snapshot().unwrap().revision;
         for invalid in ["../escaped.md", ".qingyu-server/receipt", "/absolute.md", "nested/.git/config"] {
-            let result = lib.save(Save { id: FIRST.into(), revision: revision.clone(), changes: vec![body("valid.md", b"not saved"), body(invalid, b"invalid")] });
+            let result = lib.save(Save { id: FIRST.into(), base: None, client: String::new(), revision: revision.clone(), changes: vec![body("valid.md", b"not saved"), body(invalid, b"invalid")] });
             assert!(matches!(result, Err(Error::Invalid)));
             assert!(!root.join("valid.md").exists());
         }
@@ -399,7 +466,7 @@ mod tests {
         {
             let outside = tempfile::tempdir().unwrap();
             std::os::unix::fs::symlink(outside.path(), root.join("outside")).unwrap();
-            let result = lib.save(Save { id: FIRST.into(), revision, changes: vec![body("outside/evil.md", b"invalid")] });
+            let result = lib.save(Save { id: FIRST.into(), base: None, client: String::new(), revision, changes: vec![body("outside/evil.md", b"invalid")] });
             assert!(result.is_err());
             assert!(!outside.path().join("evil.md").exists());
         }
@@ -411,7 +478,7 @@ mod tests {
         let root = temp.path();
         let mut lib = Library::open(root).unwrap();
         let rev0 = lib.snapshot().unwrap().revision;
-        let saved = lib.save(Save { id: FIRST.into(), revision: rev0, changes: vec![
+        let saved = lib.save(Save { id: FIRST.into(), base: None, client: String::new(), revision: rev0, changes: vec![
             body("notes/page.md", b"# Hello"),
             body("notes/.assets/photo.png", b"PNGDATA"),
         ] }).unwrap();
@@ -421,12 +488,85 @@ mod tests {
         assert_eq!(lib.read_file("notes/.assets/photo.png").unwrap(), b"PNGDATA");
         assert!(matches!(lib.read_file("../escape"), Err(Error::Invalid)));
         assert!(matches!(lib.read_file("notes/.assets/missing.png"), Err(Error::NotFound)));
-        lib.save(Save { id: SECOND.into(), revision: saved.revision, changes: vec![
+        lib.save(Save { id: SECOND.into(), base: None, client: String::new(), revision: saved.revision, changes: vec![
             body("moved/page.md", b"# Hello"),
             Change { path: "moved/.assets/photo.png".into(), value: Contents::Copy("notes/.assets/photo.png".into()) },
             Change { path: "notes".into(), value: Contents::Delete },
         ] }).unwrap();
         assert_eq!(lib.read_file("moved/.assets/photo.png").unwrap(), b"PNGDATA");
         assert!(!root.join("notes").exists());
+    }
+
+    /// A page's save: `base` is what it read, whatever the library is at now.
+    fn stale(id: &str, read: &Snapshot, changes: Vec<Change>) -> Save {
+        Save { id: id.into(), revision: read.revision.clone(), changes, base: Some(read.stamps.clone()), client: "tab".into() }
+    }
+
+    #[test]
+    fn a_page_keeps_saving_after_another_note_changed() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("mine.md"), "old").unwrap();
+        let mut lib = Library::open(root).unwrap();
+        let read = lib.snapshot().unwrap();
+        fs::write(root.join("theirs.md"), "synced").unwrap();
+        let saved = lib.save(stale(FIRST, &read, vec![body("mine.md", b"new")])).unwrap();
+        assert!(saved.behind && saved.copies.is_empty());
+        assert_eq!(fs::read(root.join("mine.md")).unwrap(), b"new");
+        assert_eq!(fs::read(root.join("theirs.md")).unwrap(), b"synced");
+        // The next save starts from what the last one wrote.
+        let mut next = stale(SECOND, &read, vec![body("mine.md", b"newer")]);
+        next.base.as_mut().unwrap().extend(saved.stamps);
+        assert!(lib.save(next).unwrap().copies.is_empty());
+        assert_eq!(fs::read(root.join("mine.md")).unwrap(), b"newer");
+    }
+
+    #[test]
+    fn a_note_changed_on_both_sides_keeps_both() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir(root.join("d")).unwrap();
+        fs::write(root.join("d/note.md"), "old").unwrap();
+        let mut lib = Library::open(root).unwrap();
+        let read = lib.snapshot().unwrap();
+        fs::write(root.join("d/note.md"), "from the phone").unwrap();
+        let first = lib.save(stale(FIRST, &read, vec![body("d/note.md", b"from the page")])).unwrap();
+        let again = lib.save(stale(SECOND, &read, vec![body("d/note.md", b"from the page, more")])).unwrap();
+        assert_eq!(first.copies, again.copies);
+        assert!(first.stamps.is_empty() && first.copies[0].starts_with("d/note（网页副本-"));
+        assert_eq!(fs::read(root.join("d/note.md")).unwrap(), b"from the phone");
+        assert_eq!(fs::read(root.join(&first.copies[0])).unwrap(), b"from the page, more");
+    }
+
+    #[test]
+    fn deleting_a_folder_spares_what_others_changed_in_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir(root.join("d")).unwrap();
+        for name in ["same.md", "edited.md"] { fs::write(root.join("d").join(name), "old").unwrap(); }
+        let mut lib = Library::open(root).unwrap();
+        let read = lib.snapshot().unwrap();
+        fs::write(root.join("d/edited.md"), "edited elsewhere").unwrap();
+        fs::write(root.join("d/added.md"), "added elsewhere").unwrap();
+        lib.save(stale(FIRST, &read, vec![Change { path: "d".into(), value: Contents::Delete }])).unwrap();
+        assert!(!root.join("d/same.md").exists());
+        assert!(root.join("d/edited.md").exists() && root.join("d/added.md").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saved_files_stay_readable_by_others() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("shared.md"), "old").unwrap();
+        fs::set_permissions(root.join("shared.md"), fs::Permissions::from_mode(0o664)).unwrap();
+        fs::write(root.join("plain"), "").unwrap();
+        let mut lib = Library::open(root).unwrap();
+        let read = lib.snapshot().unwrap();
+        lib.save(stale(FIRST, &read, vec![body("shared.md", b"new"), body("new.md", b"new")])).unwrap();
+        let mode = |name: &str| fs::metadata(root.join(name)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode("shared.md"), 0o664);
+        assert_eq!(mode("new.md"), mode("plain"));
     }
 }

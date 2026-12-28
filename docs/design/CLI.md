@@ -168,7 +168,7 @@
 | 评论 | 选中文字 › 评论（⌘⌥M）、块菜单 › 评论 | `qingyu comment DOC#REF TEXT [--quote P [--occurrence N]]` | 有（CLI 一次只能选一个块里的文字，跨块的选区要在应用里） |
 | 评论 | 全文评论 | `qingyu comment DOC --page TEXT` | 有 |
 | 评论 | 回复、编辑、删除回复、解决、重新打开、删除评论 | `qingyu comment reply\|edit\|solve\|reopen\|delete DOC ID …` | 有 |
-| 评论 | 设置 › 通用 › 你的资料 › 昵称 | `--author NAME`、`QUIET_AUTHOR` | 部分（CLI 不读应用的署名设置，默认用系统账户名） |
+| 评论 | 设置 › 账号 › 你的资料 › 昵称 | `--author NAME`、`QUIET_AUTHOR` | 部分（CLI 不读应用的署名设置，默认用系统账户名） |
 | 导入 | 导入 Markdown / TXT / DocxXML / CSV / Excalidraw | `qingyu import FILE…` | 有 |
 | 导入 | 导入文件夹、Obsidian 导入副本、Typora、其他 Markdown 文件夹 | `qingyu import DIR`（层级、front matter 和文件时间、`![[嵌入]]`） | 有（实现见下面「导入」） |
 | 导入 | 思源笔记 | `qingyu import <工作空间\|data\|笔记本\|.sy.zip>`（core `siyuan::import`），报告在 JSON 的 `siyuan` 里 | 部分（应用另建一篇「导入报告」文档，CLI 只输出报告，不建文档） |

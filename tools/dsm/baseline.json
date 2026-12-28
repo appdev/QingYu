@@ -1,11 +1,11 @@
 {
  "violations": 14,
- "largest_cycle_app": 59,
+ "largest_cycle_app": 61,
  "largest_cycle_core": 8,
  "shell_used_by": 10,
  "workspace_outside_shell": 4,
- "workspace_impls": 66,
- "workspace_impl_files": 53,
+ "workspace_impls": 67,
+ "workspace_impl_files": 54,
  "workspace_impls_in_features": 14,
  "transitional": 0,
  "uses_up": [

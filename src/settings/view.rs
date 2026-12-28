@@ -53,6 +53,9 @@ pub(crate) struct Host {
     pub track: Rc<dyn Fn(&'static str) -> AnyElement>,
     /// Sections other features add below 同步's own, on its home only (a service's own sync).
     pub sync_sections: Rc<dyn Fn(&mut Window, &mut App) -> Vec<AnyElement>>,
+    /// 账号's own parts from the window, above and below 你的资料: signing in, 添加设备, signing out.
+    #[allow(clippy::type_complexity)]
+    pub account_sections: Rc<dyn Fn(&mut Window, &mut App) -> (Vec<AnyElement>, Vec<AnyElement>)>,
     /// 改动记录 (`timeline::changes_page`).
     pub changes_page: Rc<dyn Fn(&mut App) -> AnyElement>,
     /// Current QingYu Sync flow step title (login / unlock / signup / S3), if any.
@@ -98,6 +101,8 @@ pub(crate) struct SettingsView {
     /// Debounced cloud save task for `profile_name_field`.
     #[cfg(not(target_family = "wasm"))]
     pub(crate) profile_name_save: Option<gpui::Task<()>>,
+    /// A phone's 昵称 sheet is open.
+    pub(crate) name_sheet: bool,
     /// 你的资料 › 头像: the picture being cut (`profile_ui::AvatarCrop`).
     pub(crate) avatar_crop: Option<crate::profile_ui::AvatarCrop>,
     pub(crate) dialog_focus: crate::design::DialogFocus,
@@ -137,7 +142,9 @@ impl SettingsView {
             cx.subscribe(&quick_name_field, |w, f, ev: &TextFieldEvent, cx| if matches!(ev, TextFieldEvent::Changed) { let t = f.read(cx).text.clone(); w.set_pref(|p| p.quick_note_name = t, cx); }),
             cx.subscribe(&profile_name_field, |w, f, ev: &TextFieldEvent, cx| match ev {
                 TextFieldEvent::Changed => w.profile_name_changed(f.read(cx).text.trim().to_string(), cx),
+                TextFieldEvent::Submit if w.name_sheet => w.close_name_sheet(cx),
                 TextFieldEvent::Submit => w.commit_cloud_profile_name(cx),
+                TextFieldEvent::Cancel => w.close_name_sheet(cx),
                 _ => {}
             }),
             #[cfg(not(any(mobile, target_family = "wasm")))]
@@ -158,6 +165,7 @@ impl SettingsView {
             profile_name_synced: std::cell::RefCell::new(None),
             #[cfg(not(target_family = "wasm"))]
             profile_name_save: None,
+            name_sheet: false,
             avatar_crop: None,
             dialog_focus: crate::design::DialogFocus::new(cx),
             shortcut_recording: None, shortcut_strokes: vec![], shortcut_error: None,
@@ -168,6 +176,7 @@ impl SettingsView {
     /// `page` opened (from the sidebar, a link, a phone's list): on its top, nothing open on it.
     pub(crate) fn open(&mut self, page: Page, _switching: bool, cx: &mut Context<Self>) {
         self.cancel_shortcut_recording(cx);
+        self.close_name_sheet(cx);
         self.settings_page = page;
         self.settings_index = false;
         self.theme_menu = None;
@@ -180,6 +189,7 @@ impl SettingsView {
 
     /// Every dropdown and list on the pages closed.
     pub(crate) fn close_menus(&mut self, cx: &mut Context<Self>) {
+        self.close_name_sheet(cx);
         self.theme_menu = None;
         self.lang_menu = None;
         self.pref_menu = None;
@@ -219,7 +229,7 @@ impl Render for SettingsView {
     /// The page, then its menus over it.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = self.render_settings(window, cx);
-        let menus = [self.render_theme_menu(window, cx), self.render_lang_menu(window, cx), self.render_pref_menu(window, cx), self.render_font_menu(window, cx), self.render_avatar_crop(cx)];
+        let menus = [self.render_theme_menu(window, cx), self.render_lang_menu(window, cx), self.render_pref_menu(window, cx), self.render_font_menu(window, cx), self.render_name_sheet(window, cx), self.render_avatar_crop(cx)];
         div().flex_1().min_w_0().h_full().flex().child(page).children(menus.into_iter().flatten())
     }
 }
@@ -774,6 +784,8 @@ impl SettingsView {
         let text_size = if cfg!(mobile) { 16. } else { 17. };
         let has_changes = (self.host.has_changes)(cx);
         let pages: Vec<Option<Page>> = crate::settings::NAV.iter().copied().filter(|p| match p {
+            // its own group on top, as iOS's Settings has it
+            Some(Page::Account) => false,
             Some(Page::Changes) => has_changes,
             Some(Page::Agents | Page::Shortcuts) => !cfg!(mobile),
             #[cfg(target_family = "wasm")]
@@ -789,7 +801,7 @@ impl SettingsView {
                 tr("未开启", "Off").to_string()
             } else if v.active.is_none() && (v.profile.is_some() || v.bucket.is_some()) {
                 tr("未在同步", "Not syncing").to_string()
-            } else if v.active == Some(crate::qingyu::SyncBackend::QingYu) && let Some(p) = &v.profile {
+            } else if v.active == Some(crate::qingyu::SyncBackend::QingYu) {
                 match &v.sync {
                     SyncPhase::Syncing => match v.progress {
                         Some((done, total)) if total > 0 => format!("{} {done}/{total}", tr("同步中", "Syncing")),
@@ -797,7 +809,8 @@ impl SettingsView {
                     },
                     SyncPhase::Error(_) => tr("同步出错", "Sync error").to_string(),
                     _ if !v.key_unlocked => tr("需解锁", "Locked").to_string(),
-                    _ => if !p.display_name.is_empty() { p.display_name.clone() } else { p.email.clone() },
+                    SyncPhase::Synced { .. } => tr("已同步", "Synced").to_string(),
+                    SyncPhase::Idle => String::new(),
                 }
             } else if let Some((bucket, _)) = &v.bucket {
                 if !v.key_unlocked { tr("需解锁", "Locked").to_string() } else { bucket.clone() }
@@ -829,6 +842,7 @@ impl SettingsView {
         let close = GlassButton::new("settings-close", "chevron-left").on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsAsk::Close)));
         let column = div().id("settings-index").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.settings_scroll)
             .child(div().w_full().pt(px(mobile::bar_room(safe_top) + 16.)).pb(px(64.)).flex().flex_col().gap(px(20.))
+                .child(self.account_entry(cx))
                 .child(group_card));
         mobile::page(tone::grouped(), safe_top, mobile::TopBar::new(tr("设置", "Settings")).lead(close), &self.settings_scroll, column)
             .text_color(tone::title()).font_family(theme::ui_family())
@@ -843,6 +857,7 @@ impl SettingsView {
         if phone && self.settings_index { return self.render_settings_index(window, cx) }
         let page = self.settings_page;
         let body = match page {
+            Page::Account => self.account_page(window, cx),
             Page::General => self.general_page(cx),
             Page::Appearance => self.appearance_page(cx),
             Page::Editing => self.editing_page(window, cx),
@@ -853,7 +868,7 @@ impl SettingsView {
             Page::Changes => (self.host.changes_page)(cx),
             Page::About => self.about_page(cx),
         };
-        let flow_title = if page == Page::Sync { (self.host.flow_title)(cx) } else { None };
+        let flow_title = if matches!(page, Page::Account | Page::Sync) { (self.host.flow_title)(cx) } else { None };
         let flow = flow_title.is_some();
         let title = flow_title.unwrap_or_else(|| if page == Page::Sync && !phone { tr("同步", "Sync") } else { page.title() });
         let keyboard = f32::from(window.insets().ime.bottom);
@@ -922,6 +937,19 @@ impl SettingsView {
             .on_click(cx.listener(on_toggle))
     }
 
+    /// 账号: who you are here, signed in or not (comments and the version history go by it), with signing
+    /// in or out around it. A step of signing in (a phone's) has the page to itself.
+    fn account_page(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let (above, below) = (self.host.account_sections)(window, cx);
+        let flow = (self.host.flow_title)(cx).is_some();
+        let phone = self.settings_phone.get();
+        div().w_full().flex().flex_col().gap(px(if phone { 20. } else { crate::design::geo().section_gap }))
+            .children(above)
+            .when(!flow, |d| d.child(if phone { self.profile_phone(cx) } else { group("group-profile", Some(tr("你的资料", "Profile")), self.profile_rows(cx)) }))
+            .children(below)
+            .into_any_element()
+    }
+
     fn general_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = prefs();
         if self.settings_phone.get() {
@@ -969,8 +997,6 @@ impl SettingsView {
         };
         let g = crate::design::geo();
         div().w_full().flex().flex_col().gap(px(g.section_gap))
-            // who you are here, signed in or not: comments and the version history go by it
-            .child(group("group-profile", Some(tr("你的资料", "Profile")), self.profile_rows(cx)))
             // On the web a visit always opens on its folder's page and has no files opened alone.
             .child(group("group-general", Some(tr("基本", "Basics")), [
                 Some(row(tr("界面语言", "Interface language"), None, self.lang_select(p.lang(), cx)).into_any_element()),
@@ -986,9 +1012,9 @@ impl SettingsView {
                 // 网页搜索 opens the selection in the browser; which site is the
                 // user's habit, so it is a preference rather than a constant.
                 row(tr("网页搜索", "Web search"), desc(tr("选中文字后「网页搜索」用哪个网站。", "Which site “Web search” opens the selected text in.")), {
-                    let sel = match p.search_engine.as_str() { "baidu" => 1, "bing" => 2, "duckduckgo" => 3, _ => 0 };
-                    self.select("search-engine", vec!["Google", tr("百度", "Baidu"), "Bing", "DuckDuckGo"], sel,
-                        |w, i, cx| w.set_pref(|p| p.search_engine = ["", "baidu", "bing", "duckduckgo"][i].into(), cx), cx)
+                    let sel = match p.search_engine.as_str() { "baidu" => 1, "bing" => 2, "duckduckgo" => 3, "kagi" => 4, _ => 0 };
+                    self.select("search-engine", vec!["Google", tr("百度", "Baidu"), "Bing", "DuckDuckGo", "Kagi"], sel,
+                        |w, i, cx| w.set_pref(|p| p.search_engine = ["", "baidu", "bing", "duckduckgo", "kagi"][i].into(), cx), cx)
                 }).into_any_element(),
             ]).collect()))
             .into_any_element()
@@ -1137,10 +1163,18 @@ impl SettingsView {
                     segmented("pref-code-indent", &[tr("4 个空格", "4 spaces"), tr("2 个空格", "2 spaces"), tr("制表符", "Tab")], match p.code_indent.as_str() { "2" => 1, "tab" => 2, _ => 0 },
                         |w, i, cx| w.set_pref(|p| p.code_indent = ["", "2", "tab"][i].into(), cx), cx)).into_any_element(),
             ]))
+            .when(!ios, |d| d.child(group("group-links", Some(tr("链接", "Links")), vec![
+                row(tr("打开链接方式", "How to open links"), None,
+                    segmented("pref-link-modifier", &[tr("直接点击", "Click"), crate::shortcuts::keys(tr("⌘ + 点击", "⌘ + Click"))], usize::from(p.link_requires_modifier),
+                        |w, i, cx| w.set_pref(|p| p.link_requires_modifier = i == 1, cx), cx)).into_any_element(),
+            ])))
             .child(group("group-paste", Some(tr("粘贴", "Paste")), vec![
                 row(tr("粘贴其他应用的内容", "Pasting from other apps"), desc(tr("从网页和其他应用复制的内容，保留标题、列表、粗体等格式，或只粘贴文字。从轻羽复制的和图片照原样粘贴。", "Content copied from web pages and other apps keeps its headings, lists, bold and so on, or comes in as text only. Copies from QingYu and pictures paste as they are.")),
                     segmented("pref-paste-plain", &[tr("保留格式", "Keep formatting"), tr("只粘贴文字", "Text only")], usize::from(p.paste_plain),
                         |w, i, cx| w.set_pref(|p| p.paste_plain = i == 1, cx), cx)).into_any_element(),
+                row(tr("粘贴链接时", "When pasting a link"), None,
+                    segmented("pref-paste-url", &[tr("替换文字", "Replace text"), tr("添加链接", "Add link")], usize::from(p.paste_url_as_link),
+                        |w, i, cx| w.set_pref(|p| p.paste_url_as_link = i == 1, cx), cx)).into_any_element(),
             ]))
             .when(crate::printing::SUPPORTED, |d| d.child(group("group-print", Some(tr("打印和 PDF", "Printing and PDF")), vec![
                 row(tr("页码", "Page numbers"), desc(tr("打印和导出 PDF 时，在每页底部中间写上页码。", "Printed pages and exported PDFs have their number at the bottom centre.")),
@@ -1188,7 +1222,7 @@ impl SettingsView {
                         |w, i, cx| { if let Err(e) = w.store.set_assets_beside(i == 0) { log::warn!("图片存放位置: {e}"); } cx.notify(); }, cx)).into_any_element(),
             ]))
             .child(group("group-comments", Some(tr("评论", "Comments")), vec![
-                row(tr("评论栏", "Comments pane"), desc(tr("需要时打开：文档不再自动展开评论栏，点顶栏的评论按钮打开；鼠标停在评论的文字上可以快速查看。", "When needed: documents don’t open the pane on their own; the Comments button in the top bar opens it. Rest the pointer on commented text for a quick look.")),
+                row(tr("评论栏", "Comments pane"), desc(tr("需要时打开：文档和 PDF 不再自动展开评论栏。文档点顶栏的评论按钮打开，PDF 点页面右上角的评论按钮；在文档里，鼠标停在评论的文字上可以快速查看。", "When needed: documents and PDFs don’t open the pane on their own. The Comments button opens it: in the top bar for a document, at the top right of the page for a PDF. In a document, rest the pointer on commented text for a quick look.")),
                     segmented("pref-comment-pane", &[tr("始终显示", "Always"), tr("需要时打开", "When needed")], usize::from(p.comment_pane == "demand"),
                         |w, i, cx| w.set_pref(|p| p.comment_pane = if i == 1 { "demand".into() } else { String::new() }, cx), cx)).into_any_element(),
             ]))
@@ -1331,6 +1365,10 @@ impl SettingsView {
         div().w_full().flex().flex_col().gap(px(crate::design::geo().section_gap))
             .child(div().w_full().flex().flex_col().gap(px(crate::design::geo().section_gap))
                 .child(group("group-appearance", None, [
+                    (!cfg!(mobile)).then(|| row(tr("窗口布局", "Window layout"),
+                        Some(format!("{}  ·  {}", tr("三栏在目录和正文之间显示笔记列表", "Three columns adds a note list beside the editor"), crate::shortcuts::hint("workspace::ToggleLayout", "⌘ + ⇧ + \\")).into()),
+                        segmented("window-layout", &[tr("双栏", "Two columns"), tr("三栏", "Three columns")], usize::from(prefs().three_pane),
+                            |w, i, cx| w.set_pref(|p| p.three_pane = i == 1, cx), cx)).into_any_element()),
                     Some(row(tr("外观", "Appearance"), None, {
                         let at = match prefs().appearance.as_str() { "light" => 1, "dark" => 2, _ => 0 };
                         segmented("appearance", &[tr("跟随系统", "System"), tr("浅色", "Light"), tr("深色", "Dark")], at,
@@ -1481,9 +1519,14 @@ impl SettingsView {
                         segmented("pref-outline", &[tr("左侧", "Left"), tr("右侧", "Right"), tr("关闭", "Off")], sel,
                             |w, i, cx| w.set_pref(|p| { p.hide_outline = i == 2; if i < 2 { p.outline_right = i == 1 } }, cx), cx)
                     }).into_any_element(),
+                ].into_iter().chain((!cfg!(mobile) && !prefs().hide_outline).then(|| {
+                    // A phone's outline opens over the text from the top bar and is never kept open.
+                    row(tr("打开文档时展开目录", "Show outline when opening documents"), desc(tr("每次打开文档都展开目录。关闭时沿用上次展开或收起的状态。", "Every document opens with its outline shown. Off, it opens as you last left it, shown or hidden.")),
+                        switch("pref-outline-open", prefs().outline_open).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.outline_open = !p.outline_open, cx)))).into_any_element()
+                })).chain([
                     row(tr("文档主题", "Document theme"), None, picker).into_any_element(),
                     sample.into_any_element(),
-                ].into_iter().chain(THEME_CSS.then(|| {
+                ]).chain(THEME_CSS.then(|| {
                     row(tr("主题 CSS", "Theme CSS"), Some(where_),
                         div().flex().items_center().gap(px(8.))
                             .when(customized || own, |d| d.child(link_button("theme-remove", if customized { tr("恢复默认", "Restore") } else { tr("删除", "Delete") })

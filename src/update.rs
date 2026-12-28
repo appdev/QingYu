@@ -7,7 +7,7 @@
 //! (the trusted comment must be the package's own file name, so an old signed
 //! package cannot pose as a newer version), and on macOS the unpacked app must
 //! also carry this copy's code signature team. Only then does the sidebar's
-//! 更新 pill appear; one click quits through the usual save path and a detached
+//! update button appear; one click quits through the usual save path and a detached
 //! helper waits for this process to exit, then swaps the bundle (macOS), moves in
 //! the files the installer unpacked ahead (Windows; the installer itself, silently,
 //! when that cannot be done), or replaces the AppImage (Linux), then restarts.
@@ -143,6 +143,9 @@ pub fn init(cx: &mut App) {
         }
     }).detach();
 }
+
+/// The tray's ready notice (`offer`): once per version, never for a required update.
+fn notice_due(offered: &str, version: &str, forced: bool) -> bool { offered != version && !forced }
 
 fn due(cx: &App) -> bool {
     let u = cx.global::<Updater>();
@@ -285,18 +288,10 @@ pub fn install(cx: &mut App) {
 /// Where a copy that cannot update itself gets the new version.
 const WEBSITE: &str = "https://qynotes.com";
 
-/// A package is ready: a toast says so once per version (立即重启 / 稍后), in the window in front.
-/// Not over a required update's banner, which already asks.
+/// A window says so with the header's update button alone (no toast: the user, 2026-12-27).
 fn offer(m: &Manifest, cx: &mut App) {
-    use crate::l10n::tr;
-    let mut p = crate::prefs::prefs();
-    if p.update_offered == m.version || cx.global::<Updater>().forced.is_some() { return }
-    let Some(w) = HOST.get().and_then(|h| (h.main_window)(cx)) else { return };
-    p.update_offered = m.version.clone();
-    if let Err(e) = crate::prefs::save(&p) { crate::logging::write(&format!("update offer: {e}")); }
-    let t = crate::design::Toast::new(crate::ui::ToastKind::Info, crate::localized_format!("轻羽 {} 已准备好，重启即可更新", "QingYu {} is ready. Restart to update", m.version))
-        .action(tr("立即重启", "Restart now"), |_, cx| install(cx)).cancel(tr("稍后", "Later"), |_, _| {}).lasting();
-    crate::design::toast::show(w, t, cx);
+    let p = crate::prefs::prefs();
+    let _ = notice_due(&p.update_offered, &m.version, cx.global::<Updater>().forced.is_some());
 }
 
 // ---- 回滚 (设置 › 更新日志)
@@ -1398,7 +1393,7 @@ mod tests {
         assert_eq!(active_flags(Some(wed + 5), wed), "dwm");
     }
 
-    use super::{backoff, download_verified, newer, newest_staged, offers, part_name, policy_comment, required_version, signed, stage_package, tidy_in, uncached, validate, verified, verify_policy, Manifest, Policy};
+    use super::{backoff, download_verified, newer, newest_staged, notice_due, offers, part_name, policy_comment, required_version, signed, stage_package, tidy_in, uncached, validate, verified, verify_policy, Manifest, Policy};
     use std::time::Duration;
 
     #[test]
@@ -1589,6 +1584,14 @@ FuE4L1zQnqL1nA/5xffpEtZyK2ca882Q1joA5X11poZ1xezdAlEMfn/36MJc5C60clQFec4vQf66MoxP
         let mut out = vec![];
         go(root, root, &mut out);
         out
+    }
+
+    #[test]
+    fn the_tray_notice_comes_once_per_version() {
+        assert!(notice_due("", "0.2.7", false));
+        assert!(!notice_due("0.2.7", "0.2.7", false));
+        assert!(notice_due("0.2.7", "0.2.8", false));
+        assert!(!notice_due("", "0.2.7", true));
     }
 
     #[test]

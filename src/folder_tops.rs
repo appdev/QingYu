@@ -47,7 +47,6 @@ pub(crate) enum Act {
     /// 全部折叠: every folder open in workspace `key` but its own row
     CollapseAll { key: String, row: String },
     Open(String, OpenIn),
-    Comments(String),
     Assets(String),
     Rename(String),
     Reveal(PathBuf),
@@ -62,18 +61,34 @@ fn ask(to: &OnAct, a: Act) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'sta
     move |_, window, cx| to(a.clone(), window, cx)
 }
 
-/// The row menu of `m`, at its place; `on_move` shuts its 排序 submenu when the pointer leaves for elsewhere.
-pub(crate) fn menu(m: Menu, on_move: impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static, to: &OnAct) -> AnyElement {
+/// The row menu of `m`, at its place, and its 更多 submenu when open (`more`: whether it is, and what opens it);
+/// `on_move` shuts its submenus when the pointer leaves for elsewhere.
+pub(crate) fn menu(m: Menu, more: (bool, crate::folder_page::menus::SubSet), on_move: impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static, to: &OnAct) -> Vec<AnyElement> {
     let row = |id: &'static str, glyph: &'static str, label: &'static str| MenuItem::new(id).icon(glyph).label(label);
     let Menu { key, id, path, missing, create, page, open_inside, can_rename, keeps_name, sort_row, copy, lock, pos, corner } = m;
     let (out, keys) = (to.clone(), to.clone());
     let mut menu = Popover::new("top-row-menu").menu().w(px(crate::design::menu_w::SM))
-        .on_mouse_down_out(move |ev: &MouseDownEvent, window, cx| { if crate::folder_page::in_sort_sub(ev.position) { return } out(Act::Close, window, cx); })
+        .on_mouse_down_out(move |ev: &MouseDownEvent, window, cx| { if crate::folders::row_menu::in_sub(ev.position) { return } out(Act::Close, window, cx); })
         .on_mouse_move(on_move)
         .keyboard(move |window, cx| keys(Act::Close, window, cx));
+    let mut sub = None;
     if missing {
         menu = menu.child(row("rr-retry", "folder", tr("重新查找", "Look again")).on_click(ask(to, Act::Retry(key.clone()))));
     } else {
+        // As a folder's: its "…" (the sidebar row's, its page's) only manages it, 新建 is its "+"; a
+        // right-click still creates straight from the menu, the 快捷新建 type as ⌘N does (a Markdown
+        // default made 文档 here before, a report from 小红书, 2026-12-03).
+        // 更多: what is done to the folder once in a while
+        let mut rest = vec![];
+        if crate::local_files::can_reveal() { rest.push(row("rr-reveal", "folder", crate::local_files::show_in_files()).on_click(ask(to, Act::Reveal(path.clone())))) }
+        // the top-level folder itself: no path from it to copy
+        rest.extend(copy);
+        // the folder as one .zip, its pictures inside wherever the library keeps them (folder_zip)
+        if crate::folder_zip::offered() { rest.push(row("rr-zip", "export", crate::folder_zip::label()).on_click(ask(to, Act::Zip(path.clone())))) }
+        // 锁定 / 解锁 the whole top-level folder (lock_ui.rs)
+        rest.push(lock);
+        let (rows, open) = crate::folders::row_menu::more(rest, more);
+        sub = open;
         menu = menu.when(create, |menu| menu
             .child(row("rr-new-doc", "doc", tr("新建文档", "New document")).on_click(ask(to, Act::NewDoc(id.clone()))))
             .child(row("rr-new-folder", "folder", tr("新建文件夹", "New folder")).on_click(ask(to, Act::NewFolder(id.clone())))))
@@ -82,17 +97,14 @@ pub(crate) fn menu(m: Menu, on_move: impl Fn(&MouseMoveEvent, &mut Window, &mut 
             .child(row("rr-tab", "plus", tr("在新标签页中打开", "Open in New Tab")).on_click(ask(to, Act::Open(id.clone(), OpenIn::Tab))))
             .child(row("rr-side", "page-width", tr("在右侧打开", "Open to the Side")).on_click(ask(to, Act::Open(id.clone(), OpenIn::Side))))
             .when(!cfg!(any(target_family = "wasm", mobile)), |m| m.child(row("rr-window", "copy", crate::l10n::text("在新窗口中打开")).on_click(ask(to, Act::Open(id.clone(), OpenIn::Window)))))
-            .child(row("rr-comments", "comment", tr("查看评论", "Comments")).on_click(ask(to, Act::Comments(id.clone()))))
+            // its pictures and attachments, the documents using them and what nothing uses (#586)
             .child(row("rr-assets", "image", tr("图片与附件", "Pictures & files")).on_click(ask(to, Act::Assets(key.clone()))))
             .when(can_rename, |m| m.child(row("rr-rename", "pen-line", tr("重命名", "Rename")).description(tr("改的是磁盘上的文件夹", "Renames the folder on disk")).on_click(ask(to, Act::Rename(id.clone())))))
             .when(keeps_name, |m| m.child(row("rr-rename", "pen-line", tr("重命名", "Rename")).disabled(true).description(tr("这个文件夹保持原名", "This folder keeps its name"))))
             .children(sort_row)
-            .when(crate::local_files::can_reveal(), |m| m.child(row("rr-reveal", "folder", crate::local_files::show_in_files()).on_click(ask(to, Act::Reveal(path.clone())))))
-            .when(crate::folder_zip::offered(), |m| m.child(row("rr-zip", "export", crate::folder_zip::label()).on_click(ask(to, Act::Zip(path.clone())))))
-            .children(copy)
-            .child(lock);
+            .children(rows);
     }
-    deferred(anchored().anchor(corner).position(pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu.fit(crate::design::room(pos, corner)))).with_priority(crate::design::layer::MENU).into_any_element()
+    std::iter::once(deferred(anchored().anchor(corner).position(pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu.fit(crate::design::room(pos, corner)))).with_priority(crate::design::layer::MENU).into_any_element()).chain(sub).collect()
 }
 
 /// The sidebar with no workspace folder open.

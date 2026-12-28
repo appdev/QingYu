@@ -28,6 +28,7 @@
 
 <p align="center">
   <a href="https://qynotes.com/en/"><b>Website</b></a> ·
+  <a href="https://demo.qynotes.com/?lib=en"><b>Live Demo</b></a> ·
   <a href="#download"><b>Download</b></a> ·
   <a href="#features">Features</a> ·
   <a href="#performance">Performance</a> ·
@@ -111,6 +112,8 @@ The `qingyu` command line tool lets an AI agent (Claude Code, Codex and others) 
 - [ ] Web clipper
 
 ## Download
+
+Want to try it without installing? Open the **[Live Web Demo](https://demo.qynotes.com/?lib=en)** in your browser (runs locally in memory, resets on refresh).
 
 <p align="center">
   <a href="https://download.qynotes.com/qingyu/latest/QingYu-macos-arm64.dmg"><img src="docs/images/download-macos.svg" height="56" alt="Download for macOS"></a>

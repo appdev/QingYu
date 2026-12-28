@@ -1,4 +1,4 @@
-//! 移动端「设置 › 同步」里登录、注册、解锁密钥这几步：在页面里一步步走，页面标题换成这一步的
+//! 移动端「设置 › 账号」和「设置 › 存储与同步」里登录、注册、解锁密钥这几步：在页面里一步步走，页面标题换成这一步的
 //! 名字，顶栏的返回退回上一步。手机首次打开的欢迎页也用同一套表单。桌面端仍走弹窗（`ui.rs`）。
 
 use super::QingYu;
@@ -43,8 +43,6 @@ impl Workspace {
     /// 退回上一步（关掉打开的下拉、弹窗或正在走的那一步）；什么都没开时返回 false，交给页面自己的返回。
     pub(crate) fn qy_flow_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some(QingYuDialog::Account(form)) = &mut self.qingyu.dialog && form.domain_open.take().is_some() { cx.notify(); return true; }
-        #[cfg(mobile)]
-        if matches!(self.qingyu.dialog, Some(QingYuDialog::AccountActions)) { self.close_qy_account_actions(cx); return true; }
         if self.qingyu.dialog.is_none() { return false; }
         if matches!(self.qingyu.dialog, Some(QingYuDialog::Unlock { submitting: true, .. })) { return true; }
         if QingYu::view(cx).busy {
@@ -55,8 +53,7 @@ impl Workspace {
         }
         QingYu::dismiss_message(cx);
         self.qingyu.dialog = None;
-        #[cfg(mobile)]
-        { self.qingyu.auto_bind = false; }
+        self.qingyu.auto_bind = false;
         #[cfg(mobile)]
         window.blur(cx);
         #[cfg(not(mobile))]

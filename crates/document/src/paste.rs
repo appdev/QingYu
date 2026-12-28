@@ -2091,13 +2091,7 @@ fn md_blocks(lines: &[&str], off: Off, mut spans: Option<&mut Vec<(usize, usize)
             i += n;
             continue;
         }
-        if off.file && let Some((alt, src, width, share, side)) = image_line(body).map(|(a, s)| { let (a, w) = alt_width(a); (md_inline(a).text, s.to_string(), w, None, None) }).or_else(|| html_image_line(body)).or_else(|| ref_image_line(body).map(|(a, s, w)| (a, s, w, None, None))) {
-            let caption = (off.alt && !alt.is_empty()).then_some(alt);
-            let mut b = Block::new(
-                BlockKind::Image { src_kind: "src".into(), src, width, height: None, caption, crop: None, share },
-                RichText::default(),
-            );
-            b.align = side.unwrap_or(crate::model::Align::Center);
+        if off.file && let Some(b) = standalone_image(body, off.alt) {
             out.push(b);
             i += 1;
             continue;
@@ -2373,20 +2367,20 @@ fn quote_line(s: &str) -> Option<&str> {
     s.strip_prefix("》 ")
 }
 
-fn table_cells(line: &str) -> Vec<String> {
+/// A row's cells, split at `delim` (the pipe its table is drawn with).
+fn table_cells(line: &str, delim: char) -> Vec<String> {
     let t = line.trim();
-    let t = t.strip_prefix(['|', '\u{ff5c}']).unwrap_or(t);
-    let t = t.strip_suffix(['|', '\u{ff5c}']).filter(|x| !x.ends_with('\\')).unwrap_or(t);
+    let t = t.strip_prefix(delim).unwrap_or(t);
+    let t = t.strip_suffix(delim).filter(|x| !x.ends_with('\\')).unwrap_or(t);
     let mut cells = vec![];
     let mut cur = String::new();
     let mut chars = t.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
             '\\' if chars.peek() == Some(&'|') || chars.peek() == Some(&'\u{ff5c}') => {
-                cur.push('|');
-                chars.next();
+                cur.push(chars.next().unwrap());
             }
-            '|' | '\u{ff5c}' => cells.push(std::mem::take(&mut cur).trim().to_string()),
+            c if c == delim => cells.push(std::mem::take(&mut cur).trim().to_string()),
             _ => cur.push(c),
         }
     }
@@ -2398,10 +2392,13 @@ fn table_cells(line: &str) -> Vec<String> {
 pub fn pipe_table(lines: &[&str]) -> Option<(Block, usize)> {
     let head = lines.first()?;
     let sep = lines.get(1)?;
-    if !head.contains(['|', '\u{ff5c}']) {
+    // The table splits on the pipe its separator row is drawn with: an ASCII table keeps a
+    // fullwidth `｜` in a cell as text (#882), a fullwidth table splits on `｜`.
+    let delim = if sep.contains('|') { '|' } else if sep.contains('\u{ff5c}') { '\u{ff5c}' } else { return None };
+    if !head.contains(delim) {
         return None;
     }
-    let seps = table_cells(sep);
+    let seps = table_cells(sep, delim);
     let ok = |c: &String| {
         let c = c.trim_matches([':', '\u{ff1a}']);
         !c.is_empty() && c.chars().all(|x| x == '-' || x == '\u{ff0d}')
@@ -2409,7 +2406,7 @@ pub fn pipe_table(lines: &[&str]) -> Option<(Block, usize)> {
     if !seps.iter().all(ok) || !sep.contains(['-', '\u{ff0d}']) {
         return None;
     }
-    let header = table_cells(head);
+    let header = table_cells(head, delim);
     let ncols = header.len();
     if ncols != seps.len() || ShareDepth::active() && ncols > 128 {
         return None;
@@ -2425,11 +2422,11 @@ pub fn pipe_table(lines: &[&str]) -> Option<(Block, usize)> {
     let mut n = 2;
     let mut rows = vec![header];
     while let Some(l) = lines.get(n) {
-        if l.trim().is_empty() || !l.contains(['|', '\u{ff5c}']) {
+        if l.trim().is_empty() || !l.contains(delim) {
             break;
         }
         if ShareDepth::active() && (rows.len() + 1) * ncols > 4096 { return None }
-        rows.push(table_cells(l));
+        rows.push(table_cells(l, delim));
         n += 1;
     }
     let rows: Vec<Vec<TableCell>> = rows
@@ -2438,7 +2435,8 @@ pub fn pipe_table(lines: &[&str]) -> Option<(Block, usize)> {
             (0..ncols)
                 .map(|c| {
                     let mut blocks = cell_blocks(r.get(c).map_or("", String::as_str));
-                    for b in &mut blocks { b.align = aligns[c]; }
+                    // Images carry their own alignment, independent of the text column.
+                    for b in &mut blocks { if !matches!(b.kind, BlockKind::Image { .. }) { b.align = aligns[c]; } }
                     TableCell { blocks, ..TableCell::empty() }
                 })
                 .collect()
@@ -2450,8 +2448,19 @@ pub fn pipe_table(lines: &[&str]) -> Option<(Block, usize)> {
     Some((Block::new(BlockKind::Table(t), RichText::default()), n))
 }
 
+fn standalone_image(body: &str, caption_alt: bool) -> Option<Block> {
+    let (alt, src, width, share, side) = image_line(body).map(|(a, s)| { let (a, w) = alt_width(a); (md_inline(a).text, s.to_string(), w, None, None) }).or_else(|| html_image_line(body)).or_else(|| ref_image_line(body).map(|(a, s, w)| (a, s, w, None, None)))?;
+    let caption = (caption_alt && !alt.is_empty()).then_some(alt);
+    let mut b = Block::new(
+        BlockKind::Image { src_kind: "src".into(), src, width, height: None, caption, crop: None, share },
+        RichText::default(),
+    );
+    b.align = side.unwrap_or(crate::model::Align::Center);
+    Some(b)
+}
+
 /// A pipe table's cell as blocks: one paragraph, its `<br>`s line breaks; but with a line that
-/// starts `[ ]` / `[x]`, a block a line, those to-dos (as the Markdown writer puts a cell's to-dos).
+/// holds an image or starts `[ ]` / `[x]`, a block a line, those to-dos (as the Markdown writer puts a cell's to-dos).
 fn cell_blocks(raw: &str) -> Vec<Block> {
     // Its lines: split at the `<br>`s md_inline reads as line breaks (not escaped, not in code).
     let mut lines = vec![];
@@ -2477,10 +2486,10 @@ fn cell_blocks(raw: &str) -> Vec<Block> {
         let (done, rest) = match l.get(..3)? { "[ ]" => (false, &l[3..]), "[x]" | "[X]" => (true, &l[3..]), _ => return None };
         (rest.is_empty() || rest.starts_with(' ')).then(|| (done, rest.strip_prefix(' ').unwrap_or(rest)))
     }
-    if !lines.iter().any(|l| todo(l).is_some()) { return vec![Block::new(BlockKind::Text, md_inline(raw))] }
+    if !lines.iter().any(|l| todo(l).is_some() || standalone_image(l, true).is_some()) { return vec![Block::new(BlockKind::Text, md_inline(raw))] }
     lines.into_iter().map(|l| match todo(l) {
         Some((done, rest)) => Block::new(BlockKind::Todo { done }, md_inline(rest)),
-        None => Block::new(BlockKind::Text, md_inline(l)),
+        None => standalone_image(l, true).unwrap_or_else(|| Block::new(BlockKind::Text, md_inline(l))),
     }).collect()
 }
 
@@ -2495,7 +2504,17 @@ pub fn rich_paste(html: Option<Vec<Block>>, text: Option<&str>, has_image: bool)
     // `$…$` in it beside): the text, read as Markdown. HTML that kept them (KaTeX's TeX) wins.
     let lost_math = |b: &[Block]| text.is_some_and(|t| has_math(t) && tsv_table(t).is_none()) && !has_equation(b);
     match html {
-        Some(b) if !b.is_empty() && !(has_image && pictures(&b)) && !lost_math(&b) => Some(b),
+        Some(mut b) if !b.is_empty() && !(has_image && pictures(&b)) && !lost_math(&b) => {
+            // Some chat clients insert spacer paragraphs in the HTML alone (#916).
+            // Require an exact match with the plain clipboard, including intentional gaps.
+            if let Some(t) = text && b.iter().any(|p| p.text.is_empty())
+                && b.iter().all(|p| matches!(p.kind, BlockKind::Text) && p.children.is_empty() && p.bg.is_none() && p.comments.is_empty() && p.text.runs.iter().all(|r| r.marks.inline.is_none()))
+                && b.iter().filter(|p| !p.text.is_empty()).map(|p| p.text.plain_text()).eq(t.lines())
+                && !t.is_empty() {
+                b.retain(|p| !p.text.is_empty());
+            }
+            Some(b)
+        },
         _ if has_image => text.and_then(tsv_table).map(|t| vec![t]),
         _ => None,
     }
@@ -2512,38 +2531,46 @@ fn has_equation(blocks: &[Block]) -> bool {
 /// Cells copied from a spreadsheet: rows on lines, cells split by tabs, a cell with a line break or
 /// a quote in `"…"` (`""` a quote), as Excel and WPS write them. At least two columns.
 pub fn tsv_table(text: &str) -> Option<Block> {
+    if !text.contains('\t') { return None }
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
-    let text = text.strip_suffix('\n').unwrap_or(&text);
-    if !text.contains('\t') {
-        return None;
-    }
+    let (rows, cols) = spreadsheet_rows(&text)?;
+    (cols >= 2).then(|| spreadsheet_table(rows, cols))
+}
+
+/// Already in a table, one column is meaningful too. Only interpret quotes
+/// without column separators when the clipboard actually escaped a field.
+pub fn spreadsheet_rows(text: &str) -> Option<(Vec<Vec<String>>, usize)> {
+    if !text.contains('\t') && !text.contains('"') { return None }
+    let terminated = text.ends_with('\n');
+    let text = text.strip_suffix('\n').unwrap_or(text);
     let (mut rows, mut row, mut cell) = (vec![], vec![], String::new());
     let mut chars = text.chars().peekable();
-    let mut start = true;
+    let mut escaped = false;
     while let Some(c) = chars.next() {
         match c {
-            '"' if start => {
-                // A quoted cell, up to its closing quote.
-                while let Some(c) = chars.next() {
-                    match c {
-                        '"' if chars.peek() == Some(&'"') => { chars.next(); cell.push('"'); }
-                        '"' => break,
-                        c => cell.push(c),
+            '"' if cell.is_empty() => {
+                loop {
+                    match chars.next()? {
+                        '"' if chars.peek() == Some(&'"') => { chars.next(); cell.push('"'); escaped = true; }
+                        '"' if matches!(chars.peek(), None | Some('\t' | '\n')) => break,
+                        '"' => return None,
+                        c => { escaped |= matches!(c, '\n' | '\t'); cell.push(c); }
                     }
                 }
-                start = false;
             }
-            '\t' => { row.push(std::mem::take(&mut cell)); start = true; }
-            '\n' => { row.push(std::mem::take(&mut cell)); rows.push(std::mem::take(&mut row)); start = true; }
-            c => { cell.push(c); start = false; }
+            '\t' => row.push(std::mem::take(&mut cell)),
+            '\n' => { row.push(std::mem::take(&mut cell)); rows.push(std::mem::take(&mut row)); }
+            c => cell.push(c),
         }
     }
     row.push(cell);
     rows.push(row);
-    let ncols = rows.iter().map(Vec::len).max()?;
-    if ncols < 2 {
-        return None;
-    }
+    let cols = rows.iter().map(Vec::len).max()?;
+    if cols == 1 && !(escaped && (terminated || rows.len() > 1)) { return None }
+    Some((rows, cols))
+}
+
+pub fn spreadsheet_table(rows: Vec<Vec<String>>, ncols: usize) -> Block {
     let rows: Vec<Vec<TableCell>> = rows
         .into_iter()
         .map(|r| (0..ncols).map(|c| {
@@ -2554,7 +2581,7 @@ pub fn tsv_table(text: &str) -> Option<Block> {
     let col_widths = pipe_table_widths(&rows, ncols);
     let mut t = Table { col_widths, header_rows: 0, header_col: false, caption: None, rows, nowrap: vec![] };
     t.repair();
-    Some(Block::new(BlockKind::Table(t), RichText::default()))
+    Block::new(BlockKind::Table(t), RichText::default())
 }
 
 /// Initial Markdown widths; saved DocxXML widths and manual resizing stay intact.
@@ -3130,6 +3157,18 @@ mod tests {
     }
 
     #[test]
+    fn chat_paste_removes_only_confirmed_spacers() {
+        let paste = |t| {
+            let mut blocks = html_to_blocks("<p>one</p><p><b>two</b></p>");
+            blocks.insert(1, super::Block::text(""));
+            super::rich_paste(Some(blocks), Some(t), false).unwrap()
+        };
+        assert_eq!(paste("one\r\ntwo").len(), 2);
+        assert_eq!(paste("one\n\ntwo").len(), 3);
+        assert_eq!(paste("one\nother").len(), 3);
+    }
+
+    #[test]
     fn wps_sheet_page_is_a_table() {
         // WPS 表格's HTML Format: the whole page, Office conditional comments and styles in the head,
         // the fragment markers inside the row.
@@ -3638,6 +3677,28 @@ mod tests {
 
         let escaped = super::md_inline("\\＊不是");
         assert_eq!(escaped.text, "\\＊不是", "{escaped:?}");
+    }
+
+    #[test]
+    fn fullwidth_pipe_inside_ascii_table_cell_is_text() {
+        // #882: an ASCII table's cell keeps a fullwidth `｜` as text, bold spanning it intact,
+        // and the cells after it stay in their columns.
+        let t = markdown_table(
+            "| 配置档位 | 适用范围 | B1 | B2 |\n| --- | --- | --- | --- |\n| **A档｜多炉并发版** | 全厂 6-9 台炉 | 3 | 2 |\n| 选项一｜选项二 | x | y | z |\n",
+        );
+        assert!(t.rows.iter().all(|r| r.len() == 4), "{:?}", t.rows);
+        let cell = &t.rows[1][0].blocks[0];
+        assert_eq!(cell.text.text, "A档｜多炉并发版");
+        assert!(cell.text.runs.iter().all(|r| r.marks.bold), "{:?}", cell.text);
+        assert_eq!(t.rows[1][1].blocks[0].text.text, "全厂 6-9 台炉");
+        assert_eq!(t.rows[1][2].blocks[0].text.text, "3");
+        assert_eq!(t.rows[1][3].blocks[0].text.text, "2");
+        assert_eq!(t.rows[2][0].blocks[0].text.text, "选项一｜选项二");
+        // A fullwidth table, drawn with `｜`, still splits on it.
+        let f = markdown_table("｜列一｜列二｜\n｜：－：｜：－：｜\n｜甲｜乙｜\n");
+        assert_eq!(f.rows[1].len(), 2);
+        assert_eq!(f.rows[1][0].blocks[0].text.text, "甲");
+        assert_eq!(f.rows[1][1].blocks[0].text.text, "乙");
     }
 
     #[test]

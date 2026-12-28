@@ -3,6 +3,10 @@
 /dist-preview
 .DS_Store
 /archive/
+
+# docker-compose.yml: the library it mounts and its password
+/notes/
+/.env
 /shared-mock/*
 !/shared-mock/library/
 !/shared-mock/library-zh/

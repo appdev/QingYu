@@ -9,7 +9,7 @@ use crate::platform::{asset_url, fetch};
 #[cfg(feature = "web-library")]
 mod selfhost;
 #[cfg(feature = "web-library")]
-pub(crate) use selfhost::show_library_update;
+pub(crate) use selfhost::{show_library_update, sign_out};
 
 pub(crate) fn server_library() -> bool {
     #[cfg(feature = "web-library")]

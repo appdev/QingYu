@@ -1779,6 +1779,7 @@ fn sync_folder_for_device_with_progress<S: ObjectStore + ?Sized>(
         let mut gone_dirs: Vec<String> = Vec::new();
         let mut pending_empty_dirs: Vec<String> = Vec::new();
         let mut new_unresolved_conflicts: Vec<(String, String)> = Vec::new();
+        let mut stale_conflict_copies: Vec<(String, String)> = Vec::new();
 
         let flush_write = |rel: &str, bytes: &[u8], times: Option<(f64, Option<f64>)>| -> Result<bool, String> {
             let note = vault_path(rel) && rel.to_ascii_lowercase().ends_with(".md");
@@ -2112,10 +2113,16 @@ fn sync_folder_for_device_with_progress<S: ObjectStore + ?Sized>(
                             next_files.insert(vpath.clone(), entry);
                         } else {
                             let rel = download_note_path(folder, &cp, &nid)?;
-                            let stem = rel.strip_suffix(".md").unwrap_or(&rel);
                             let rhash = conflict.remote_hash.clone().unwrap_or_else(|| sha256_hex(&rb));
-                            let short = &rhash[..8.min(rhash.len())];
-                            let conflict_rel = format!("{stem}（冲突-{short}）.md");
+                            let conflict_rel = conflict_copy_rel(&rel, &rhash);
+                            if let Some(old_rhash) = cp.unresolved_conflicts.get(vpath)
+                                && old_rhash != &rhash
+                            {
+                                let old_rel = conflict_copy_rel(&rel, old_rhash);
+                                if old_rel != conflict_rel {
+                                    stale_conflict_copies.push((old_rel, old_rhash.clone()));
+                                }
+                            }
                             pending_writes.push((conflict_rel, rb, None));
                             new_unresolved_conflicts.push((vpath.clone(), rhash));
                             report.conflicts += 1;
@@ -2171,13 +2178,15 @@ fn sync_folder_for_device_with_progress<S: ObjectStore + ?Sized>(
                         next_files.insert(vpath.clone(), entry);
                         continue;
                     }
-                    let (dir, name) = asset_rel.rsplit_once('/').map(|(d, n)| (format!("{d}/"), n)).unwrap_or((String::new(), asset_rel.as_str()));
-                    let (stem, ext) = name
-                        .rsplit_once('.')
-                        .filter(|(a, _)| !a.is_empty())
-                        .map(|(a, b)| (a, format!(".{b}")))
-                        .unwrap_or((name, String::new()));
-                    let copy = format!("{dir}{stem}（冲突-{}）{ext}", &h[..8.min(h.len())]);
+                    let copy = conflict_copy_rel(&asset_rel, h);
+                    if let Some(old_rhash) = cp.unresolved_conflicts.get(vpath)
+                        && old_rhash != h
+                    {
+                        let old_rel = conflict_copy_rel(&asset_rel, old_rhash);
+                        if old_rel != copy {
+                            stale_conflict_copies.push((old_rel, old_rhash.clone()));
+                        }
+                    }
                     pending_writes.push((copy, rb, None));
                     new_unresolved_conflicts.push((vpath.clone(), h.clone()));
                     report.conflicts += 1;
@@ -2333,6 +2342,15 @@ fn sync_folder_for_device_with_progress<S: ObjectStore + ?Sized>(
         for (rel, bytes, times) in pending_writes {
             if flush_write(&rel, &bytes, times)? {
                 report.downloaded += 1;
+            }
+        }
+        // 未解决冲突期间远端再次更新：新冲突副本已落盘，清理上一份未被用户手动修改过的旧冲突副本，
+        // 避免另一端每次自动保存都在本机堆积出大量同名冲突文件。
+        for (old_rel, old_rhash) in stale_conflict_copies {
+            if let Ok(path) = checked_path(folder, &old_rel)
+                && fs::read(&path).is_ok_and(|bytes| sha256_hex(&bytes) == old_rhash)
+            {
+                let _ = fs::remove_file(&path);
             }
         }
         for dir_rel in &pending_empty_dirs {
@@ -2491,6 +2509,20 @@ pub enum ConflictAction {
 
 const CONFLICT_TAG_PREFIX: &str = "（冲突-";
 const CONFLICT_TAG_SUFFIX: &str = "）";
+
+fn conflict_copy_rel(original_rel: &str, rhash: &str) -> String {
+    let (dir, name) = original_rel
+        .rsplit_once('/')
+        .map(|(d, n)| (format!("{d}/"), n))
+        .unwrap_or((String::new(), original_rel));
+    let (stem, ext) = name
+        .rsplit_once('.')
+        .filter(|(a, _)| !a.is_empty())
+        .map(|(a, b)| (a, format!(".{b}")))
+        .unwrap_or((name, String::new()));
+    let short = &rhash[..8.min(rhash.len())];
+    format!("{dir}{stem}{CONFLICT_TAG_PREFIX}{short}{CONFLICT_TAG_SUFFIX}{ext}")
+}
 
 /// 若 `rel` 是轻羽同步写出的冲突副本路径，返回其对应的原文件相对路径。
 pub fn parse_conflict_original(rel: &str) -> Option<String> {
@@ -3826,5 +3858,44 @@ mod tests {
         let merged: serde_json::Value = serde_json::from_slice(&merge_meta_json(None, br#"{"title":"b","y":2}"#, br#"{"title":"a"}"#).unwrap()).unwrap();
         assert_eq!(merged, serde_json::json!({"title":"a","y":2}));
         assert!(merge_meta_json(None, b"[]", b"{}").is_none());
+    }
+
+    #[test]
+    fn repeated_remote_edits_during_unresolved_conflict_replace_stale_copy() {
+        let store = MemoryStore::new("conflict-dedup");
+        let key = SyncKey::from_raw([14; 32]).unwrap();
+        let root = std::env::temp_dir().join(format!("qingyu-sync-test-{}", uuid::Uuid::new_v4()));
+        let (a, b) = (root.join("a"), root.join("b"));
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        fs::write(a.join("文稿.xml"), "<title>文稿</title>\n<p>v0</p>\n").unwrap();
+        sync_folder_for_device(&a, &store, &key, Some("A")).unwrap();
+        sync_folder_for_device(&b, &store, &key, Some("B")).unwrap();
+
+        // 两端同时改同一段落触发冲突，随后 A 端连续保存 3 次
+        fs::write(b.join("文稿.xml"), "<title>文稿</title>\n<p>local-edit</p>\n").unwrap();
+        for n in 1..=3 {
+            fs::write(a.join("文稿.xml"), format!("<title>文稿</title>\n<p>remote-{n}</p>\n")).unwrap();
+            sync_folder_for_device(&a, &store, &key, Some("A")).unwrap();
+            sync_folder_for_device(&b, &store, &key, Some("B")).unwrap();
+            let conflicts = scan_conflicts(&b);
+            assert_eq!(conflicts.len(), 1, "round {n}: {conflicts:?}");
+            assert!(
+                fs::read_to_string(b.join(&conflicts[0].conflict_rel))
+                    .unwrap()
+                    .contains(&format!("remote-{n}"))
+            );
+        }
+
+        // 若用户手动编辑了当前冲突副本，下次远端再改时保留用户改过的副本，不丢失内容
+        let edited = scan_conflicts(&b)[0].conflict_rel.clone();
+        fs::write(b.join(&edited), "<title>文稿</title>\n<p>user-edited-conflict</p>\n").unwrap();
+        fs::write(a.join("文稿.xml"), "<title>文稿</title>\n<p>remote-4</p>\n").unwrap();
+        sync_folder_for_device(&a, &store, &key, Some("A")).unwrap();
+        sync_folder_for_device(&b, &store, &key, Some("B")).unwrap();
+        let conflicts = scan_conflicts(&b);
+        assert_eq!(conflicts.len(), 2, "{conflicts:?}");
+        assert!(b.join(&edited).is_file());
+        fs::remove_dir_all(root).unwrap();
     }
 }

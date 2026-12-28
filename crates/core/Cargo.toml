@@ -16,6 +16,8 @@ default = ["mermaid"]
 mermaid = ["dep:pele-rs"]
 web-library = ["dep:rusqlite", "dep:sqlite-wasm-rs"]
 web-sqlite = ["dep:rusqlite", "dep:sqlite-wasm-rs"]
+# `kept`: what the app's `hotpatch` development build keeps while its own code is replaced.
+hotpatch = []
 
 [dependencies]
 fdl_document = { path = "../document" }
@@ -50,6 +52,10 @@ pele-rs = { path = "../../vendor/pele-rs", optional = true, default-features = f
 # requests, which curl run once per request can't do. iOS uses NSURLSession (the app's `url_session`).
 [target.'cfg(not(any(target_family = "wasm", target_os = "ios")))'.dependencies]
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "socks-proxy"] }
+[target.'cfg(not(any(target_family = "wasm", target_os = "ios", target_os = "android")))'.dependencies]
+# Code and text files (`text_file`): which encoding an old one is in, and back.
+chardetng = "1"
+encoding_rs = "0.8"
 [target.'cfg(target_os = "ios")'.dependencies]
 # Custom S3 uses direct HTTP with redirects disabled, including for LAN endpoints.
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }

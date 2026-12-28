@@ -1,4 +1,4 @@
-//! 设置 › 通用 › 你的资料: the picture and the name (`profile`), and the dialog a picked picture
+//! 设置 › 账号 › 你的资料: the picture and the name (`profile`), and the dialog a picked picture
 //! is cut round in — dragged to place, zoomed by the slider or the wheel, the circle what is kept.
 
  

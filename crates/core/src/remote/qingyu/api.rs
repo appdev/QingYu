@@ -19,6 +19,39 @@ pub struct DeviceLink {
     pub expires_in: Option<u64>,
 }
 
+/// 登录和刷新时报给服务端的本机信息，只用来在设备列表里认出这台设备。
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientInfo {
+    pub device_name: String,
+    pub platform: String,
+    pub app_version: String,
+}
+
+impl ClientInfo {
+    pub fn new(device_name: impl Into<String>, platform: impl Into<String>) -> Self {
+        Self { device_name: device_name.into(), platform: platform.into(), app_version: env!("CARGO_PKG_VERSION").into() }
+    }
+}
+
+/// 登录着同一账号的一台设备。旧版本客户端没报过信息，名字和系统可能是空的。
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceSession {
+    pub id: String,
+    #[serde(default)]
+    pub device_name: String,
+    #[serde(default)]
+    pub platform: String,
+    #[serde(default)]
+    pub app_version: String,
+    /// Unix 秒；登录和刷新令牌时更新
+    #[serde(default)]
+    pub last_active_at: u64,
+    #[serde(default)]
+    pub current: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Tokens {
@@ -198,11 +231,31 @@ pub struct ApiClient<H: Http> {
     tokens: Mutex<Option<Tokens>>,
     refreshing: Mutex<()>,
     on_tokens: Option<Box<dyn Fn(&Tokens) + Send + Sync>>,
+    client: Option<ClientInfo>,
 }
 
 impl<H: Http> ApiClient<H> {
     pub fn new(http: H, tokens: Option<Tokens>) -> Self {
-        Self { http, tokens: Mutex::new(tokens), refreshing: Mutex::new(()), on_tokens: None }
+        Self { http, tokens: Mutex::new(tokens), refreshing: Mutex::new(()), on_tokens: None, client: None }
+    }
+
+    pub fn with_client(mut self, client: ClientInfo) -> Self {
+        self.client = Some(client);
+        self
+    }
+
+    /// 换取令牌的请求都带上本机信息；调用方已显式提供的字段不覆盖。
+    fn token_request(&self, path: &str, mut body: Value) -> Result<Tokens, ApiError> {
+        if let Some(client) = &self.client
+            && let (Some(body), Ok(Value::Object(client))) = (body.as_object_mut(), serde_json::to_value(client))
+        {
+            for (k, v) in client {
+                body.entry(k).or_insert(v);
+            }
+        }
+        let tokens: Tokens = self.send_json("POST", path, None, Some(&body))?;
+        self.set_tokens(Some(tokens.clone()));
+        Ok(tokens)
     }
 
     pub fn with_token_hook(mut self, hook: impl Fn(&Tokens) + Send + Sync + 'static) -> Self {
@@ -307,10 +360,7 @@ impl<H: Http> ApiClient<H> {
 
     /// 邮箱 + 密码登录。
     pub fn login(&self, username: &str, password: &str) -> Result<Tokens, ApiError> {
-        let body = json!({ "username": username.trim(), "password": password });
-        let tokens: Tokens = self.send_json("POST", "login", None, Some(&body))?;
-        self.set_tokens(Some(tokens.clone()));
-        Ok(tokens)
+        self.token_request("login", json!({ "username": username.trim(), "password": password }))
     }
 
     pub fn create_device_link(&self) -> Result<DeviceLink, ApiError> {
@@ -324,10 +374,23 @@ impl<H: Http> ApiClient<H> {
     }
 
     pub fn redeem_device_link(&self, code: &str, device_name: &str) -> Result<Tokens, ApiError> {
-        let tokens: Tokens = self.send_json("POST", "device-link-redeem", None,
-            Some(&json!({"code":code,"deviceName":device_name})))?;
-        self.set_tokens(Some(tokens.clone()));
-        Ok(tokens)
+        self.token_request("device-link-redeem", json!({"code":code,"deviceName":device_name}))
+    }
+
+    /// 登录着这个账号的客户端，本机排在最前。
+    pub fn device_sessions(&self) -> Result<Vec<DeviceSession>, ApiError> {
+        #[derive(Deserialize)]
+        struct Reply { sessions: Vec<DeviceSession> }
+        self.authed::<Reply>("GET", "sessions", None).map(|r| r.sessions)
+    }
+
+    /// 让另一台设备退出登录；`None` 是本机以外的全部。那台设备已经退出也算成功。
+    pub fn revoke_sessions(&self, id: Option<&str>) -> Result<(), ApiError> {
+        let body = id.map_or_else(|| json!({ "others": true }), |id| json!({ "sessionId": id }));
+        match self.authed::<Value>("POST", "sessions-revoke", Some(&body)) {
+            Err(e) if e.code != "session_not_found" => Err(e),
+            _ => Ok(()),
+        }
     }
 
     /// 使用刷新令牌轮换获取新的访问/刷新令牌对。
@@ -341,10 +404,7 @@ impl<H: Http> ApiClient<H> {
         let current = self.current_tokens()
             .ok_or_else(|| ApiError::new(401, "invalid_refresh_token", "尚未登录轻羽账号"))?;
         if access.is_some_and(|access| access != current.access_token) { return Ok(current); }
-        let body = json!({ "refreshToken": current.refresh_token });
-        let tokens: Tokens = self.send_json("POST", "refresh", None, Some(&body))?;
-        self.set_tokens(Some(tokens.clone()));
-        Ok(tokens)
+        self.token_request("refresh", json!({ "refreshToken": current.refresh_token }))
     }
 
     /// 获取有效的访问令牌，若即将过期则自动刷新。
@@ -559,6 +619,41 @@ mod tests {
             "https://api.qynotes.com/api/client/v1/login",
             "https://api.qynotes.com/api/client/v1/refresh",
         ]);
+    }
+
+    #[test]
+    fn device_sessions_name_this_client_and_sign_out_others() {
+        struct TestHttp(Mutex<Vec<(String, Value)>>);
+        impl Http for TestHttp {
+            fn send(&self, req: Request) -> crate::remote::Result<crate::remote::Response> {
+                let path = req.url.rsplit('/').next().unwrap().to_string();
+                let body = req.body.as_deref().map_or(Value::Null, |b| serde_json::from_slice(b).unwrap());
+                let gone = body["sessionId"] == "gone";
+                let reply = match path.as_str() {
+                    "login" | "refresh" => json!({"status":"ok","data":{"accessToken":"a","refreshToken":"r","expiresAt":u64::MAX,"sessionExpiresAt":u64::MAX}}),
+                    "sessions" => json!({"status":"ok","data":{"sessions":[{"id":"me","deviceName":"Mac","platform":"macos","appVersion":"1.0","lastActiveAt":9,"createdAt":1,"current":true},{"id":"old"}]}}),
+                    _ if gone => json!({"status":"error","code":"session_not_found","msg":"","data":null}),
+                    _ => json!({"status":"ok","data":{"revoked":1}}),
+                };
+                self.0.lock().unwrap().push((path, body));
+                Ok(crate::remote::Response { status: if gone { 404 } else { 200 }, body: serde_json::to_vec(&reply).unwrap(), ..Default::default() })
+            }
+        }
+        let api = ApiClient::new(TestHttp(Mutex::default()), None)
+            .with_client(ClientInfo { device_name: "Mac".into(), platform: "macos".into(), app_version: "1.0".into() });
+        api.login("a@example.com", "pw").unwrap();
+        api.refresh().unwrap();
+        let list = api.device_sessions().unwrap();
+        assert!(list[0].current && list[0].last_active_at == 9);
+        assert_eq!(list[1], DeviceSession { id: "old".into(), ..Default::default() });
+        api.revoke_sessions(Some("old")).unwrap();
+        api.revoke_sessions(Some("gone")).unwrap();
+        api.revoke_sessions(None).unwrap();
+        let sent = api.http.0.lock().unwrap();
+        assert_eq!(sent[0].1, json!({"username":"a@example.com","password":"pw","deviceName":"Mac","platform":"macos","appVersion":"1.0"}));
+        assert_eq!(sent[1].1, json!({"refreshToken":"r","deviceName":"Mac","platform":"macos","appVersion":"1.0"}));
+        assert_eq!(sent[3], ("sessions-revoke".into(), json!({"sessionId":"old"})));
+        assert_eq!(sent[5].1, json!({"others":true}));
     }
 
     #[test]

@@ -325,7 +325,7 @@ impl Workspace {
                     w.folder_page.update(cx, |p, _| { p.view_menu = false; p.sort_sub = false; });
                     let Some(b) = w.folder_page.read(cx).anchor("tb-more") else { return };
                     let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
-                    w.row_menu = (!open).then(|| RowMenu { id: id.clone(), pos, corner, sub: false, batch: false, from: Some(TB_MORE.into()) });
+                    w.row_menu = (!open).then(|| RowMenu { id: id.clone(), pos, corner, sub: false, more: false, batch: false, from: Some(TB_MORE.into()) });
                     cx.notify();
                 });
             });

@@ -1144,6 +1144,14 @@ mod tests {
     }
 
     #[test]
+    fn bare_square_root_reserves_the_radical_width() {
+        for src in [r"\sqrt n", r"\sqrt 2", r"\sqrt[3]x"] {
+            let html = render_html(src, false).unwrap();
+            assert!(html.contains("padding-left:"), "{html}");
+        }
+    }
+
+    #[test]
     fn katex_html_parses() {
         let html = render_html("\\frac{a}{b}+\\sqrt{x}", false).unwrap();
         let root = parse(&html).unwrap();
@@ -1209,6 +1217,17 @@ mod web_font_tests {
         let nobody = desktop.resolve_font(&gpui::font("No Such Font"));
         for family in ["KaTeX_Size1", "KaTeX_Size2", "KaTeX_Size3", "KaTeX_Size4", "KaTeX_AMS"] {
             assert_ne!(desktop.resolve_font(&gpui::font(family)), nobody, "{family} loads as itself beside the system's fonts");
+        }
+        // Both spellings need space before the glyph and a bar spanning it.
+        for src in [r"\sqrt n", r"\sqrt {n}", r"\sqrt 2"] {
+            let root = super::parse(&super::render_html(src, false).ok().flatten().unwrap()).unwrap();
+            let m = super::Engine { ts: &ts, eqno: 0 }.root(&root, false, 16., gpui::black());
+            let (left, right) = m.items.iter().find_map(|item| match item {
+                super::Item::Text { x, line, .. } if f32::from(line.width) > 0. => Some((*x, *x + f32::from(line.width))),
+                _ => None,
+            }).unwrap();
+            assert!(m.items.iter().any(|item| matches!(item, super::Item::Svg { x, w, .. }
+                if *x < left && *x + *w >= right - 0.5)), "{src}: glyph {left}..{right}");
         }
         for src in [r"\frac{a}{b} + \sqrt{x}", r"\sum_{i=1}^{n} i = \frac{n(n+1)}{2}", r"\int_0^1 x^2 \, dx = \frac{1}{3}", r"\lim_{x \to 0} \frac{\sin x}{x} = 1",
             r"A = \begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}", r"f(x) = \begin{cases} x & x \ge 0 \\ -x & x < 0 \end{cases}", r"\left[ \frac{a}{b} \right] \Bigg\{ x \Bigg\}", r"\mathbb{E}[X] = \sum_x x \, P(X=x)"] {

@@ -220,7 +220,6 @@ pub(crate) fn localize(text: &str, english: bool) -> &str {
         "当前列表暂无内容" => "Nothing here yet",
         "标题" => "Title",
         "类型" => "Kind",
-        "空白文档" => "Untitled",
         "退出" => "Exit",
         "退出批量操作" => "Exit selection mode",
         "点击展开" => "Click to expand",

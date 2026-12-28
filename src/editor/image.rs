@@ -60,6 +60,11 @@ fn clampf(v: f32, lo: f32, hi: f32) -> f32 {
     v.max(lo).min(hi)
 }
 
+// The caption starts 6px below the image. Leave room for its 20px line and bottom padding.
+fn caption_scroll(bottom: f32, top: f32, limit: f32) -> f32 {
+    (bottom + 30. - limit).max(0.).min((bottom - top).max(0.))
+}
+
 /// `cubic-bezier(.34,.69,.1,1)`, roughly.
 fn ease_out(k: f32) -> f32 {
     1. - (1. - k).powi(3)
@@ -115,6 +120,18 @@ pub(crate) fn download_once(url: String, path: PathBuf, cx: &App) -> Shared<Task
             task
         }).clone()
     })
+}
+
+// A retry may be replacing a damaged file. Don't hand the same bytes
+// back to the decoder while its replacement is queued or in flight.
+fn remote_source(state: Option<Remote>, path: PathBuf, cached: impl FnOnce(&Path) -> bool, allowed: impl FnOnce() -> bool) -> Src {
+    match state {
+        Some(Remote::Failed) => Src::Failed,
+        Some(Remote::Queued | Remote::Pending) => Src::Pending,
+        None if cached(&path) => Src::Local(path),
+        None if !allowed() => Src::Blocked,
+        None => Src::Pending,
+    }
 }
 
 /// Where an image's pixels come from this frame.
@@ -283,20 +300,13 @@ impl ImageUi {
 
     fn resolve(&self, src: &str, queue_download: bool) -> Src {
         if src.starts_with("http://") || src.starts_with("https://") {
-            let p = self.remote_path(src);
-            if self.dims.borrow().contains_key(&p) || p.fs_exists() {
-                return Src::Local(p);
+            let state = self.remote.borrow().get(src).copied();
+            let result = remote_source(state, self.remote_path(src), |p| self.dims.borrow().contains_key(p) || p.fs_is_file(),
+                || crate::prefs::prefs().remote_images || self.retried.contains_key(src));
+            if queue_download && state.is_none() && matches!(result, Src::Pending) {
+                self.remote.borrow_mut().insert(src.to_string(), Remote::Queued);
             }
-            if self.remote.borrow().get(src) == Some(&Remote::Failed) {
-                return Src::Failed;
-            }
-            // 设置 › 网络与隐私: with downloads off, only an image the user
-            // retried is fetched.
-            if !crate::prefs::prefs().remote_images && !self.retried.contains_key(src) {
-                return Src::Blocked;
-            }
-            if queue_download { self.remote.borrow_mut().entry(src.to_string()).or_insert(Remote::Queued); }
-            return Src::Pending;
+            return result;
         }
         match image_path(src) {
             Some(p) if self.dims.borrow().contains_key(&p) || p.fs_exists() => Src::Local(p),
@@ -876,8 +886,11 @@ impl Editor {
             return;
         }
         self.img.retried.insert(src.to_string(), Instant::now());
-        self.img.remote.borrow_mut().remove(src);
-        let p = if src.starts_with("http://") || src.starts_with("https://") { Some(self.img.remote_path(src)) } else { image_path(src) };
+        let p = if src.starts_with("http://") || src.starts_with("https://") {
+            if self.img.remote.borrow().get(src) == Some(&Remote::Pending) { return }
+            self.img.remote.borrow_mut().insert(src.to_string(), Remote::Queued);
+            Some(self.img.remote_path(src))
+        } else { image_path(src) };
         if let Some(p) = p {
             self.img.dims.borrow_mut().remove(&p);
             DocImages::remove(&p, cx);
@@ -1157,7 +1170,8 @@ impl Editor {
             Some(c) => c.id,
             None => self.active_image(focused)?,
         };
-        if self.menu.is_some()
+        if self.img.caption_focus == Some(id)
+            || self.menu.is_some()
             || self.slash.is_some()
             || self.img.resize.is_some()
             || self.img.lightbox.is_some()
@@ -1235,11 +1249,12 @@ impl Editor {
             bar = bar.child(sep());
             widths.push(tw::SEPARATOR);
         }
-        bar = bar.child(
-            btn("itb-caption", "caption")
+        let caption_button = btn("itb-caption", "caption")
                 .tip_above(if has_caption { crate::l10n::text("编辑描述") } else { crate::l10n::text("添加描述") }, None)
-                .on_mouse_down(MouseButton::Left, act(|e, id, window, cx| e.edit_caption(id, window, cx))),
-        );
+                .on_mouse_down(MouseButton::Left, act(|e, id, window, cx| e.edit_caption(id, window, cx)));
+        #[cfg(feature = "devtools")]
+        let caption_button = div().relative().child(caption_button).children(crate::devtools::anchor_probe("image-caption-tool"));
+        bar = bar.child(caption_button);
         widths.push(tw::BUTTON);
         // In a row of pictures each fills its column: neither its side nor its share of it has a say.
         let row = self.core.in_picture_row(id);
@@ -1423,6 +1438,12 @@ impl Editor {
             && caption.is_none()
         {
             *caption = Some(String::new());
+        }
+        if let Some(rect) = self.probed(Probe::Image(id)) {
+            let viewport = self.list.viewport_bounds();
+            let bottom = self.key_bar_top(window).unwrap_or(viewport.bottom()).min(viewport.bottom());
+            let dy = caption_scroll(rect.bottom().into(), viewport.top().into(), bottom.into());
+            if dy > 0. { self.list.scroll_by(px(dy)); }
         }
         self.img.caption_focus = Some(id);
         if let Some(f) = self.caption_field(id) {
@@ -1767,14 +1788,23 @@ impl Editor {
         let Some((path, crop, _, _)) = self.lb_source(id) else { return };
         let task = cx.background_executor().spawn(async move { decode_rotated(&path, crop, rot) });
         cx.spawn_in(window, async move |this, cx| {
-            let Some(im) = task.await else { return };
+            let im = task.await;
             let _ = this.update_in(cx, |e, window, cx| match &mut e.img.lightbox {
                 Some(lb) if matches!(lb.rotated, Some((r, i, None)) if r == rot && i == id) => {
-                    lb.rotated = Some((rot, id, Some(im)));
+                    if let Some(im) = im {
+                        lb.rotated = Some((rot, id, Some(im)));
+                    } else {
+                        // Failed rotation: show the original (or its retry UI), never an endless spinner.
+                        lb.rotated = None;
+                        if lb.rot == rot && lb.ids.get(lb.ix) == Some(&id) {
+                            lb.rot = 0;
+                            lb.need_fit = true;
+                        }
+                    }
                     cx.notify();
                 }
                 _ => {
-                    let _ = window.drop_image(im);
+                    if let Some(im) = im { let _ = window.drop_image(im); }
                 }
             });
         })
@@ -1880,6 +1910,15 @@ impl Editor {
             div().absolute().left(px(left)).top(px(top)).w(px(sw)).h(px(sh)).rounded(px(8.)).bg(crate::theme::Theme::code_bg()).child(img(picture).size_full().object_fit(ObjectFit::Fill))
         } else if let Some((path, crop, _, _)) = source.as_ref().filter(|_| lb.rot == 0) {
             let (path, crop) = (path, *crop);
+            let weak = cx.weak_entity();
+            let retry: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
+                let _ = weak.update(cx, |e, cx| {
+                    if let Some(BlockKind::Image { src, .. }) = e.core.kind_of(id) {
+                        let src = src.clone();
+                        e.retry_image(&src, cx);
+                    }
+                });
+            });
             let (frw, frh) = (crop[2] - crop[0], crop[3] - crop[1]);
             let (fw, fh) = (sw / frw, sh / frh);
             // Until it has decoded, what there is of it: the photo's own small copy, else the few pixels
@@ -1908,6 +1947,7 @@ impl Editor {
                         .with_loading(|| {
                             div().size_full().flex().items_center().justify_center().child(spinning("lb-loading", 40., theme::rgbaf(255, 255, 255, 0.6), 1.4)).into_any_element()
                         })
+                        .with_fallback(move || error_el(fw, fh, None, false, Theme::line_border(), Some(retry.clone())))
                         .id(("lb-img", id.0)),
                 )
         } else {
@@ -2329,8 +2369,7 @@ impl Editor {
     pub(super) fn start_downloads(&mut self, cx: &mut Context<Self>) {
         // A few at a time (#607): a long article pasted at once asked one image host for dozens of
         // pictures together, and those past what it allows failed. The rest start as these land.
-        let busy = self.img.remote.borrow().values().filter(|s| **s == Remote::Pending).count();
-        let queued: Vec<String> = self.img.remote.borrow().iter().filter(|(_, s)| **s == Remote::Queued).map(|(u, _)| u.clone()).take(MAX_DOWNLOADS.saturating_sub(busy)).collect();
+        let queued = next_downloads(&self.img.remote.borrow());
         for url in queued {
             self.img.remote.borrow_mut().insert(url.clone(), Remote::Pending);
             let dest = self.img.remote_path(&url);
@@ -2346,6 +2385,7 @@ impl Editor {
                     }
                     drop(e.img.remote_waiters.remove(&url));
                     e.img.generation += 1;
+                    e.start_downloads(cx);
                     cx.notify();
                 });
             })
@@ -2400,12 +2440,14 @@ impl Editor {
         {
             let mut pasted = PASTED.lock().unwrap_or_else(|e| e.into_inner());
             for url in urls {
-                self.img.remote.borrow_mut().entry(url.clone()).or_insert(Remote::Queued);
+                if !self.img.remote_path(&url).fs_is_file() {
+                    self.img.remote.borrow_mut().entry(url.clone()).or_insert(Remote::Queued);
+                }
                 if !pasted.iter().any(|(u, _)| *u == url) { pasted.push((url, None)); }
             }
         }
         self.adopt_remote(cx);
-        // Queued downloads start on the next frame.
+        self.start_downloads(cx);
         cx.notify();
     }
 
@@ -2493,6 +2535,15 @@ fn adopt_file(cached: &Path, dir: &Path) -> Option<PathBuf> {
 /// Remote pictures fetched at once; the others wait their turn.
 pub(crate) const MAX_DOWNLOADS: usize = 4;
 
+fn next_downloads(remote: &HashMap<String, Remote>) -> Vec<String> {
+    let busy = remote.values().filter(|s| **s == Remote::Pending).count();
+    remote.iter().filter(|(_, s)| **s == Remote::Queued).map(|(u, _)| u.clone()).take(MAX_DOWNLOADS.saturating_sub(busy)).collect()
+}
+
+// The image crate can encode AVIF without having an AVIF decoder. Prefer formats
+// both fetch paths can display when a CDN negotiates the response (#607, #701).
+const IMAGE_ACCEPT: &str = "image/webp,image/png,image/jpeg,image/gif,image/svg+xml,*/*;q=0.1";
+
 const BROWSER_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
 /// The longest one picture takes, every Referer and retry together (#683): each try had a minute of its own, and
@@ -2517,7 +2568,7 @@ fn download_before(url: &str, dest: &Path, referer: Option<&str>, until: Instant
     let Some(assets) = dir.parent() else { return false };
     if !assets.fs_symlink_metadata().is_ok_and(|m| m.is_dir())
         || fdl_core::vfs::create_dir_all(dir).is_err() || !dir.fs_symlink_metadata().is_ok_and(|m| m.is_dir()) { return false }
-    let mut headers = vec![("User-Agent".to_string(), BROWSER_UA.to_string()), ("Accept".to_string(), "image/avif,image/webp,image/png,image/*,*/*;q=0.8".to_string())];
+    let mut headers = vec![("User-Agent".to_string(), BROWSER_UA.to_string()), ("Accept".to_string(), IMAGE_ACCEPT.to_string())];
     if let Some(r) = referer { headers.push(("Referer".into(), r.into())) }
     #[cfg(target_os = "ios")]
     let Ok(res) = ({
@@ -2569,6 +2620,7 @@ fn download(url: &str, dest: &Path, referer: Option<&str>, until: Instant) -> bo
     let Ok(file) = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) else { return false };
     let mut curl = std::process::Command::new("curl");
     curl.args(["-q", "-gfsSL", "--proto", "=http,https", "--proto-redir", "=http,https", "--connect-timeout", "15", "--max-time", "60", "--speed-time", "20", "--speed-limit", "1", "--retry", "2", "--retry-delay", "1", "-A", BROWSER_UA])
+        .arg("-H").arg(format!("Accept: {IMAGE_ACCEPT}"))
         .args(referer.map(|r| ["-e", r]).into_iter().flatten())
         // (Schannel fails the whole fetch when it can't reach a certificate's revocation server; a browser goes on, #756)
         .args(cfg!(target_os = "windows").then_some("--ssl-no-revoke"))
@@ -2729,6 +2781,13 @@ pub(crate) fn localize_images_in(assets: &Path, blocks: &mut Vec<Block>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tall_image_scrolls_only_enough_to_reveal_its_caption() {
+        assert_eq!(super::caption_scroll(800., 60., 600.), 230.);
+        assert_eq!(super::caption_scroll(580., 60., 600.), 10.);
+        assert_eq!(super::caption_scroll(250., 60., 600.), 0.);
+    }
+
     use super::{cap, clipboard_image_data, decode_kept, decode_png, local_file, local_image_path, pasted_remote, BAD_DIMS};
     use crate::model::{Block, BlockKind, RichText};
     use gpui::ImageFormat;
@@ -2813,6 +2872,50 @@ mod tests {
         assert!(!super::downloaded_picture(b"<html><body>404 Not Found</body></html>"));
         let dir = fdl_core::vfs::TestDir::new("quiet-fetch-ip");
         assert!(!super::download_in_process("http://127.0.0.1:9/a.png", &dir.join("c/a"), None));
+    }
+    #[test]
+    fn pasted_queue_refills_slots_after_both_failure_and_success() {
+        use super::{Remote, MAX_DOWNLOADS, next_downloads};
+        let mut jobs = (0..MAX_DOWNLOADS + 3).map(|n| (n.to_string(), Remote::Queued)).collect();
+        let first = next_downloads(&jobs);
+        assert_eq!(first.len(), MAX_DOWNLOADS);
+        for url in &first { jobs.insert(url.clone(), Remote::Pending); }
+        assert!(next_downloads(&jobs).is_empty());
+        jobs.remove(&first[0]);
+        jobs.insert(first[1].clone(), Remote::Failed);
+        let next = next_downloads(&jobs);
+        assert_eq!(next.len(), 2);
+        assert!(next.iter().all(|u| !first.contains(u)));
+    }
+
+    #[test]
+    fn remote_retry_ignores_a_broken_cache_until_replaced() {
+        use super::{remote_source, Remote, Src};
+        let get = |state, cached| remote_source(state, "cache".into(), |_| cached, || false);
+        assert!(matches!(get(None, false), Src::Blocked));
+        for state in [Remote::Queued, Remote::Pending] {
+            assert!(matches!(get(Some(state), true), Src::Pending));
+        }
+        assert!(matches!(get(Some(Remote::Failed), true), Src::Failed));
+        assert!(matches!(get(None, true), Src::Local(_)));
+    }
+
+    #[test]
+    fn remote_gif_keeps_frames_without_an_extension() {
+        let dir = fdl_core::vfs::TestDir::new("quiet-gif");
+        let file = dir.join(super::remote_name("https://example.org/pic?id=1"));
+        let mut bytes = vec![];
+        {
+            let mut encoder = image::codecs::gif::GifEncoder::new(&mut bytes);
+            for (c, ms) in [(0, 80), (255, 200)] {
+                encoder.encode_frame(image::Frame::from_parts(image::RgbaImage::from_pixel(40, 20, image::Rgba([c, 0, 0, 255])), 0, 0, image::Delay::from_numer_denom_ms(ms, 1))).unwrap();
+            }
+        }
+        std::fs::write(&file, bytes).unwrap();
+        let im = decode_kept(&file, 10).unwrap();
+        assert_eq!((im.frame_count(), im.size(0).width.0), (2, 10));
+        assert_eq!([0, 1].map(|i| { let (n, d) = im.delay(i).numer_denom_ms(); n / d }), [80, 200]);
+        assert_ne!(im.as_bytes(0), im.as_bytes(1));
     }
     /// #674: an animated WebP keeps its frames and their times, shrunk like a still; a still one is one frame.
     #[test]
@@ -2929,13 +3032,16 @@ mod tests {
             let n = s.read(&mut req).unwrap_or(0);
             let req = String::from_utf8_lossy(&req[..n]).to_ascii_lowercase();
             let ua = req.lines().find(|l| l.starts_with("user-agent:")).unwrap_or_default().trim().to_string();
-            let _ = tx.send(ua);
+            let accept = req.lines().find_map(|l| l.strip_prefix("accept: ")).unwrap_or_default();
+            let _ = tx.send((ua, accept.to_owned()));
             let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
             let _ = s.write_all(&body);
         });
         let dest = dir.join("out");
         assert!(super::download(&format!("http://127.0.0.1:{port}/x"), &dest, None, std::time::Instant::now() + super::FETCH_FOR));
-        let ua = rx.recv().unwrap();
+        let (ua, accept) = rx.recv().unwrap();
+        assert_eq!(accept, super::IMAGE_ACCEPT);
+        assert!(!accept.contains("avif"));
         assert!(ua.starts_with("user-agent: mozilla/5.0"), "got: {ua:?}");
         assert!(dest.fs_is_file());
         let _ = std::fs::remove_dir_all(&dir);

@@ -18,11 +18,15 @@ impl Device {
     /// start of its id ("macOS 9b2f"), so two unnamed ones stay apart.
     pub fn label(&self) -> String {
         if !self.name.trim().is_empty() { return self.name.trim().to_string() }
-        let platform = match self.platform.as_str() {
-            "macos" => "macOS", "ios" => "iOS", "web" => "Web", "windows" => "Windows", "linux" => "Linux", "android" => "Android",
-            "" => "?", p => p,
-        };
-        format!("{platform} {}", self.id.chars().take(4).collect::<String>())
+        format!("{} {}", platform_label(&self.platform), self.id.chars().take(4).collect::<String>())
+    }
+}
+
+/// A system's name as its maker writes it (`Device::platform` → "macOS").
+pub fn platform_label(platform: &str) -> &str {
+    match platform {
+        "macos" => "macOS", "ios" => "iOS", "web" => "Web", "windows" => "Windows", "linux" => "Linux", "android" => "Android",
+        "" => "?", p => p,
     }
 }
 

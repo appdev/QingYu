@@ -66,18 +66,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSDocumentsFolderUsageDescription</key><string>QingYu stores notes in the Quiet Notes folder in Documents.</string>
-  <key>CFBundleDocumentTypes</key><array><dict>
-    <key>CFBundleTypeName</key><string>Markdown</string>
-    <key>CFBundleTypeRole</key><string>Editor</string>
-    <key>LSHandlerRank</key><string>Alternate</string>
-    <key>LSItemContentTypes</key><array><string>net.daringfireball.markdown</string></array>
-    <key>CFBundleTypeExtensions</key><array><string>md</string><string>markdown</string><string>mdown</string></array>
-  </dict><dict>
-    <key>CFBundleTypeName</key><string>Folder</string>
-    <key>CFBundleTypeRole</key><string>Editor</string>
-    <key>LSHandlerRank</key><string>Alternate</string>
-    <key>LSItemContentTypes</key><array><string>public.folder</string></array>
-  </dict></array>
+$(cat packaging/macos/file-types.xml)
 <key>CFBundleURLTypes</key><array><dict>
     <key>CFBundleURLName</key><string>com.s1dashu.quietmd.open</string>
     <key>CFBundleURLSchemes</key><array><string>qingyumd</string><string>quietmd</string></array>

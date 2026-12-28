@@ -7,20 +7,20 @@ use crate::fail::{R, fail};
 pub const HELP: &str = "qingyu — read, search, edit and script a QingYu library
 
   qingyu ls [FOLDER] [-r] [--kind doc|md|board|table|folder] [--sort path|place|modified|created|title] [--paths]
-  qingyu find WORDS… [--in FOLDER] [--limit N]
+  qingyu find WORDS… [--title] [--exact] [--in FOLDER] [--limit N]
   qingyu outline DOC                      headings with refs and sizes
   qingyu read DOC[#REF] [--section] [--as md|text|xml|json] [--max-chars N]
-  qingyu blocks DOC[#REF] [--kind K] [--grep TEXT] [--done|--undone]
+  qingyu blocks DOC[#REF] [--section|--no-heading] [--kind K] [--grep TEXT] [--done|--undone]
   qingyu links DOC                        mentions out of and into DOC
   qingyu path DOC|FOLDER [--relative]     where it is on disk (QingYu's 复制路径)
   qingyu check                            broken links, unreadable files, unused assets
 
-  qingyu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md|board|table] [--open]
+  qingyu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|- | --md-file PATH] [--kind doc|md|board|table] [--open]
   qingyu new [TITLE] --template NAME [--in FOLDER]   从模板新建 ({{date}} {{title}}… filled)
   qingyu templates [--in FOLDER]          the templates; `qingyu template save ITEM` makes one
   qingyu mkdir NAME [--in FOLDER]
-  qingyu insert DOC [--after|--before|--into|--end-of REF | --start | --end] --md TEXT|-
-  qingyu replace DOC#REF [--section] --md TEXT|-
+  qingyu insert DOC [--after|--before|--into|--end-of REF | --start | --end] --md TEXT|- | --md-file PATH
+  qingyu replace DOC#REF [--section] --md TEXT|- | --md-file PATH
   qingyu delete DOC#REF [--section]
   qingyu move DOC#REF --after|--before|--into REF [--section]
   qingyu set DOC#REF [--text TEXT] [--done|--undone] [--kind K] [--seq-auto|--no-seq-auto] [--align A] [--bg C] [--color C] [--highlight C] [--wrap|--nowrap COLS]
@@ -62,7 +62,7 @@ pub const HELP: &str = "qingyu — read, search, edit and script a QingYu librar
   qingyu call OP [JSON]                   any operation by name (what run's lib calls)
   qingyu batch [JSON|-]                   several operations as one commit
   qingyu mcp                              serve these as MCP tools on stdio
-  qingyu guide                            the full guide for agents (script API included)
+  qingyu guide [--compact]                the agent guide or its essentials
   qingyu guide import [--in FOLDER] [--lang en|zh|zh-TW]   the 开始指南 as a new folder
   qingyu help COMMAND                     one command in detail
   qingyu telemetry [on|off|status]        the anonymous daily usage counts
@@ -102,10 +102,12 @@ each one's name as other commands take it (no extension, no date), one a line;
 
   qingyu ls 工作 -r --kind doc
   qingyu ls 工作 --kind doc --paths | while read -r d; do qingyu outline \"$d\"; done"),
-    (&["find", "search"], "qingyu find WORDS… [--in FOLDER] [--limit N]
+    (&["find", "search"], "qingyu find WORDS… [--title] [--exact] [--in FOLDER] [--limit N]
 
 Documents holding every word (any case) in their title or text, best first,
-each with up to 5 matching blocks and their refs. Default limit 20.
+each with up to 2 matching blocks and their refs (5 in JSON). Default limit 20.
+--title searches titles only and omits snippets. --exact matches a phrase,
+or the entire title with --title. Both ignore case.
 
   qingyu find 季度 预算 --in 工作"),
     (&["outline"], "qingyu outline DOC
@@ -124,11 +126,12 @@ Markdown, plain text, DocxXML or JSON blocks. Prints at most 40000
 characters unless --max-chars says otherwise (0: everything).
 
   qingyu read 周报#'本周进展' --section"),
-    (&["blocks"], "qingyu blocks DOC[#REF] [--kind K] [--grep TEXT] [--done|--undone]
+    (&["blocks"], "qingyu blocks DOC[#REF] [--section|--no-heading] [--kind K] [--grep TEXT] [--done|--undone]
 
 Blocks with ref, kind and text, filtered: --kind text|h1…h9|heading|bullet|
 ordered|todo|code|quote|callout|table|image|board|datatable…, --grep (any
 case), --done / --undone for todos. With #REF, only that block and its children.
+--section includes a heading and its section. --no-heading omits the heading.
 A heading also carries level and seq_auto (whether it numbers itself). Blocks
 in a table's cells follow the table, with no ref of their own: the table's ref
 and their row and column (from 1) instead.
@@ -151,7 +154,7 @@ folder. --relative: its path from its top-level folder. What QingYu's
 
 The whole library: files that do not parse, mentions of documents that are
 gone, empty documents, pictures and files no document uses."),
-    (&["new"], "qingyu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md|board|table] [--fields A,B,… | --csv TEXT|-] [--open]
+    (&["new"], "qingyu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|- | --md-file PATH] [--kind doc|md|board|table] [--fields A,B,… | --csv TEXT|-] [--open]
 
 --open shows it in QingYu once written, as 新建 there does (`qingyu open`).
 --child-of: 新建子文档, a page under DOC (a QingYu document), which becomes a
@@ -181,7 +184,7 @@ folders. `qingyu new --template NAME` makes a page from one."),
 存为模板: a copy of ITEM (a document or a folder) in its top-level folder's
 模板 folder (made if missing; Templates in English), for 新建 › 从模板新建."),
     (&["mkdir"], "qingyu mkdir NAME [--in FOLDER]"),
-    (&["insert", "add"], "qingyu insert DOC [--after|--before|--into|--end-of REF | --start | --end] --md TEXT|-
+    (&["insert", "add"], "qingyu insert DOC [--after|--before|--into|--end-of REF | --start | --end] --md TEXT|- | --md-file PATH
 
 New blocks from Markdown; at the end by default. DOC#REF alone means
 --after REF. --into puts them inside REF (a list item, quote, callout,
@@ -193,7 +196,7 @@ there: ambiguous; write [[id]]).
   qingyu insert 周报 --after '#3~k7f2' --md '- [ ] 补测试'
   qingyu insert 周报 --after '## 本周进展' --md '- 发布了 0.2.8'
   qingyu insert 方案 --end-of 风险 --md '- 许可证需要审核，见 [[法务/清单]]'"),
-    (&["replace"], "qingyu replace DOC#REF [--section] --md TEXT|-
+    (&["replace"], "qingyu replace DOC#REF [--section] --md TEXT|- | --md-file PATH
 
 The block (--section: the heading and its section) replaced by the Markdown."),
     (&["delete"], "qingyu delete DOC#REF [--section]"),
@@ -644,7 +647,7 @@ TelemetryDeck app with a hashed install ID, app version, platform and architectu
 id. Nothing is counted while DO_NOT_TRACK or QUIET_NO_TELEMETRY is set, in CI,
 or while Settings › Network & Privacy › Anonymous usage statistics (设置 › 网络与隐私 › 匿名使用统计)
 is off in QingYu (untouched, it follows Check for updates automatically)."),
-    (&["guide", "skill"], "qingyu guide
+    (&["guide", "skill"], "qingyu guide [--compact]
 qingyu guide import [--in FOLDER] [--lang en|zh|zh-TW]
 
 The full guide for agents: addressing, every command, the script API,

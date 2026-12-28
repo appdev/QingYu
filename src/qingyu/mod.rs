@@ -19,7 +19,7 @@ pub mod ui;
 mod web;
 
 #[cfg(not(target_family = "wasm"))]
-use fdl_core::remote::qingyu::api::{ApiClient, Tokens};
+use fdl_core::remote::qingyu::api::{ApiClient, ClientInfo, Tokens};
 use fdl_core::remote::qingyu::model::{KeyState, Profile, Subscription, Usage};
 #[cfg(not(target_family = "wasm"))]
 use fdl_core::remote::qingyu::model::SyncReport;
@@ -43,7 +43,8 @@ fn account_api(tokens: Option<Tokens>) -> ApiClient<AccountHttp> {
     let http = AccountHttp::new();
     #[cfg(not(target_os = "ios"))]
     let http = AccountHttp::new(None);
-    ApiClient::new(http, tokens)
+    let device = fdl_core::device::device();
+    ApiClient::new(http, tokens).with_client(ClientInfo::new(device.name, device.platform))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -51,7 +52,6 @@ pub enum SyncPhase {
     #[default]
     Idle,
     Syncing,
-    Paused,
     Synced {
         at: u64,
         uploaded: usize,
@@ -104,9 +104,11 @@ pub enum SyncBackend { QingYu, S3 }
 pub struct View {
     pub ready: bool,
     pub busy: bool,
-    /// 云同步总开关：关闭时停止全部后台同步与网络请求，但保留登录态、密钥和配置。
+    /// 云同步总开关：关闭时停止全部后台同步，但保留登录态、密钥和配置；账号本身（资料、添加设备）照常可用。
     pub sync_enabled: bool,
     pub profile: Option<Profile>,
+    /// 登录过期的账号，等着重新登录；这时 `profile` 为 None
+    pub expired: Option<Profile>,
     /// 本机缓存的轻羽云账号头像路径（登录或刷新资料时从 `profile.avatar` 下载）
     pub avatar_path: Option<String>,
     /// 配置好的自定义 S3（桶、端点），在不在同步看 `active`
@@ -125,7 +127,6 @@ pub struct View {
     /// 刚用恢复密钥解锁：可以不输旧密钥直接设新的
     pub recovered: bool,
     pub folder: Option<BoundFolder>,
-    pub paused: bool,
     pub sync: SyncPhase,
     /// 本次同步进行中的对象进度 `(done, total)`，非同步中为 `None`。
     pub progress: Option<(usize, usize)>,
@@ -153,9 +154,11 @@ impl View {
     #[cfg(mobile)]
     pub fn connected(&self) -> bool { self.active.is_some() }
 
-    /// 仓库已解锁、总开关开启且未暂停时，选中的后端才能同步。
-    pub fn syncing_to(&self, backend: SyncBackend) -> bool {
-        self.sync_enabled && self.active == Some(backend) && self.key_unlocked && !self.paused
+    /// 轻羽云在同步却没有可用的密钥：要问用户，`true` 是新账号，得先设一个。自定义 S3 在同步时不问。
+    #[cfg(not(any(target_family = "wasm", mobile)))]
+    fn key_needed(&self) -> Option<bool> {
+        if !self.sync_enabled || self.active != Some(SyncBackend::QingYu) || self.key_unlocked { return None }
+        match self.key_state { Some(KeyState::Locked) => Some(false), Some(KeyState::New) => Some(true), _ => None }
     }
 }
 
@@ -274,9 +277,6 @@ impl QingYu {
 
     #[cfg(target_os = "android")]
     pub fn online(cx: &mut App) { runtime::online(cx); }
-
-    #[cfg(not(target_family = "wasm"))]
-    pub fn pause(paused: bool, cx: &mut App) { runtime::pause(paused, cx); }
 
     /// 云同步总开关：关闭时停掉全部后台同步与网络请求，但保留会话、密钥和 S3 配置；重新开启即续传。
     #[cfg(not(target_family = "wasm"))]

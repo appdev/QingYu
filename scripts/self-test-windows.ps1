@@ -1,4 +1,4 @@
-# Release self-test of the Windows installer: installs it silently into a
+﻿# Release self-test of the Windows installer: installs it silently into a
 # fresh folder (spaces and CJK in its path, as users' have), runs the app's
 # built-in checks (src/selftest.rs) on a temporary library, then uninstalls
 # and checks the program is gone. Never touches the real library. Usage:
@@ -28,6 +28,9 @@ Write-Output "installed into $place"
 $onPath = { ([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') -contains $place }
 $status = 1
 try {
+    foreach ($name in 'vcruntime140.dll', 'vcruntime140_1.dll') {
+        if (!(Test-Path -LiteralPath (Join-Path $place $name))) { throw "Installer missing $name" }
+    }
     $qingyu = Join-Path $place 'qingyu.exe'
     if (!(Test-Path -LiteralPath $qingyu)) { throw "the installer left no $qingyu" }
     $env:QUIET_NO_TELEMETRY = '1'

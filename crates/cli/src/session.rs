@@ -719,10 +719,18 @@ impl Session {
         if words.is_empty() { return Err(fail("bad_args", "empty query")); }
         let (in_top, base) = match self.locate(arg(a, "folder"))? { Some((k, f)) => (Some(k), self.folder_rel(f.as_deref())), None => (None, String::new()) };
         let limit = num(a, "limit").unwrap_or(20);
+        let title_only = flag(a, "title_only");
+        let exact = flag(a, "exact");
         let mut hits: Vec<(usize, String, String)> = self.docs_list()
             .filter(|e| (base.is_empty() || e.meta.rel.starts_with(&format!("{base}/"))) && in_top.as_ref().is_none_or(|r| &e.top == r))
             .filter_map(|e| {
-                let (title, body) = (e.title.to_lowercase(), e.body.to_lowercase());
+                let title = e.title.to_lowercase();
+                if title_only {
+                    let matches = if exact { title == q } else { words.iter().all(|w| title.contains(w)) };
+                    return matches.then(|| (usize::from(title.contains(&q)), e.id.clone(), e.meta.rel.clone()));
+                }
+                let body = e.body.to_lowercase();
+                if exact && !title.contains(&q) && !body.contains(&q) { return None }
                 if !words.iter().all(|w| title.contains(w) || body.contains(w)) { return None; }
                 let often: usize = words.iter().map(|w| body.matches(w).count().min(50)).sum();
                 let score = if title.contains(&q) { 4000 } else if words.iter().all(|w| title.contains(w)) { 3000 } else if body.contains(&q) { 2000 } else { 1000 } + often;
@@ -734,12 +742,16 @@ impl Session {
         for (_, id, _) in hits.into_iter().take(limit) {
             let i = match self.doc(&id) { Ok(i) => i, Err(_) => continue };
             let (path, title) = (self.docs[i].path.clone(), self.docs[i].title.clone());
+            if title_only {
+                out.push(json!({ "path": path, "title": title, "rev": self.docs[i].rev, "hits": [] }));
+                continue;
+            }
             let all = blocks::items(&self.docs[i].doc);
             // A block's own text (containers hold none), scored: the phrase 3, every word 2, some word 1.
             let mut found: Vec<(usize, usize, &blocks::Item)> = all.iter().enumerate().filter_map(|(n, it)| {
                 if matches!(it.block.kind, BlockKind::Quote | BlockKind::Callout { .. } | BlockKind::Grid | BlockKind::Column { .. }) { return None; }
                 let t = blocks::text_of(it.block).to_lowercase();
-                let s = if t.contains(&q) { 3 } else if words.iter().all(|w| t.contains(w)) { 2 } else if words.iter().any(|w| t.contains(w)) { 1 } else { 0 };
+                let s = if t.contains(&q) { 3 } else if exact { 0 } else if words.iter().all(|w| t.contains(w)) { 2 } else if words.iter().any(|w| t.contains(w)) { 1 } else { 0 };
                 (s > 0).then_some((s, n, it))
             }).collect();
             found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -836,14 +848,22 @@ impl Session {
     fn blocks(&mut self, a: &Value) -> R<Value> {
         let i = self.doc_arg(a)?;
         let doc = &self.docs[i].doc;
-        let within: Option<Vec<usize>> = match arg(a, "at") { Some(x) => Some(blocks::path_of(doc, blocks::resolve(doc, x)?).unwrap()), None => None };
+        let all = blocks::items(doc);
+        // Use the actual section bounds, including an empty body after a heading.
+        let within = if let Some(at) = arg(a, "at") {
+            let id = blocks::resolve(doc, at)?;
+            let row = all.iter().find(|it| it.block.id == id).ok_or_else(|| fail("bad_ref", "block not found"))?;
+            let (&start, parent) = row.path.split_last().ok_or_else(|| fail("bad_ref", "missing block path"))?;
+            let count = if flag(a, "section") { blocks::section_at(doc, &row.path).len() } else { 1 };
+            let omit = flag(a, "section") && a.get("heading") == Some(&Value::Bool(false)) && blocks::heading_level(row.block).is_some();
+            Some((parent, start + usize::from(omit)..start + count))
+        } else { None };
         let kind = arg(a, "kind");
         let grep = arg(a, "grep").map(str::to_lowercase);
         let done = a.get("done").and_then(Value::as_bool);
         // (a table's cells' blocks after it, by its ref and their cell)
-        let all = blocks::items(doc);
         let list: Vec<Value> = all.iter()
-            .filter(|it| within.as_ref().is_none_or(|w| it.path.starts_with(w)))
+            .filter(|it| within.as_ref().is_none_or(|(parent, range)| it.path.starts_with(parent) && it.path.get(parent.len()).is_some_and(|n| range.contains(n))))
             .flat_map(|it| std::iter::once((it.block, blocks::block_json(it))).chain(blocks::cell_blocks(it).into_iter().map(|(b, d, r, c)| (b, blocks::cell_json(it, b, d, r, c)))))
             .filter(|(b, _)| kind.is_none_or(|k| { let n = blocks::kind_name(&b.kind); n == k || (k == "heading" && n.starts_with('h') && n.len() == 2) }))
             .filter(|(b, _)| grep.as_ref().is_none_or(|g| blocks::text_of(b).to_lowercase().contains(g)))
@@ -912,7 +932,13 @@ impl Session {
     fn replace(&mut self, a: &Value) -> R<Value> {
         let i = self.doc_arg(a)?;
         let old = self.target(i, a, "at")?;
-        let new = self.new_blocks(i, a)?;
+        let mut new = self.new_blocks(i, a)?;
+        let d = &self.docs[i];
+        for (id, b) in old.iter().zip(&mut new) {
+            if matches!(b.kind, BlockKind::Table(_)) && let Some(before) = blocks::find(&d.doc, *id) {
+                blocks::keep_cell_files(before, b, &self.top_dir(&d.top));
+            }
+        }
         let ids: Vec<BlockId> = new.iter().map(|b| b.id).collect();
         self.edit(i, |core| { core.insert_blocks_at(new, old[0], DropPlace::Before); for id in &old { core.delete_block(*id); } Ok(()) })?;
         Ok(json!({ "path": self.docs[i].path, "replaced": old.len(), "inserted": self.refs(i, &ids) }))
@@ -1061,6 +1087,9 @@ impl Session {
             Some("table") => "table",
             Some(k) => return Err(fail("bad_args", format!("kind {k:?}: a new file is a doc, md, board or table"))),
         };
+        if matches!(kind, "board" | "table") && arg(a, "md").is_some() {
+            return Err(fail("usage", "Markdown input needs a document (--kind doc or md)"));
+        }
         // A folder made earlier in this run exists only by its path until commit.
         let made = self.pending.iter().find_map(|p| match p { Pending::Mkdir { top, name, folder: f } if folder.as_deref().map(|s| s.trim_matches('/')) == Some(&self.full_path(top, &join(&self.folder_rel(f.as_deref()), name))) => Some((top.clone(), join(&self.folder_rel(f.as_deref()), name))), _ => None });
         // 新建子文档: under a document (or a folder with a 正文); it lands in that folder, made at commit.
@@ -1610,10 +1639,15 @@ fn snippet(text: &str, q: &str) -> String {
     let flat = text.replace('\n', " ");
     let low = flat.to_lowercase();
     let Some(at) = low.find(q) else { return blocks::clip(&flat, 120) };
-    let chars: Vec<char> = flat.chars().collect();
-    let at = low[..at].chars().count();
-    let (from, to) = (at.saturating_sub(50), (at + q.chars().count() + 70).min(chars.len()));
-    format!("{}{}{}", if from > 0 { "…" } else { "" }, chars[from..to].iter().collect::<String>(), if to < chars.len() { "…" } else { "" })
+    // A single source character can expand when lowercased (İ → i + combining dot).
+    // Map both ends of the match back before taking context from the original.
+    let mut source = flat.chars().enumerate().flat_map(|(i, c)| c.to_lowercase().map(move |_| i));
+    let Some(start) = source.nth(low[..at].chars().count()) else { return blocks::clip(&flat, 120) };
+    let end = source.take(q.chars().count().saturating_sub(1)).last().unwrap_or(start) + 1;
+    let (from, to) = (start.saturating_sub(50), end + 70);
+    let mut tail = flat.chars().skip(from);
+    let excerpt: String = tail.by_ref().take(to - from).collect();
+    format!("{}{excerpt}{}", if from > 0 { "…" } else { "" }, if tail.next().is_some() { "…" } else { "" })
 }
 
 fn sub_text(b: &Block) -> String {

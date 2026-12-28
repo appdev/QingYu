@@ -34,8 +34,13 @@ pub enum EditorEvent {
     OpenPath(std::path::PathBuf),
     /// ⌘S: write to disk now instead of waiting for the autosave debounce.
     Save,
+    /// A code file's page asks to be written (`Editor::save_code`): its timer, ⌘S.
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    SaveCode,
     /// Toolbar 更多 → 文档库内搜索: the search dialog with this query.
     Search(String),
+    /// 历史评论 › 所有评论: every comment of every document.
+    AllComments,
     /// 展开目录 / 收起目录, remembered per document.
     Catalogue(bool),
     /// A 子页面列表 item or an @文档 link was clicked, where the click asks (`OpenIn`).
@@ -54,6 +59,10 @@ pub enum EditorEvent {
     Mode(bool),
     /// The 已锁定 reminder's 解锁 (lock_ui.rs).
     Unlock,
+    /// A card is about to take a picture, which goes beside its file: a blank one has none yet.
+    NeedsFile,
+    /// 删除卡片, in the menu of a card being written.
+    DeleteCard,
     /// 选择要展示的文档信息 / 隐藏文档信息 changed the info row.
     Info(crate::store::InfoRow),
     /// A 创建副本 button was clicked.
@@ -416,8 +425,24 @@ pub struct Editor {
     pub(super) embeds: super::embed::EmbedUi,
     /// A 嵌入's preview (embed.rs): a page shown inside another, whose own previews are cards.
     pub embedded: bool,
+    /// A card of a 卡片笔记夹, on its wall or opened as a page: it takes no comments and shows none it has
+    /// (they stay in the file).
+    pub no_comments: bool,
+    /// A card on a 卡片墙 (`card.rs`).
+    pub card: Option<super::card::CardText>,
     /// A standalone 数据库 (`.sqlite`): its table fills the pane.
     pub table_file: bool,
+    /// A PDF from a folder, at this path: read only, never saved, its pages over the whole pane (pdf/).
+    pub pdf_file: Option<std::path::PathBuf>,
+    /// How far it is read: a page and points down it.
+    pub(super) pdf_place: Rc<std::cell::Cell<Option<(usize, f32)>>>,
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    pub(super) pdf: Option<Entity<super::pdf::PdfView>>,
+    /// A code or text file, at this path (`Meta::code`): its text over the whole pane, saved by itself (code/).
+    pub code_file: Option<std::path::PathBuf>,
+    pub(super) code_place: Rc<std::cell::Cell<Option<(usize, f32)>>>,
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    pub(super) code: Option<Entity<super::code::CodeView>>,
     /// An `.html` page (#438), at this path: read only, never saved, with browser and source actions in the header.
     pub html_file: Option<std::path::PathBuf>,
     pub html_source: Option<std::sync::Arc<str>>,
@@ -837,7 +862,17 @@ impl Editor {
             datatables: Default::default(),
             embeds: Default::default(),
             embedded: false,
+            no_comments: false,
+            card: None,
             table_file: false,
+            pdf_file: None,
+            pdf_place: Default::default(),
+            #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+            pdf: None,
+            code_file: None,
+            code_place: Default::default(),
+            #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+            code: None,
             html_file: None,
             html_source: None,
             html_code: None,
@@ -865,11 +900,21 @@ impl Editor {
 
     // ---- bookkeeping
 
+    /// ⌘+ ⌘− ⌘0 with a PDF in front: its pages take the size (pdf/). False when there is none.
+    pub fn zoom_pdf(&mut self, up: Option<bool>, cx: &mut Context<Self>) -> bool {
+        #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+        return self.zoom_pdf_view(up, cx);
+        #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+        { let _ = (up, cx); false }
+    }
+
     /// 阅读位置: the top row and how far into it the page sits. `None` at the
     /// very top, so a document that was never scrolled keeps no entry. One not drawn
     /// yet is still where it is to be put.
     pub fn scroll_top(&self) -> Option<(usize, f32)> {
         if self.restore_top.is_some() { return self.restore_top }
+        if self.pdf_file.is_some() { return self.pdf_place.get() }
+        if self.code_file.is_some() { return self.code_place.get() }
         let top = self.list.logical_scroll_top();
         (top.item_ix > 0 || top.offset_in_item > px(0.)).then(|| (top.item_ix, f32::from(top.offset_in_item)))
     }
@@ -877,7 +922,7 @@ impl Editor {
     /// Where the caret is, to be written down (src/restore.rs): the anchor's and the head's
     /// selectable stop and offset in it. `None` in a 画板 or a 数据表 file, which have none.
     pub fn caret_place(&self) -> Option<[u32; 4]> {
-        if self.board_file || self.table_file { return None }
+        if self.board_file || self.table_file || self.pdf_file.is_some() || self.code_file.is_some() { return None }
         let units = self.core.units();
         let ix = |b| units.iter().position(|u| u.id == b).map(|i| i as u32);
         let s = self.core.sel;
@@ -888,7 +933,7 @@ impl Editor {
     /// changed so that it no longer fits (fewer stops, or the two ends now in different tables).
     /// The page isn't scrolled to it: the 阅读位置 says where the page is.
     pub fn put_caret(&mut self, at: [u32; 4]) {
-        if self.board_file || self.table_file { return }
+        if self.board_file || self.table_file || self.pdf_file.is_some() || self.code_file.is_some() { return }
         let units = self.core.units();
         let pos = |u: u32, off: u32| -> Option<(Pos, Option<BlockId>)> {
             let u = units.get(u as usize)?;
@@ -1045,6 +1090,7 @@ impl Editor {
         let reveal = intent == ScrollIntent::RevealCaret;
         // `$x$` typed delimiters first turns into an equation once the caret leaves it.
         self.core.equation_on_leave();
+        self.keep_out_of_title();
         if reveal { self.core.reveal_caret(); }
         // A folded code block opens once the caret is inside it.
         if reveal && !self.core.in_block_mode() && self.core.set_code_folded(self.core.sel.head.block, false) {
@@ -1059,6 +1105,7 @@ impl Editor {
             // an edit (typing over the words, 粘贴) closes the touch edit menu, as the system's text does
             self.touch.menu = false;
             self.hide_link_card(cx);
+            self.link_ui.target = None;
             cx.emit(EditorEvent::Changed);
             self.refresh_find(false, cx);
         }
@@ -1568,6 +1615,7 @@ impl Editor {
 
     /// Several at once, inserted in the order picked (#634).
     pub(super) fn pick_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.card.is_some() { cx.emit(EditorEvent::NeedsFile); }
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -2639,6 +2687,9 @@ impl Editor {
         } else if self.focus_mode && self.core.cell_sel.is_none() && !self.core.in_block_mode() && (self.read_only || self.core.sel.is_collapsed()) {
             // 专注模式: the first Esc leaves it instead of selecting the block
             return cx.emit(EditorEvent::FocusEscape);
+        } else if self.card.is_some() && self.core.cell_sel.is_none() && !self.core.in_block_mode() {
+            // a card on a 卡片墙: put away
+            return cx.emit(EditorEvent::Leave);
         } else if self.read_only {
             // Nothing to select blocks for.
             self.core.sel = Selection::caret(self.core.sel.head);
@@ -2810,16 +2861,15 @@ impl Editor {
     /// images win over their text fallback; plain text is read as Markdown.
     /// 设置 › 编辑 › 粘贴其他应用的内容 › 只保留文字: other apps' text pastes as ⌘⇧V's.
     fn on_paste(&mut self, _: &k::Paste, window: &mut Window, cx: &mut Context<Self>) {
-        self.paste_with(false, crate::prefs::prefs().paste_plain, window, cx);
+        self.paste_with(false, window, cx);
     }
 
     /// ⌘⇧V 粘贴为纯文本: the characters as they are, no Markdown parsing.
     fn on_paste_plain(&mut self, _: &k::PastePlain, window: &mut Window, cx: &mut Context<Self>) {
-        self.paste_with(true, false, window, cx);
+        self.paste_with(true, window, cx);
     }
 
-    /// `text_only`: plain unless it is a copy from Quiet, a picture or files.
-    fn paste_with(&mut self, plain: bool, text_only: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn paste_with(&mut self, plain: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !self.guard(window, cx) {
             return;
         }
@@ -2855,14 +2905,20 @@ impl Editor {
             ClipboardEntry::ExternalPaths(files) => Some(files.paths()),
             _ => None,
         }));
+        let prefs = crate::prefs::prefs();
         if !plain && !self.read_only && !self.markdown && !self.preview && self.core.sel.head.block != TITLE
             && !self.core.is_code(self.core.sel.head.block) && meta.is_none() {
             if let Some([path]) = file_refs && super::html_preview::html_path(path) {
                 return self.load_html(path.clone(), self.empty_html(), window, cx);
             }
-            if !text_only && let Some(s) = text.as_deref() && super::html_preview::markup(s) {
+            if !prefs.paste_plain && let Some(s) = text.as_deref() && super::html_preview::markup(s) {
                 return self.embed_html(crate::model::HtmlBlock { source: s.into(), view: if cfg!(target_os = "macos") { crate::model::HtmlView::Interactive } else { crate::model::HtmlView::Preview }, ..Default::default() }, self.empty_html(), window, cx);
             }
+        }
+        let text_clip = image.is_none() && file_refs.is_none_or(|f| f.is_empty());
+        if !plain && prefs.paste_url_as_link && text_clip && let Some(s) = &text && super::link::paste_url(&mut self.core, s) {
+            self.slash = None;
+            return self.changed(window, cx);
         }
         // A picture file copied in the Finder comes with a bitmap too (its icon, a small thumbnail):
         // the file itself wins while it can be read; WeChat's, out of reach, still gives its bitmap
@@ -2880,7 +2936,7 @@ impl Editor {
         let md = self.markdown;
         let keep = |b: Vec<Block>| if md { crate::markdown::keepable(b) } else { b };
         let internal = meta.and_then(|xml| docxml::parse(&xml).ok()).map(|d| keep(d.blocks)).filter(|b| !b.is_empty());
-        let plain = plain || (text_only && internal.is_none() && image.is_none() && file_refs.is_none_or(|f| f.is_empty()));
+        let plain = plain || (prefs.paste_plain && internal.is_none() && text_clip);
         // Board JSON (elements copied from a board, ours or excalidraw.com's, or a whole
         // `.excalidraw`): a 画板 block holding them, its pictures put into `.assets`.
         // A Markdown file can't keep a board: it takes the text.
@@ -2896,7 +2952,8 @@ impl Editor {
             None if !plain && internal.is_none() && rich_target => crate::clipboard::clipboard_html(item.as_ref()),
             None => None,
         };
-        let dir = self.files_dir(cx);
+        // The image writer makes the directory only after it validates the bytes.
+        let dir = cx.try_global::<crate::shared_store::SharedStore>().map_or_else(crate::store::Store::assets_dir, |s| s.assets_path_for(&self.doc_id));
         let html = html.filter(|_| !plain && rich_target).map(|h| {
             let mut b = keep(crate::paste::html_to_blocks(&h));
             super::image::localize_images_in(&dir, &mut b);
@@ -2996,7 +3053,11 @@ impl Editor {
         }
         if over_blocks { self.core.end_group(); }
         if let Some(msg) = self.core.notice.take() {
-            self.toast(msg, cx);
+            self.toast(match msg {
+                "请选中足够的空白单元格再粘贴" => crate::l10n::tr("请选中足够的空白单元格再粘贴", "Select enough empty cells to paste the data."),
+                "请先拆分目标区域的合并单元格再粘贴" => crate::l10n::tr("请先拆分目标区域的合并单元格再粘贴", "Split the merged destination cells before pasting."),
+                _ => msg,
+            }, cx);
         }
         self.slash = None;
         self.changed(window, cx);
@@ -3338,7 +3399,7 @@ impl Editor {
 
     /// The text position under `p`, and whether it is the end of a wrapped row
     /// (the caret is drawn there rather than at the next row's start).
-    fn pos_at(&self, p: Point<Pixels>) -> Option<(Pos, bool)> {
+    pub(super) fn pos_at(&self, p: Point<Pixels>) -> Option<(Pos, bool)> {
         let us = self.core.units();
         let atomic = {
             let bb = self.block_bounds.borrow();
@@ -3408,7 +3469,6 @@ impl Editor {
         self.marked = None;
         self.tables.danger = false;
         self.hide_link_card(cx);
-        self.link_ui.target = None;
         self.link_ui.click = None;
         self.link_ui.click_in = crate::shell::OpenIn::click(&ev.modifiers, cx);
         self.btn_press_reset();
@@ -3449,11 +3509,8 @@ impl Editor {
             window.prevent_default();
             return self.open_equation_editor(Pos::new(pos.block, ix), window, cx);
         }
-        // A plain click opens a link (the caret still lands).
-        if ev.click_count == 1 && !ev.modifiers.shift && self.link_under(ev.position).is_some() {
-            self.link_press(pos);
-        } else if ev.click_count == 1 && !ev.modifiers.shift && let Some((_, tag)) = self.tag_under(ev.position) {
-            self.tag_press(tag);
+        if ev.click_count == 1 && !ev.modifiers.shift {
+            self.link_press(ev, cx);
         }
         self.core.clear_block_sel();
         self.goal_x = None;
@@ -3828,7 +3885,7 @@ impl Editor {
         }
         if ev.pressed_button.is_none() {
             self.comment_peek_hover(Some(p), cx);
-            self.link_hover(Some(p), cx);
+            self.link_hover(ev, cx);
         }
         if self.read_only {
             return;
