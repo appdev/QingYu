@@ -1915,7 +1915,7 @@ dependencies = [
 
 [[package]]
 name = "fdl_core"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6442,7 +6442,7 @@ dependencies = [
 
 [[package]]
 name = "quiet_cli"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
@@ -6464,7 +6464,7 @@ dependencies = [
 
 [[package]]
 name = "quiet_md"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "accesskit",
  "anyhow",
