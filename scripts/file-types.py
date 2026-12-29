@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The files each package says Quiet opens where they are (Open With), from the one list of them
-(`CODE_EXTS` in crates/core/src/doc_kind.rs, `MARKDOWN_EXTS` in src/local_files.rs), and PDFs:
+(`CODE_EXTS` in crates/core/src/doc_kind.rs, `MARKDOWN_EXTS` in src/local_files.rs), PDFs, HTML pages and Excalidraw boards:
 
     packaging/macos/file-types.xml     into Info.plist (scripts/release.sh, scripts/preview.sh)
     packaging/windows/file-types.iss   into the installer's [Registry] (quiet-md.iss)
@@ -16,12 +16,13 @@ repo = Path(__file__).resolve().parent.parent
 listed = lambda file, name: re.findall(r'"([^"]+)"', re.sub(r"//.*", "", re.search(rf"const {name}[^=]*= &?\[(.*?)\];", (repo / file).read_text(), re.S)[1]))
 code = listed("crates/core/src/doc_kind.rs", "CODE_EXTS")
 markdown = listed("src/local_files.rs", "MARKDOWN_EXTS")
+html = ["html", "htm"]
 
 strings = lambda v: "<array>" + "".join(f"<string>{x}</string>" for x in v) + "</array>"
 
 
-def kind(name, key, values, more=""):
-    return (f"  <dict>\n    <key>CFBundleTypeName</key><string>{name}</string>\n    <key>CFBundleTypeRole</key><string>Editor</string>\n"
+def kind(name, key, values, more="", role="Editor"):
+    return (f"  <dict>\n    <key>CFBundleTypeName</key><string>{name}</string>\n    <key>CFBundleTypeRole</key><string>{role}</string>\n"
             f"    <key>LSHandlerRank</key><string>Alternate</string>\n    <key>{key}</key>{strings(values)}\n{more}  </dict>\n")
 
 
@@ -40,6 +41,8 @@ mac = f"""<!-- Made by scripts/file-types.py; change the lists it names, not thi
 """
 mac += kind("Markdown", "LSItemContentTypes", [md_uti], f"    <key>CFBundleTypeExtensions</key>{strings(markdown)}\n")
 mac += kind("PDF", "LSItemContentTypes", ["com.adobe.pdf"])
+mac += kind("HTML", "LSItemContentTypes", ["public.html"], role="Viewer")
+mac += kind("Excalidraw", "CFBundleTypeExtensions", ["excalidraw"])
 mac += kind("Text and Code", "LSItemContentTypes", ["public.plain-text", "public.source-code", "public.script", "public.json", "public.yaml", "public.css", "public.log"])
 mac += "  <!-- By extension: macOS knows no type for most of these (.rs, .go, .vue), so no type above covers them. -->\n"
 mac += kind("Code", "CFBundleTypeExtensions", code)
@@ -50,10 +53,10 @@ app = r"Software\Classes\Applications\quiet_md.exe"
 q = lambda key, name="", data="", flags="": f'Root: HKA; Subkey: "{key}"; ValueType: string; ValueName: "{name}"; ValueData: "{data}"; ' + (f"Flags: {flags}; " if flags else "") + "Check: not IsStage"
 run = r'""{app}\quiet_md.exe"" ""%1""'
 win = ["; Made by scripts/file-types.py; change the lists it names, not this."]
-for prog, name, exts in (("QuietMd.Markdown", "Markdown", markdown), ("QuietMd.Pdf", "PDF", ["pdf"])):
+for prog, name, exts in (("QuietMd.Markdown", "Markdown", markdown), ("QuietMd.Pdf", "PDF", ["pdf"]), ("QuietMd.Html", "HTML", html), ("QuietMd.Excalidraw", "Excalidraw", ["excalidraw"])):
     base = rf"Software\Classes\{prog}"
     win += [q(base, data=name, flags="uninsdeletekey"), q(base + r"\DefaultIcon", data=r"{app}\quiet_md.exe,0"), q(base + r"\shell\open\command", data=run)]
     win += [q(rf"Software\Classes\.{e}\OpenWithProgids", prog, flags="uninsdeletevalue") for e in exts]
 win += ["; Code and text: listed under Open with, by the program itself.", q(app, "FriendlyAppName", "QingYu", "uninsdeletekey"), q(app + r"\shell\open\command", data=run)]
-win += [q(app + r"\SupportedTypes", f".{e}") for e in [*markdown, "pdf", *code]]
+win += [q(app + r"\SupportedTypes", f".{e}") for e in [*markdown, "pdf", *html, "excalidraw", *code]]
 (repo / "packaging/windows/file-types.iss").write_text("\n".join(win) + "\n")

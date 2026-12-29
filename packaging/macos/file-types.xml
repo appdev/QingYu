@@ -23,6 +23,18 @@
     <key>LSItemContentTypes</key><array><string>com.adobe.pdf</string></array>
   </dict>
   <dict>
+    <key>CFBundleTypeName</key><string>HTML</string>
+    <key>CFBundleTypeRole</key><string>Viewer</string>
+    <key>LSHandlerRank</key><string>Alternate</string>
+    <key>LSItemContentTypes</key><array><string>public.html</string></array>
+  </dict>
+  <dict>
+    <key>CFBundleTypeName</key><string>Excalidraw</string>
+    <key>CFBundleTypeRole</key><string>Editor</string>
+    <key>LSHandlerRank</key><string>Alternate</string>
+    <key>CFBundleTypeExtensions</key><array><string>excalidraw</string></array>
+  </dict>
+  <dict>
     <key>CFBundleTypeName</key><string>Text and Code</string>
     <key>CFBundleTypeRole</key><string>Editor</string>
     <key>LSHandlerRank</key><string>Alternate</string>

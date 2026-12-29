@@ -144,8 +144,12 @@ pub(super) fn scan_observing(root: &Path, ours: &mut dyn FnMut(&str, &Path, DocK
         let n_rules = pushed.len();
         rules.extend(pushed);
         let (mut shows, mut pictured, mut pics) = (false, false, vec![]);
+        // The same entries we skip as metadata or page assets don't make a
+        // folder nonempty. Keep placeholders and unrelated files counting.
+        let mut only_internal = true;
         for (name, kind) in entries {
             if let Some(real) = name.strip_prefix('.').and_then(|n| n.strip_suffix(".icloud")) {
+                only_internal = false;
                 // Not downloaded: taken by its name, as reading it would download it.
                 let child = join_rel(rel, real);
                 if crate::doc_kind::is_pdf_name(real) { if !crate::shown::ignored(rules, &child, false) { out.pdfs.push(child.clone()); pics.push(child); } continue; }
@@ -155,6 +159,7 @@ pub(super) fn scan_observing(root: &Path, ours: &mut dyn FnMut(&str, &Path, DocK
             if name.starts_with('.') { continue; }
             // A page's own pictures (`周报.assets/`), as `.assets/` is: not a folder of notes.
             if crate::library_paths::is_assets_dir(&name) && kind.fs_is_dir() { continue; }
+            only_internal = false;
             // Links to folders are not followed: a link to a parent would never end.
             let child = join_rel(rel, &name);
             if kind.fs_is_dir() {
@@ -182,10 +187,8 @@ pub(super) fn scan_observing(root: &Path, ours: &mut dyn FnMut(&str, &Path, DocK
         pictured |= !pics.is_empty();
         // a folder with documents shows anyway: its pictures are not looked at again
         if !shows && pictured && !rel.is_empty() { out.pictured.push((rel.to_string(), pics)); }
-        // Nothing in it at all (a `.DS_Store` aside): a folder just made in the Finder, or emptied
-        // there, shows as the Finder shows it (#493). One holding only files that are not notes
-        // (a code checkout's `src`) stays out.
-        (shows || (!rel.is_empty() && names.iter().all(|n| n.starts_with('.') && !n.ends_with(".icloud"))), pictured)
+        // Empty folders show even when made outside Quiet (#493).
+        (shows || (!rel.is_empty() && only_internal), pictured)
     }
     let mut out = Scan::default();
     walk(root, "", &mut vec![], ours, &mut out, observe);
@@ -258,6 +261,27 @@ pub(super) fn hide_assets_md(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regression_asset_directory_does_not_hide_its_parent() {
+        use crate::vfs;
+        let root = vfs::TestDir::new("asset-parent");
+        let assets = root.join("Projects/Archive/Report.assets");
+        vfs::create_dir_all(&assets).unwrap();
+        let note = root.join("Projects/Archive/Report.md");
+        vfs::write(&note, b"report").unwrap();
+        let list = || scan(&root, &mut |_, _, _, _| true);
+        assert_eq!(list().docs, ["Projects/Archive/Report.md"]);
+        vfs::remove_file(note).unwrap();
+        let check = || {
+            let result = list();
+            assert_eq!(result.dirs, ["Projects/Archive", "Projects"]);
+            assert!(result.docs.is_empty());
+        };
+        check();
+        vfs::write(assets.join("hidden.md"), b"attachment").unwrap();
+        check();
+    }
 
     #[test]
     fn titles_become_file_names() {

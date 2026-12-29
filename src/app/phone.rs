@@ -108,10 +108,10 @@ impl Workspace {
     }
 
     /// The actions behind a pulled row (`phone::swipe_strip`).
-    pub(crate) fn swipe_strip(&self, e: &crate::store::Entry, x: f32, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn swipe_strip(&self, e: &crate::store::Entry, x: f32, ends: (bool, bool), cx: &mut Context<Self>) -> Div {
         let full = self.phone.swipe.as_ref().map_or(f32::MAX, |s| s.full);
         let ws = cx.entity();
-        crate::phone::swipe_strip(e, x, full, Rc::new(move |id, a, window, cx| ws.update(cx, |w, cx| w.phone_act(id, a, window, cx))))
+        crate::phone::swipe_strip(e, x, full, ends, Rc::new(move |id, a, window, cx| ws.update(cx, |w, cx| w.phone_act(id, a, window, cx))))
     }
 
     /// A long press on a drawer row: its menu, as on a list's row. The finger still
@@ -184,15 +184,16 @@ impl Workspace {
     }
 
     /// A list row on a phone's page (`Phone::row`), or its gap while it is carried.
-    fn phone_row(&self, e: &crate::store::Entry, last: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// `ends`: the group's first and last row.
+    fn phone_row(&self, e: &crate::store::Entry, ends: (bool, bool), cx: &mut Context<Self>) -> AnyElement {
         let aim = self.record_card(&e.id, cx).into_any_element();
-        if self.card_dragging(&e.id, cx) { return self.phone.row_gap(&e.id, aim) }
+        if self.card_dragging(&e.id, cx) { return self.phone.row_gap(&e.id, ends, aim) }
         let n = self.entries.iter().filter(|c| c.meta.parent.as_deref() == Some(e.id.as_str())).count();
         let x = self.swiped(&e.id, false);
-        let strip = (x > 0.).then(|| self.swipe_strip(e, x, cx));
+        let strip = (x > 0.).then(|| self.swipe_strip(e, x, ends, cx));
         let (id, open) = (e.id.clone(), self.phone.swipe.is_some());
         // An open row's tap closes it; otherwise it opens the page.
-        self.phone.row(e, crate::phone::row_aux(e, n), last, self.card_drop_over(&e.id, cx), aim, strip,
+        self.phone.row(e, crate::phone::row_aux(e, n), ends, self.card_drop_over(&e.id, cx), aim, strip,
             cx.listener(move |w, _, window, cx| if open { w.close_swipe(cx) } else { w.open(&id, window, cx) }))
     }
 
@@ -252,7 +253,7 @@ impl Workspace {
         }
         let (rows, rows_h) = if self.phone_list(cx) {
             let mut rows = ListGroup::new("phone-rows").relative().child(self.phone_gestures(cx));
-            for (i, e) in entries.iter().enumerate() { rows = rows.child(self.phone_row(e, i + 1 == n, cx)); }
+            for (i, e) in entries.iter().enumerate() { rows = rows.child(self.phone_row(e, (i == 0, i + 1 == n), cx)); }
             (rows.into_any_element(), n as f32 * crate::phone::row_h())
         } else {
             self.folder_page.read(cx).thumb_deferred.set(true);

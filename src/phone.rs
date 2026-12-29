@@ -19,7 +19,7 @@ use std::time::Duration;
 use web_time::Instant;
 use crate::platform::{Haptic, haptic, system, text};
 use crate::store::Entry;
-use crate::design::color;
+use crate::design::{color, mobile::GROUP_R};
 use crate::l10n::{display_title, tr};
 use crate::theme::Theme;
 use crate::ui::{icon, list_line, ui_text};
@@ -321,8 +321,8 @@ impl Phone {
 }
 
 /// The actions behind a pulled row: `x` wide at its right end; `full`: where a let-go deletes
-/// (past it 删除 alone, across the row). `act`: an action's tap, for the row.
-pub(crate) fn swipe_strip(e: &Entry, x: f32, full: f32, act: Rc<dyn Fn(&str, Action, &mut Window, &mut App)>) -> Div {
+/// (past it 删除 alone, across the row). `ends`: the row is its group's first, last. `act`: an action's tap, for the row.
+pub(crate) fn swipe_strip(e: &Entry, x: f32, full: f32, ends: (bool, bool), act: Rc<dyn Fn(&str, Action, &mut Window, &mut App)>) -> Div {
     let actions = actions(e);
     let full = x > full && actions.last() == Some(&Action::Delete);
     let mut strip = div().absolute().top_0().bottom_0().right_0().w(px(x)).flex().overflow_hidden();
@@ -331,10 +331,12 @@ pub(crate) fn swipe_strip(e: &Entry, x: f32, full: f32, act: Rc<dyn Fn(&str, Act
             Action::Pin => (if e.meta.pinned { "pin-off" } else { "pin" }, if e.meta.pinned { tr("取消置顶", "Unpin") } else { tr("置顶", "Pin") }, Theme::pinned()),
             Action::Delete => ("bin", tr("删除", "Delete"), Theme::danger()),
         };
+        let end = actions.last() == Some(a);
         let (id, a, act) = (e.id.clone(), *a, act.clone());
         // A full swipe: 删除 alone, across the row.
         if full && a != Action::Delete { continue }
         strip = strip.child(div().id(SharedString::from(format!("phone-act-{label}-{}", e.id))).flex_1().min_w_0().h_full().overflow_hidden().bg(bg).occlude()
+            .when(end && ends.0, |d| d.rounded_tr(px(GROUP_R))).when(end && ends.1, |d| d.rounded_br(px(GROUP_R)))
             .flex().flex_col().items_center().justify_center().gap(px(3.))
             // glyphs alone (the label names it for scripts)
             .child(icon(glyph, 22., white()).flex_none())
@@ -362,23 +364,29 @@ pub(crate) const BAR_PAD_X: f32 = crate::sidebar::TOUCH_BUTTON_X;
 
 impl Phone {
     /// A list row carried away: its place an empty row, as on a folder page's list. `aim`: what a
-    /// carried card aims at (and flies back to).
-    pub(crate) fn row_gap(&self, id: &str, aim: AnyElement) -> AnyElement {
-        div().relative().h(px(row_h())).flex_none().bg(Theme::fill_hover()).child(aim).child(record(&self.rows, id)).into_any_element()
+    /// carried card aims at (and flies back to). `ends`: as `row`'s.
+    pub(crate) fn row_gap(&self, id: &str, ends: (bool, bool), aim: AnyElement) -> AnyElement {
+        div().relative().h(px(row_h())).flex_none().bg(Theme::fill_hover())
+            .when(ends.0, |d| d.rounded_t(px(GROUP_R))).when(ends.1, |d| d.rounded_b(px(GROUP_R))).child(aim).child(record(&self.rows, id)).into_any_element()
     }
 
     /// A list row: the title alone on the row's left; what tells rows apart (`aux`: a folder's
     /// count, a page's date) at its right end, small and faint, before a folder's › (#643; the
     /// group's 「列表辅助信息影响阅读」). `x`: pulled over `strip`; `over`: a carried card is over
     /// it; `aim`: what a carried card aims at; `tap`: its tap (an open row's closes it).
-    pub(crate) fn row(&self, e: &Entry, aux: String, last: bool, over: bool, aim: AnyElement, strip: Option<Div>, tap: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
+    /// `ends`: the group's first and last row, whose fill rounds with the group's corners (GPUI
+    /// doesn't clip children to them).
+    pub(crate) fn row(&self, e: &Entry, aux: String, ends: (bool, bool), over: bool, aim: AnyElement, strip: Option<Div>, tap: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
         let folder = e.meta.folder.is_some() && e.note.is_none();
         let x = self.swiped(&e.id, false);
         // Pulled, the row gives up its right end to the actions, its date or count moving left with it.
         let face = div().id(SharedString::from(format!("phone-row-{}", e.id))).relative().mr(px(x)).h(px(row_h())).pl(px(ROW_PAD_X)).flex().items_center()
             .bg(if over { Theme::sidebar_drop() } else { Theme::bg_body() }).active(|s| s.bg(Theme::fill_hover()))
+            .when(ends.0, |d| d.rounded_tl(px(GROUP_R))).when(ends.1, |d| d.rounded_bl(px(GROUP_R)))
+            // pulled, its right end meets the actions, which have the corners there
+            .when(ends.0 && x <= 0., |d| d.rounded_tr(px(GROUP_R))).when(ends.1 && x <= 0., |d| d.rounded_br(px(GROUP_R)))
             .child(crate::folder_page::entry_icon(e))
-            .child(div().flex_1().min_w_0().h_full().pr(px(ROW_PAD_X)).flex().items_center().when(!last, |d| d.border_b_1().border_color(list_line()))
+            .child(div().flex_1().min_w_0().h_full().pr(px(ROW_PAD_X)).flex().items_center().when(!ends.1, |d| d.border_b_1().border_color(list_line()))
                 .child(div().flex_1().min_w_0().text_size(px(text(17.))).line_height(px(text(22.))).text_color(Theme::text()).truncate().child(ui_text(display_title(&e.title))))
                 .when(e.meta.pinned, |d| d.child(icon("pin-filled", 14., Theme::pinned()).ml(px(8.)).flex_none()))
                 .child(div().ml(px(8.)).flex_none().text_size(px(text(13.))).line_height(px(text(18.))).text_color(Theme::text_placeholder()).child(aux))

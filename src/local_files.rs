@@ -1,4 +1,4 @@
-//! A file (Markdown, a PDF, code) opened on its own (打开文件…, the Finder's Open With, the Dock):
+//! A file (Markdown, a PDF, HTML, a board, code) opened on its own (打开文件…, the Finder's Open With, the Dock):
 //! edited where it is in a window of its own, never listed in the library's sidebar, which
 //! holds top-level folders only (folders opened the same way are `local_folders.rs`). That
 //! window's own sidebar lists the files beside it (`render_folder_files`).
@@ -8,12 +8,13 @@ use crate::l10n::tr;
 use gpui::*;
 use std::path::PathBuf;
 
-/// A file opened where it is: Markdown as a page, a PDF as its pages, whatever Quiet has no page for in the
-/// code editor (T68), which says so when it isn't text. Quiet's own kinds and 思源's packages are imported.
+/// A file opened where it is: Markdown as a page, a PDF as its pages, an `.html` to read, a 画板 as one, whatever
+/// Quiet has no page for in the code editor (T68), which says so when it isn't text. Quiet's own DocxXML and 数据库
+/// and 思源's packages are imported.
 /// The packages say so to the system (Open With): scripts/file-types.py.
 pub fn opens_in_place(p: &std::path::Path) -> bool {
     let named = |f: fn(&str) -> bool| p.file_name().and_then(|n| n.to_str()).is_some_and(f);
-    is_markdown_path(p) || cfg!(any(target_os = "macos", windows, target_os = "linux")) && !named(|n| n.to_lowercase().ends_with(".sy.zip")) && named(|n| fdl_core::doc_kind::is_pdf_name(n) || fdl_core::doc_kind::DocKind::of_name(n).is_none())
+    is_markdown_path(p) || cfg!(any(target_os = "macos", windows, target_os = "linux")) && !named(|n| n.to_lowercase().ends_with(".sy.zip")) && named(|n| fdl_core::doc_kind::is_pdf_name(n) || fdl_core::html_page::is_html_name(n) || fdl_core::table::obsidian_base::is_base_name(n) || fdl_core::doc_kind::DocKind::of_name(n).is_none_or(|k| k.0 == fdl_core::doc_kind::DocKind::Board))
 }
 
 /// Markdown's extensions, edited in place.
@@ -198,8 +199,8 @@ mod tests {
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     #[test]
     fn text_opens_in_place() {
-        for p in ["a.md", "main.rs", "a/b.JSON", "表.csv", "Makefile", ".env", "x.weird", "报告.PDF"] { assert!(super::opens_in_place(std::path::Path::new(p)), "{p}"); }
-        for p in ["页.xml", "图.excalidraw", "表.sqlite", "页.html", "笔记.sy.zip"] { assert!(!super::opens_in_place(std::path::Path::new(p)), "{p}"); }
+        for p in ["a.md", "main.rs", "a/b.JSON", "表.csv", "Makefile", ".env", "x.weird", "报告.PDF", "页.html", "页.HTM", "图.excalidraw", "库.base"] { assert!(super::opens_in_place(std::path::Path::new(p)), "{p}"); }
+        for p in ["页.xml", "表.sqlite", "笔记.sy.zip"] { assert!(!super::opens_in_place(std::path::Path::new(p)), "{p}"); }
     }
 
     /// What the packages say Quiet opens (Open With) is what it opens where it is. Fails: run scripts/file-types.py.
@@ -211,7 +212,8 @@ mod tests {
         for e in fdl_core::doc_kind::CODE_EXTS.iter().chain(&super::MARKDOWN_EXTS) {
             assert!(mac.contains(&format!("<string>{e}</string>")) && supported.contains(e), "{e}");
         }
-        assert!(mac.contains("com.adobe.pdf") && supported.contains(&"pdf") && linux.contains("application/pdf;text/plain;"));
+        assert!(mac.contains("com.adobe.pdf") && mac.contains("public.html") && mac.contains("<string>excalidraw</string>") && linux.contains("application/pdf;text/html;text/plain;"));
+        for e in ["pdf", "html", "htm", "excalidraw"] { assert!(supported.contains(&e), "{e}"); }
         for e in supported { assert!(super::opens_in_place(std::path::Path::new(&format!("a.{e}"))), "{e}"); }
     }
 

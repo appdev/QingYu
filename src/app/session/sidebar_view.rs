@@ -457,7 +457,7 @@ impl Workspace {
         // Touch: pulled left, the row gives up its right end to 置顶 / 删除 (glyphs alone), its icon
         // and name staying where they are, as a list's row does (`phone.rs`).
         let swipe = (touch && hold.is_some()).then(|| self.drawer_row_swipe(&e.id, cx));
-        let strip = (pulled > 0.).then(|| self.swipe_strip(e, pulled, cx));
+        let strip = (pulled > 0.).then(|| self.swipe_strip(e, pulled, (false, false), cx));
         self.row_base(e, key, cx)
             .h(px(DOC_ROW_H))
             .w_full()

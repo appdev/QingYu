@@ -106,23 +106,26 @@ impl FolderPage {
     }
 
     /// A phone's page as a list: the open folder's one view (the wide layout's too) as near as a
-    /// phone shows it, 表格 as 列表 and 瀑布流 as 宫格; unset, the 宫格 or 列表 picked last anywhere.
+    /// phone shows it, 表格 as 列表 and 瀑布流 as 宫格; unset, a list unless 宫格 was picked last on a phone.
     /// Picking on a phone sets that folder's view to what it shows (`set_page_view`).
     pub(crate) fn phone_list(&self, folder: Option<&str>) -> bool {
         let folder = folder.unwrap_or_default();
         match self.masonry.look(folder).view.as_deref().and_then(PageView::of) {
             Some(v) => matches!(v, PageView::List | PageView::Table),
-            None => !self.grid,
+            None => self.phone_list,
         }
     }
 
     /// The view picked in 显示 for folder page `folder`; 宫格 and 列表 are also what folders
-    /// never set open in.
+    /// never set open in, on a phone (`phone`) and in the wide layout apart.
     /// True when that's 宫格 or 列表, which are also what folders never set open in (to remember);
     /// 瀑布流 and 表格 are a folder's own.
-    pub(crate) fn set_page_view(&mut self, folder: &str, v: PageView) -> bool {
+    pub(crate) fn set_page_view(&mut self, folder: &str, v: PageView, phone: bool) -> bool {
         self.masonry.set_look(folder, true, |l| l.view = Some(v.key().into()));
-        if matches!(v, PageView::Grid | PageView::List) { self.grid = v == PageView::Grid; return true }
+        if matches!(v, PageView::Grid | PageView::List) {
+            if phone { self.phone_list = v == PageView::List } else { self.grid = v == PageView::Grid }
+            return true
+        }
         false
     }
 

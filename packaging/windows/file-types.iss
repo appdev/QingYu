@@ -10,6 +10,15 @@ Root: HKA; Subkey: "Software\Classes\QuietMd.Pdf"; ValueType: string; ValueName:
 Root: HKA; Subkey: "Software\Classes\QuietMd.Pdf\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\quiet_md.exe,0"; Check: not IsStage
 Root: HKA; Subkey: "Software\Classes\QuietMd.Pdf\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\quiet_md.exe"" ""%1"""; Check: not IsStage
 Root: HKA; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "QuietMd.Pdf"; ValueData: ""; Flags: uninsdeletevalue; Check: not IsStage
+Root: HKA; Subkey: "Software\Classes\QuietMd.Html"; ValueType: string; ValueName: ""; ValueData: "HTML"; Flags: uninsdeletekey; Check: not IsStage
+Root: HKA; Subkey: "Software\Classes\QuietMd.Html\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\quiet_md.exe,0"; Check: not IsStage
+Root: HKA; Subkey: "Software\Classes\QuietMd.Html\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\quiet_md.exe"" ""%1"""; Check: not IsStage
+Root: HKA; Subkey: "Software\Classes\.html\OpenWithProgids"; ValueType: string; ValueName: "QuietMd.Html"; ValueData: ""; Flags: uninsdeletevalue; Check: not IsStage
+Root: HKA; Subkey: "Software\Classes\.htm\OpenWithProgids"; ValueType: string; ValueName: "QuietMd.Html"; ValueData: ""; Flags: uninsdeletevalue; Check: not IsStage
+Root: HKA; Subkey: "Software\Classes\QuietMd.Excalidraw"; ValueType: string; ValueName: ""; ValueData: "Excalidraw"; Flags: uninsdeletekey; Check: not IsStage
+Root: HKA; Subkey: "Software\Classes\QuietMd.Excalidraw\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\quiet_md.exe,0"; Check: not IsStage
+Root: HKA; Subkey: "Software\Classes\QuietMd.Excalidraw\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\quiet_md.exe"" ""%1"""; Check: not IsStage
+Root: HKA; Subkey: "Software\Classes\.excalidraw\OpenWithProgids"; ValueType: string; ValueName: "QuietMd.Excalidraw"; ValueData: ""; Flags: uninsdeletevalue; Check: not IsStage
 ; Code and text: listed under Open with, by the program itself.
 Root: HKA; Subkey: "Software\Classes\Applications\quiet_md.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "QingYu"; Flags: uninsdeletekey; Check: not IsStage
 Root: HKA; Subkey: "Software\Classes\Applications\quiet_md.exe\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\quiet_md.exe"" ""%1"""; Check: not IsStage
@@ -18,6 +27,9 @@ Root: HKA; Subkey: "Software\Classes\Applications\quiet_md.exe\SupportedTypes"; 
 Root: HKA; Subkey: "Software\Classes\Applications\quiet_md.exe\SupportedTypes"; ValueType: string; ValueName: ".mdown"; ValueData: ""; Check: not IsStage
 Root: HKA; Subkey: "Software\Classes\Applications\quiet_md.exe\SupportedTypes"; ValueType: string; ValueName: ".mdx"; ValueData: ""; Check: not IsStage
 Root: HKA; Subkey: "Software\Classes\Applications\quiet_md.exe\SupportedTypes"; ValueType: string; ValueName: ".pdf"; ValueData: ""; Check: not IsStage
+Root: HKA; Subkey: "Software\Classes\Applications\quiet_md.exe\SupportedTypes"; ValueType: string; ValueName: ".html"; ValueData: ""; Check: not IsStage
+Root: HKA; Subkey: "Software\Classes\Applications\quiet_md.exe\SupportedTypes"; ValueType: string; ValueName: ".htm"; ValueData: ""; Check: not IsStage
+Root: HKA; Subkey: "Software\Classes\Applications\quiet_md.exe\SupportedTypes"; ValueType: string; ValueName: ".excalidraw"; ValueData: ""; Check: not IsStage
 Root: HKA; Subkey: "Software\Classes\Applications\quiet_md.exe\SupportedTypes"; ValueType: string; ValueName: ".txt"; ValueData: ""; Check: not IsStage
 Root: HKA; Subkey: "Software\Classes\Applications\quiet_md.exe\SupportedTypes"; ValueType: string; ValueName: ".text"; ValueData: ""; Check: not IsStage
 Root: HKA; Subkey: "Software\Classes\Applications\quiet_md.exe\SupportedTypes"; ValueType: string; ValueName: ".log"; ValueData: ""; Check: not IsStage

@@ -512,8 +512,7 @@ type UsedPictures = HashMap<Vec<std::path::PathBuf>, std::sync::Arc<std::collect
 pub struct FolderPage {
     picture_refs: Rc<RefCell<UsedPictures>>,
     pub grid: bool,
-    /// A phone's own choice: its pages are cards, two to a row, unless a list is asked for there.
-    #[allow(dead_code)]
+    /// A phone's own choice: its pages are lists unless 宫格 was picked there last.
     pub phone_list: bool,
     /// The grid and phone cards: a preview not built yet is queued here and built between frames
     /// (`pump_thumbs`), not in the frame that scrolls it into view.
@@ -644,6 +643,7 @@ impl FolderPage {
     /// The view and sort order as remembered (`settings.json`).
     pub(crate) fn load_view(&mut self, s: crate::store::Settings) {
         self.grid = grid_of(&s);
+        self.phone_list = !s.page_phone_grid;
         self.hidden_cols = COLS.into_iter().filter(|c| s.page_hidden_cols.iter().any(|k| k == c.key())).collect();
         self.folders_first = s.page_folders_first.unwrap_or(true);
         self.new_first = s.page_new_first;
@@ -662,6 +662,7 @@ impl FolderPage {
         s.page_folders_first = Some(self.folders_first);
         s.page_new_first = self.new_first;
         s.page_phone_list = false;
+        s.page_phone_grid = !self.phone_list;
         s.page_hidden_cols = self.hidden_cols.iter().map(|c| c.key().to_string()).collect();
         (s.page_list, s.page_sort) = (!self.grid, Some(self.sort.key().to_string()));
         s.page_sort_dir = Some(self.sort_dir.key().to_string());
@@ -936,8 +937,8 @@ pub(crate) fn level_of(entries: &[Entry], parent: Option<&str>, order: Order) ->
     v
 }
 
-/// Folders never given a view open as cards unless a list was picked: one choice for both
-/// layouts, a phone's old one (`page_phone_list`, before 0.2.11) when the wide layout kept none.
+/// In the wide layout folders never given a view open as cards unless a list was picked, there or
+/// on a phone before 0.2.11 (`page_phone_list`). A phone's own default is `FolderPage::phone_list`.
 pub(crate) fn grid_of(s: &crate::store::Settings) -> bool { !(s.page_list || s.page_phone_list) }
 
 /// `level_of`, made once for the windows that show the same rows (entries.rs): a folder of
@@ -1156,6 +1157,28 @@ mod sort_tests {
         let off: crate::store::Settings = serde_json::from_str(r#"{"folders_first":false}"#).unwrap();
         assert_eq!(off.page_folders_first, Some(false));
         assert!(serde_json::to_string(&crate::store::Settings { page_folders_first: Some(true), ..Default::default() }).unwrap().contains(r#""folders_first":true"#));
+    }
+
+    /// A phone's folders open as lists, the wide layout's as cards; each keeps what was picked in it.
+    #[test]
+    fn a_phone_lists_by_default_apart_from_the_wide_layout() {
+        use crate::masonry::PageView;
+        let reopened = |p: &FolderPage| {
+            let mut s = crate::store::Settings::default();
+            p.save_view(&mut s);
+            let mut p = FolderPage::default();
+            p.load_view(serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap());
+            p
+        };
+        let mut p = FolderPage::default();
+        p.load_view(crate::store::Settings::default());
+        assert!(p.grid && p.phone_list(Some("new")));
+        assert!(p.set_page_view("a", PageView::Grid, true));
+        let mut p = reopened(&p);
+        assert!(p.grid && !p.phone_list(Some("new")));
+        assert!(p.set_page_view("a", PageView::List, true) && p.set_page_view("b", PageView::List, false));
+        let p = reopened(&p);
+        assert!(!p.grid && p.phone_list(Some("new")));
     }
 
     #[test]

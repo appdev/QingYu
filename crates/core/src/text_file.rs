@@ -80,6 +80,9 @@ pub fn head(path: &Path, most: usize) -> Result<String, ReadError> {
     Ok(decode(&b)?.0.replace("\r\n", "\n"))
 }
 
+/// The text of `b` in whichever encoding it is: an `.html` page not in UTF-8.
+pub fn text_of(b: &[u8]) -> Option<String> { decode(b).ok().map(|d| d.0) }
+
 fn decode(b: &[u8]) -> Result<(String, Enc, bool), ReadError> {
     if let Some(rest) = b.strip_prefix(b"\xEF\xBB\xBF") { return Ok((String::from_utf8_lossy(rest).into_owned(), Enc::Utf8, true)) }
     let wide = |rest: &[u8], le: bool| {

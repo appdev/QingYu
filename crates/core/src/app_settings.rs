@@ -92,6 +92,9 @@ pub struct Settings {
     /// counts when the wide layout never asked for one) and written back false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub page_phone_list: bool,
+    /// 宫格 picked on a phone, whose folder pages are otherwise lists; apart from `page_list`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub page_phone_grid: bool,
     /// The list's time columns turned off (显示 › 列: "modified", "created", "visited"); 标题 always shows.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub page_hidden_cols: Vec<String>,

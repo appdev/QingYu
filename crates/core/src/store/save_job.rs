@@ -141,7 +141,7 @@ impl SaveJob {
         let plain = self.md.is_some() || self.links.is_empty() && doc.comments.is_empty() && portable_sources_in(&self.tops, doc).is_none();
         let xml = if let Some(m) = &self.md {
             let mention = |to: &str| m.mentions.get(to).cloned();
-            let (text, files) = markdown_text(doc, Some(&disk), &MdWrite { top: &m.top, file: &m.path, base: None, name: None, copied: m.copied.as_ref(), mentions: Some(&mention) });
+            let (text, files) = markdown_text(doc, Some(&disk), &MdWrite { relocating: false, top: &m.top, file: &m.path, base: None, name: None, copied: m.copied.as_ref(), mentions: Some(&mention) });
             // pictures to copy beside it first (an Obsidian vault's attachment folder): the window's thread
             if !files.is_empty() { return Outcome::Again }
             // as the file read writes itself: unchanged, its formatting the user's (`write_doc_against`)

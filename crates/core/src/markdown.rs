@@ -39,6 +39,9 @@ pub struct Options<'a> {
     /// there): its pictures and files are written relative to it, as `base`'s
     /// are, and the original's relative sources read from it (`resolve_present`).
     pub dir: Option<&'a Path>,
+    /// When Quiet moved the page, old relative paths must be rebased even
+    /// if the reader could recover the same asset at the new depth.
+    pub relocating: bool,
     /// Writing the file itself (not a copy to paste): what a reader would
     /// lose stays (`BLANK` for an empty paragraph, `hold_end`).
     pub file: bool,
@@ -968,15 +971,37 @@ fn stale(b: &Block, opts: &Options, absolute: bool) -> bool {
 /// from the file's folder when the file is there; otherwise it stays as it
 /// was, the library's own (`.assets/…`, as older builds wrote it).
 pub fn resolve_present(blocks: &mut [Block], dir: &Path) {
+    resolve_page_images(blocks, dir, None);
+}
+
+/// An external move can leave the wrong number of parent steps. Try only the
+/// exact suffix under the nearest library's assets, after the written path failed.
+fn moved_page_image(dir: &Path, root: &Path, src: &str) -> Option<PathBuf> {
+    let suffix = crate::library_paths::page_asset_suffix(src)?;
+    if !dir.starts_with(root) || suffix.contains(':') { return None }
+    let owner = dir.ancestors().find(|p| *p == root || p.join(crate::library_paths::INTERNAL).join("format.json").fs_is_file())?;
+    let assets = crate::library_paths::assets_in(owner);
+    let decoded = percent_decode(suffix);
+    if crate::paths::is_absolute_anywhere(&decoded) || crate::paths::parts(&decoded).any(|s| s == "..") { return None }
+    let candidate = from_dir(&assets, suffix);
+    if !candidate.fs_is_file() { return None }
+    let base = assets.fs_canonicalize().ok()?;
+    if !base.starts_with(owner.fs_canonicalize().ok()?) || !candidate.fs_canonicalize().ok()?.starts_with(base) { return None }
+    Some(candidate)
+}
+
+pub(crate) fn resolve_page_images(blocks: &mut [Block], dir: &Path, library: Option<&Path>) {
     for b in blocks.iter_mut() {
-        resolve_present(&mut b.children, dir);
+        resolve_page_images(&mut b.children, dir, library);
         if let BlockKind::Table(t) = &mut b.kind {
-            for cell in t.rows.iter_mut().flatten() { resolve_present(&mut cell.blocks, dir); }
+            for cell in t.rows.iter_mut().flatten() { resolve_page_images(&mut cell.blocks, dir, library); }
         }
         let BlockKind::Image { src, .. } = &mut b.kind else { continue };
         if src.contains("://") || src.starts_with("data:") || Path::new(src.as_str()).fs_is_absolute() { continue }
         let path = from_dir(dir, src);
-        if path.fs_is_file() || crate::vfs::lazy(&path) { *src = path.to_string_lossy().into_owned(); }
+        let found = if path.fs_is_file() || crate::vfs::lazy(&path) { Some(path) }
+            else { library.and_then(|root| moved_page_image(dir, root, src)) };
+        if let Some(file) = found { *src = file.to_string_lossy().into_owned(); }
     }
 }
 
@@ -1604,7 +1629,7 @@ fn grouped_lines(body: &str, opts: &Options) -> Option<String> {
 /// relative to the file's folder).
 pub fn write_file_with(doc: &Document, front: &str, opts: &Options) -> Export {
     let refs = opts.original.filter(|o| o.contains("]:")).map(|o| crate::paste::link_defs(&o.lines().collect::<Vec<_>>())).filter(|d| !d.is_empty());
-    let opts = Options { in_place: true, file: true, library_dir: opts.library_dir, base: opts.base, name: opts.name, copied: opts.copied, original: opts.original, wiki: opts.wiki, dir: opts.dir, mentions: opts.mentions, attach: opts.attach, refs: refs.as_ref(), tables: opts.tables, ..Default::default() };
+    let opts = Options { in_place: true, file: true, relocating: opts.relocating, library_dir: opts.library_dir, base: opts.base, name: opts.name, copied: opts.copied, original: opts.original, wiki: opts.wiki, dir: opts.dir, mentions: opts.mentions, attach: opts.attach, refs: refs.as_ref(), tables: opts.tables, ..Default::default() };
     let mut w = Writer { opts: &opts, files: vec![], generated: vec![], missing: 0, nest: None };
     let _bare = BareHtml::set(opts.original.is_none());
     let mut pieces = w.pieces(&doc.blocks);
@@ -1705,7 +1730,7 @@ fn preserve_body(norm: &str, pieces: &[Piece], opts: &Options, strict: bool, lea
     // those stay written as they are.
     let absolute: Vec<bool> = blocks.iter().map(|b| opts.dir.is_some() && stale(b, opts, true)).collect();
     if let Some(dir) = opts.base { resolve_images(&mut blocks, dir); }
-    if let Some(dir) = opts.dir { resolve_present(&mut blocks, dir); }
+    if let Some(dir) = opts.dir { resolve_page_images(&mut blocks, dir, opts.library_dir.filter(|_| !opts.relocating)); }
     if let Some((dir, vault)) = opts.wiki { wiki_images(&mut blocks, dir, vault); }
     // The file's blocks as written now, each with the lines it came from.
     let mut old: Vec<(String, (usize, usize), bool)> = vec![];
@@ -1992,7 +2017,7 @@ fn reads_as(body: &str, canonical: &str, opts: &Options) -> bool {
     let read = || file_blocks(body).0;
     let mut blocks = match opts.refs { Some(r) => crate::paste::with_refs(r, read), None => read() };
     if let Some(dir) = opts.base { resolve_images(&mut blocks, dir); }
-    if let Some(dir) = opts.dir { resolve_present(&mut blocks, dir); }
+    if let Some(dir) = opts.dir { resolve_page_images(&mut blocks, dir, opts.library_dir.filter(|_| !opts.relocating)); }
     if let Some((dir, vault)) = opts.wiki { wiki_images(&mut blocks, dir, vault); }
     let mut w = Writer { opts, files: vec![], generated: vec![], missing: 0, nest: None };
     let mut pieces = w.pieces(&blocks);
@@ -2874,6 +2899,31 @@ mod tests {
         assert_eq!(link(&pasted[0]), [("this".into(), "https://a.b/c".into())]);
         assert!(pasted.iter().all(|b| !b.text.text.contains("https://a.b/c")), "{pasted:?}");
         assert_eq!(to_markdown(&parse_file(src, "t", None)).lines().find(|l| l.starts_with("See")), Some("See the [syntax](https://daringfireball.net/projects/markdown/syntax#link), the [Docs](https://docs.example.com/a) and [Home](https://example.com) or [home](https://example.com)."));
+    }
+
+    #[test]
+    fn moved_page_images_stay_in_their_library() {
+        use crate::vfs;
+        let root = vfs::TestDir::new("page-image");
+        let dir = root.join("Nested/Notes");
+        let assets = root.join(".assets");
+        vfs::create_dir_all(&dir).unwrap();
+        vfs::create_dir_all(&assets).unwrap();
+        vfs::write(assets.join("a b.png"), b"image").unwrap();
+        let lookup = |s| moved_page_image(&dir, &root, s);
+        assert_eq!(lookup("../.assets/a%20b.png?v=1"), Some(assets.join("a b.png")));
+        assert_eq!(lookup("../.assets/other/a%20b.png"), None);
+        assert_eq!(lookup("../.assets/%2e%2e/.assets/a%20b.png"), None);
+        assert_eq!(lookup("../images/a%20b.png"), None);
+        #[cfg(unix)]
+        {
+            vfs::write(root.join("other.png"), b"outside").unwrap();
+            std::os::unix::fs::symlink(root.join("other.png"), assets.join("link.png")).unwrap();
+            assert_eq!(lookup("../.assets/link.png"), None);
+        }
+        vfs::create_dir_all(root.join("Nested/.quiet")).unwrap();
+        vfs::write(root.join("Nested/.quiet/format.json"), b"{}").unwrap();
+        assert_eq!(lookup("../.assets/a%20b.png"), None);
     }
 
     /// Obsidian / Typora pictures: a `file://` link with `?lastModify=…` (and a relative one with

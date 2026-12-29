@@ -130,7 +130,7 @@ impl Workspace {
         .detach();
     }
 
-    /// Open files (Markdown, PDFs, code) and folders where they are: each file where `to` says, brought forward
+    /// Open files (Markdown, PDFs, HTML, boards, code) and folders where they are: each file where `to` says, brought forward
     /// (the tab already showing it, in this window or another, comes forward instead); a file
     /// outside the top-level folders is edited in place, never listed in the sidebar; anything else
     /// is imported as before.
@@ -337,7 +337,8 @@ impl Workspace {
 
     /// A file or folder a link names, by its full path (a relative link's, resolved, too): a page
     /// of the library opens as that page, a Markdown file here, a folder in the system's file
-    /// manager, a file that would run a program asks first, any other file in its app.
+    /// manager, a file that would run a program asks first, an `.html` outside the library in the browser,
+    /// any other file in its app.
     pub(crate) fn open_local_path(&mut self, path: &Path, anchor: &str, how: crate::shell::OpenIn, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = path.fs_canonicalize().ok().filter(|p| p.fs_exists()) else {
             return self.show_toast_kind(ToastKind::Error, tr("文件已移走或删除", "The file was moved or deleted"), cx);
@@ -348,7 +349,8 @@ impl Workspace {
         if let Some(id) = folder { self.open_in(&id, how, window, cx); return; }
         let existing = self.entries.iter().find(|e| self.store.file_path(&e.id)
             .is_some_and(|p| p.file_name() == path.file_name() && p.fs_canonicalize().is_ok_and(|p| p == path))).map(|e| e.id.clone());
-        if existing.is_none() && !(crate::local_files::opens_in_place(&path) && path.fs_is_file()) {
+        let web = path.file_name().and_then(|n| n.to_str()).is_some_and(fdl_core::html_page::is_html_name);
+        if existing.is_none() && (web || !(crate::local_files::opens_in_place(&path) && path.fs_is_file())) {
             if !path.fs_is_dir() && crate::local_files::runs_program(&path) { self.confirm = Some(Confirm::RunFile(path)); cx.notify(); }
             else if crate::devtools::scripted() { eprintln!("devtools: open {}", path.display()) }
             else { cx.open_with_system(&path) }
