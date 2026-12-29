@@ -19,18 +19,19 @@ pub struct DeviceLink {
     pub expires_in: Option<u64>,
 }
 
-/// 登录和刷新时报给服务端的本机信息，只用来在设备列表里认出这台设备。
+/// 登录和刷新时报给服务端的本机信息。`device_id` 固定不变，重新登录时服务端靠它换掉这台设备的旧记录；其余只在设备列表里显示。
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientInfo {
+    pub device_id: String,
     pub device_name: String,
     pub platform: String,
     pub app_version: String,
 }
 
 impl ClientInfo {
-    pub fn new(device_name: impl Into<String>, platform: impl Into<String>) -> Self {
-        Self { device_name: device_name.into(), platform: platform.into(), app_version: env!("CARGO_PKG_VERSION").into() }
+    pub fn new(device_id: impl Into<String>, device_name: impl Into<String>, platform: impl Into<String>) -> Self {
+        Self { device_id: device_id.into(), device_name: device_name.into(), platform: platform.into(), app_version: env!("CARGO_PKG_VERSION").into() }
     }
 }
 
@@ -640,7 +641,7 @@ mod tests {
             }
         }
         let api = ApiClient::new(TestHttp(Mutex::default()), None)
-            .with_client(ClientInfo { device_name: "Mac".into(), platform: "macos".into(), app_version: "1.0".into() });
+            .with_client(ClientInfo { device_id: "mac-1".into(), device_name: "Mac".into(), platform: "macos".into(), app_version: "1.0".into() });
         api.login("a@example.com", "pw").unwrap();
         api.refresh().unwrap();
         let list = api.device_sessions().unwrap();
@@ -650,8 +651,8 @@ mod tests {
         api.revoke_sessions(Some("gone")).unwrap();
         api.revoke_sessions(None).unwrap();
         let sent = api.http.0.lock().unwrap();
-        assert_eq!(sent[0].1, json!({"username":"a@example.com","password":"pw","deviceName":"Mac","platform":"macos","appVersion":"1.0"}));
-        assert_eq!(sent[1].1, json!({"refreshToken":"r","deviceName":"Mac","platform":"macos","appVersion":"1.0"}));
+        assert_eq!(sent[0].1, json!({"username":"a@example.com","password":"pw","deviceId":"mac-1","deviceName":"Mac","platform":"macos","appVersion":"1.0"}));
+        assert_eq!(sent[1].1, json!({"refreshToken":"r","deviceId":"mac-1","deviceName":"Mac","platform":"macos","appVersion":"1.0"}));
         assert_eq!(sent[3], ("sessions-revoke".into(), json!({"sessionId":"old"})));
         assert_eq!(sent[5].1, json!({"others":true}));
     }

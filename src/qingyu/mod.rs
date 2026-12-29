@@ -44,7 +44,7 @@ fn account_api(tokens: Option<Tokens>) -> ApiClient<AccountHttp> {
     #[cfg(not(target_os = "ios"))]
     let http = AccountHttp::new(None);
     let device = fdl_core::device::device();
-    ApiClient::new(http, tokens).with_client(ClientInfo::new(device.name, device.platform))
+    ApiClient::new(http, tokens).with_client(ClientInfo::new(device.id, device.name, device.platform))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

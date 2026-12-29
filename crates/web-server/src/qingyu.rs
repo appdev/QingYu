@@ -2,6 +2,7 @@
 
 use crate::library::{Library, atomic, read_json};
 use anyhow::Result;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use fdl_core::remote::{
     UreqHttp,
     qingyu::{
@@ -52,13 +53,26 @@ struct Session {
 
 const DEVICE_NAME: &str = "QingYu Web";
 
-fn account_api(tokens: Option<Tokens>) -> ApiClient<UreqHttp> {
-    ApiClient::new(UreqHttp::new(None), tokens).with_client(ClientInfo::new(DEVICE_NAME, "web"))
+/// Kept beside the session, so that it outlives the container and differs between two libraries on
+/// one computer. Without one (the file cannot be written) the server only adds a sign-in.
+fn device_id(session: &Path) -> String {
+    let path = session.with_file_name("qingyu-device");
+    if let Ok(id) = std::fs::read_to_string(&path) && !id.trim().is_empty() { return id.trim().to_string() }
+    let Ok(id) = crate::random().map(|bytes| URL_SAFE_NO_PAD.encode(bytes)) else { return String::new() };
+    if atomic(&path, |out| Ok(std::io::Write::write_all(out, id.as_bytes())?)).is_err() {
+        eprintln!("could not save the QingYu device id");
+        return String::new();
+    }
+    id
+}
+
+fn account_api(session: &Path, tokens: Option<Tokens>) -> ApiClient<UreqHttp> {
+    ApiClient::new(UreqHttp::new(None), tokens).with_client(ClientInfo::new(device_id(session), DEVICE_NAME, "web"))
 }
 
 impl Session {
     fn new(file: PathBuf, stored: Stored) -> Self {
-        let api = account_api(Some(stored.tokens.clone()));
+        let api = account_api(&file, Some(stored.tokens.clone()));
         let stored = Arc::new(Mutex::new(stored));
         let save_to = file.clone();
         let state = stored.clone();
@@ -259,7 +273,7 @@ impl QingYu {
 
     fn login(&mut self, login: impl FnOnce(&ApiClient<UreqHttp>) -> Result<Tokens, fdl_core::remote::qingyu::api::ApiError>) -> Result<(), &'static str> {
         if self.session.is_some() { return Err("切换账号前请先退出当前轻羽账号。") }
-        let api = account_api(None);
+        let api = account_api(&self.file, None);
         login(&api).map_err(|e| if e.status == 401 { "轻羽账号、密码或设备码无效。" } else { CONNECT_FAILED })?;
         let api = Arc::new(api);
         let result = (|| {
@@ -392,7 +406,7 @@ impl QingYu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use base64::{Engine, engine::general_purpose::STANDARD};
+    use base64::engine::general_purpose::STANDARD;
     use fdl_core::{
         remote::qingyu::{s3::GetResult, sync::sync_folder},
         web_library::{Change, Contents, Save},
@@ -429,6 +443,17 @@ mod tests {
         }
         sync.command(Command::Unbind).unwrap();
         assert!(!QingYu::open(temp.path()).due());
+    }
+
+    #[test]
+    fn each_library_keeps_its_own_device_id() {
+        let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let session = one.path().join("qingyu-session.json");
+        let id = device_id(&session);
+        assert!(!id.is_empty() && id.len() <= 64);
+        assert_eq!(device_id(&session), id);
+        assert_ne!(device_id(&two.path().join("qingyu-session.json")), id);
+        assert_eq!(device_id(&one.path().join("missing/qingyu-session.json")), "");
     }
 
     #[derive(Clone, Default)]
