@@ -157,7 +157,7 @@ impl Workspace {
         out.extend(self.picture_menu(window, cx));
         if self.folder_page.read(cx).view_menu && let Some(b) = self.folder_page.read(cx).anchor("page-view") {
             let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
-            out.push(place(pos, corner, self.view_menu(self.phone_pages(window, cx), cx)));
+            out.push(place(pos, corner, self.view_menu(self.phone(window), cx)));
             if let Some(folder) = self.folder_current.as_deref() { out.extend(self.folder_sort_sub(folder, self.folder_page.read(cx).sort_sub, view_sort_sub(), cx)); }
         }
         out

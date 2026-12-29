@@ -43,8 +43,15 @@ impl Workspace {
             .child(right).into_any_element()
     }
 
+    /// 完成: 批量管理 left, nothing checked.
+    pub(crate) fn leave_batch(&mut self, cx: &mut Context<Self>) {
+        self.batch.update(cx, |b, _| b.ids = None);
+        self.row_menu = None;
+        cx.notify();
+    }
+
     /// What folder `folder`'s header asks, sent here.
-    fn header_to(&self, folder: &str, cx: &Context<Self>) -> OnHeader {
+    pub(crate) fn header_to(&self, folder: &str, cx: &Context<Self>) -> OnHeader {
         let (ws, folder) = (cx.entity().downgrade(), folder.to_string());
         Rc::new(move |a, window, cx| { let _ = ws.update(cx, |w, cx| w.header_act(&folder, a, window, cx)); })
     }
@@ -68,7 +75,7 @@ impl Workspace {
             HeaderAct::Copy => return self.batch_copy(window, cx),
             HeaderAct::Move => return self.batch_move(window, cx),
             HeaderAct::Delete => return self.ask_batch_delete(cx),
-            HeaderAct::Done => { self.batch.update(cx, |b, _| b.ids = None); self.row_menu = None; }
+            HeaderAct::Done => return self.leave_batch(cx),
         }
         cx.notify();
     }

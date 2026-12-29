@@ -13,7 +13,7 @@ impl Workspace {
     pub(crate) fn card_click(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if id.starts_with(crate::folder_page::PICTURES) { if !self.batch.read(cx).on() { self.folder_page.read(cx).masonry.clone().open_card(id, window, cx); } return }
         if !self.batch.read(cx).on() {
-            if !self.phone_pages(window, cx) && let Some(from) = self.folder_page.read(cx).folders.card_bounds(id) {
+            if !self.phone(window) && let Some(from) = self.folder_page.read(cx).folders.card_bounds(id) {
                 self.folder_page.update(cx, |fp, _| fp.open_anim = Some(crate::folder_page::CardOpenAnim::new(id, from)));
             }
             return self.open(id, window, cx);
@@ -207,12 +207,6 @@ impl Workspace {
             let _ = this.update(cx, |w, cx| w.folder_page.update(cx, |p, _| p.thumb_task = None));
         });
         self.folder_page.update(cx, |p, _| p.thumb_task = Some(task));
-    }
-
-    /// Folder pages as cards: the desktop's choice, or on a phone the folder's view as near as
-    /// a phone shows it (`phone_list`; 批量管理 there keeps the cards it had).
-    pub(crate) fn shows_grid(&self, window: &Window, cx: &App) -> bool {
-        if crate::theme::compact(f32::from(window.viewport_size().width)) { !self.phone_list(cx) || self.batch.read(cx).on() } else { self.folder_page.read(cx).grid }
     }
 
     // ---- 图库 (`masonry`): pictures put in, taken out and moved, and an ordinary folder's own pictures.

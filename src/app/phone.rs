@@ -11,8 +11,6 @@ use gpui::{prelude::FluentBuilder, *};
 impl Workspace {
     pub(crate) fn phone(&self, window: &Window) -> bool { theme::compact(f32::from(window.viewport_size().width)) }
 
-    pub(crate) fn phone_pages(&self, window: &Window, cx: &App) -> bool { self.phone(window) && !self.batch.read(cx).on() }
-
     /// A phone's page was drawn last frame: its cards' long presses are menus first.
     pub(crate) fn phone_paged(&self) -> bool { self.phone.paged }
 
@@ -192,12 +190,15 @@ impl Workspace {
         let x = self.swiped(&e.id, false);
         let strip = (x > 0.).then(|| self.swipe_strip(e, x, ends, cx));
         let (id, open) = (e.id.clone(), self.phone.swipe.is_some());
-        // An open row's tap closes it; otherwise it opens the page.
-        self.phone.row(e, crate::phone::row_aux(e, n), ends, self.card_drop_over(&e.id, cx), aim, strip,
-            cx.listener(move |w, _, window, cx| if open { w.close_swipe(cx) } else { w.open(&id, window, cx) }))
+        let check = self.batch.read(cx).card_check(e);
+        // An open row's tap closes it; otherwise it opens the page, or in 批量管理 checks the row.
+        self.phone.row(e, crate::phone::row_aux(e, n), ends, self.card_drop_over(&e.id, cx), check, aim, strip,
+            cx.listener(move |w, _, window, cx| if open { w.close_swipe(cx) } else { w.card_click(&id, window, cx) }))
     }
 
     /// A folder's page: iOS 26 glass bar, grouped rows or cards, and bottom search capsule + 新建.
+    /// 批量管理 is the same page, scrolled where it was: checkboxes on what it lists, 全选 · the count ·
+    /// 完成 in the bar, and what acts on the checked in the search's place.
     pub(crate) fn render_phone_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         use crate::design::mobile::{self, GlassButton, ListGroup, SearchPill, tone};
         use crate::platform::{Haptic, haptic};
@@ -284,6 +285,11 @@ impl Workspace {
             if let Some(mark) = self.qingyu_mark(&top_key, 36., cx) { trail.insert(0, mark); }
         }
         let pull = (root && !cfg!(mobile)).then(|| self.drawer_gesture(true, cx));
+        let picked = self.batch.read(cx).ids.clone().map(|sel| {
+            let ids: Vec<String> = entries.iter().filter(|e| self.batch.read(cx).accepts(e)).map(|e| e.id.clone()).collect();
+            let all = !ids.is_empty() && ids.iter().all(|id| sel.contains(id));
+            (sel.len(), all, ids, self.header_to(&fid, cx))
+        });
         let parent = Some(fid);
         let search = SearchPill::new("phone-search", crate::l10n::tr("搜索", "Search"))
             .on_click(cx.listener(|w, _, window, cx| w.open_search(window, cx)));
@@ -295,10 +301,13 @@ impl Workspace {
                 let pos = w.folder_page.read(cx).anchor("phone-new").map_or(ev.position(), |b| point(b.right(), b.top() - px(8.)));
                 w.set_create_menu(if w.create.read(cx).open.is_some() { None } else { Some((parent.clone(), pos, "phone-new".into())) }, window, cx);
             }));
-        let bar = trail.into_iter().fold(mobile::TopBar::new(title).subtitle(top_sub).lead(lead), |b, t| b.trail(t));
+        let (bar, foot) = match picked {
+            Some((n, all, ids, to)) => (crate::phone::batch_bar(n, all, ids, &to), mobile::dock(crate::phone::batch_actions(n, &to), None, bottom)),
+            None => (trail.into_iter().fold(mobile::TopBar::new(title).subtitle(top_sub).lead(lead), |b, t| b.trail(t)), mobile::dock(search, Some(compose.into_any_element()), bottom)),
+        };
         let scroll = self.phone.scroll.clone();
         mobile::page(tone::grouped(), top, bar, &scroll, div().relative().flex_1().min_h_0().flex().flex_col().children(pull).child(column))
-            .when(!self.sidebar_open && !self.scrim_open(cx), |d| d.child(mobile::dock(search, Some(compose.into_any_element()), bottom)))
+            .when(!self.sidebar_open && !self.scrim_open(cx), |d| d.child(foot))
             .into_any_element()
     }
 
@@ -387,7 +396,7 @@ impl Workspace {
     pub(crate) fn scroll_to_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.view {
             crate::shell::View::Doc => if let Some(e) = self.editor.clone() { e.update(cx, |e, cx| { e.list.scroll_to(ListOffset { item_ix: 0, offset_in_item: px(0.) }); cx.notify(); }) },
-            crate::shell::View::Folder if self.phone_pages(window, cx) => self.phone.to_top(),
+            crate::shell::View::Folder if self.phone(window) => self.phone.to_top(),
             _ => {}
         }
         cx.notify();

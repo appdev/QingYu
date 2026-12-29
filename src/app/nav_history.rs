@@ -55,6 +55,7 @@ impl Workspace {
         if self.layer_open(window) { return true }
         if self.sidebar_open { self.slide_drawer(false, window, cx); return true }
         if matches!(self.view, View::Settings | View::Trash) { self.close_settings(cx); return true }
+        if self.view == View::Folder && self.batch.read(cx).on() { self.leave_batch(cx); return true }
         if self.back_target().is_some() { self.go_back(window, cx); return true }
         false
     }
@@ -92,7 +93,7 @@ impl Workspace {
         let page = match &target {
             Place::Folder(id) => {
                 let shown = self.folder_current.replace(id.clone());
-                let el = if self.phone_pages(window, cx) { self.render_phone_list(window, cx) } else { self.render_folder(window, cx) };
+                let el = if self.phone(window) { self.render_phone_list(window, cx) } else { self.render_folder(window, cx) };
                 self.folder_current = shown;
                 Some(el)
             }

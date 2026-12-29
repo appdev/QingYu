@@ -3135,7 +3135,7 @@ impl Workspace {
                     .into_any_element()
             }
             View::Default => self.render_empty(cx),
-            View::Folder if self.phone_pages(window, cx) => self.render_phone_list(window, cx),
+            View::Folder if self.phone(window) => self.render_phone_list(window, cx),
             View::Folder => self.render_folder_back(window, cx),
             View::Trash => self.render_trash(cx),
             View::Settings => self.settings.clone().into_any_element(),
@@ -3431,7 +3431,7 @@ impl Workspace {
         // surface beside it; a faint shade along the plane's left edge parts
         // the two (no gutter, radius or border).
         // A document sits on its theme's page colour; a phone's folder page on the grouped ground, under the status bar too.
-        let page = if (self.view == View::Folder && self.phone_pages(window, cx)) || (matches!(self.view, View::Settings | View::Trash) && self.phone(window)) { crate::design::mobile::tone::grouped() } else { self.page_color() };
+        let page = if (self.view == View::Folder && self.phone(window)) || (matches!(self.view, View::Settings | View::Trash) && self.phone(window)) { crate::design::mobile::tone::grouped() } else { self.page_color() };
         // Under the keyboard, whose top corners are round: the note's colour, not the window's.
         let under_keyboard = (keyboard > 0.).then(|| div().absolute().bottom_0().right_0().left(px(self.sidebar_room(window))).h(px(keyboard)).bg(page));
         // A phone's keyboard has no key to put it away: as in iOS's own apps,
@@ -3479,7 +3479,7 @@ impl Workspace {
                 .on_drop(cx.listener(|w, paths: &ExternalPaths, window, cx| w.file_drop_paths(paths.paths().to_vec(), window, cx)))
         });
         // A phone's pages run under the status bar, their glass bar over it (`mobile::page`; a document its own).
-        let note_top = if phone && (self.view == View::Doc || self.view == View::Folder && self.phone_pages(window, cx) || matches!(self.view, View::Settings | View::Trash)) { 0. } else { inset_top };
+        let note_top = if phone && (self.view == View::Doc || self.view == View::Folder && self.phone(window) || matches!(self.view, View::Settings | View::Trash)) { 0. } else { inset_top };
         let note = crate::app::regions::part(div().id("note"), &self.parts.page, &self.focus)
             // a note from 三栏's column let go over the pages (`three_pane::drop_notes`)
             .on_drop(cx.listener(|w, d: &session::three_pane::NoteDrag, window, cx| w.drop_notes(d, window, cx))).relative().flex_1().min_w_0().h_full().pt(px(note_top)).when(inset_note_l > 0., |d| d.pl(px(inset_note_l))).when(inset_note_r > 0., |d| d.pr(px(inset_note_r))).flex().bg(page)

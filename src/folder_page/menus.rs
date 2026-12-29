@@ -270,6 +270,13 @@ impl FolderPage {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn view_menu(&self, folder: Option<&str>, current: PageView, phone: bool, masonry: Vec<AnyElement>, tidy: bool, entries: &[Entry], set: SubSet, sheet: Option<String>, to: &OnSort) -> Popover {
         let f = folder.unwrap_or_default().to_string();
+        // a phone's menu covers the page it changes: a pick shuts it, as the system's own menus do
+        // (文件夹优先 under 手动排序 is no pick)
+        let to = &if phone { let (to, inert) = (to.clone(), self.manual()); Rc::new(move |a: SortAct, window: &mut Window, cx: &mut App| {
+            let stays = matches!(a, SortAct::CloseView) || inert && matches!(a, SortAct::FoldersFirst);
+            to(a, window, cx);
+            if !stays { to(SortAct::CloseView, window, cx); }
+        }) as OnSort } else { to.clone() };
         // a view picked shows behind the open menu, which keeps it (a radio row) and turns to its options
         let view = |id: &'static str, label: &'static str, v: PageView| {
             MenuItem::new(id).icon(v.icon()).label(label).checked(current == v).on_click(ask(to, SortAct::View(f.clone(), v)))

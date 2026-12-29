@@ -19,7 +19,8 @@ use std::time::Duration;
 use web_time::Instant;
 use crate::platform::{Haptic, haptic, system, text};
 use crate::store::Entry;
-use crate::design::{color, mobile::GROUP_R};
+use crate::design::{Pointer, color, mobile::{self, GROUP_R}};
+use crate::folder_page::header::{HeaderAct, OnHeader};
 use crate::l10n::{display_title, tr};
 use crate::theme::Theme;
 use crate::ui::{icon, list_line, ui_text};
@@ -374,23 +375,26 @@ impl Phone {
     /// count, a page's date) at its right end, small and faint, before a folder's › (#643; the
     /// group's 「列表辅助信息影响阅读」). `x`: pulled over `strip`; `over`: a carried card is over
     /// it; `aim`: what a carried card aims at; `tap`: its tap (an open row's closes it).
+    /// `check`: its box in 批量管理, before its icon; the › goes, a tap opens nothing then.
     /// `ends`: the group's first and last row, whose fill rounds with the group's corners (GPUI
     /// doesn't clip children to them).
-    pub(crate) fn row(&self, e: &Entry, aux: String, ends: (bool, bool), over: bool, aim: AnyElement, strip: Option<Div>, tap: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
+    pub(crate) fn row(&self, e: &Entry, aux: String, ends: (bool, bool), over: bool, check: Option<crate::design::Checkbox>, aim: AnyElement, strip: Option<Div>, tap: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
         let folder = e.meta.folder.is_some() && e.note.is_none();
         let x = self.swiped(&e.id, false);
+        let opens = folder && check.is_none();
         // Pulled, the row gives up its right end to the actions, its date or count moving left with it.
         let face = div().id(SharedString::from(format!("phone-row-{}", e.id))).relative().mr(px(x)).h(px(row_h())).pl(px(ROW_PAD_X)).flex().items_center()
             .bg(if over { Theme::sidebar_drop() } else { Theme::bg_body() }).active(|s| s.bg(Theme::fill_hover()))
             .when(ends.0, |d| d.rounded_tl(px(GROUP_R))).when(ends.1, |d| d.rounded_bl(px(GROUP_R)))
             // pulled, its right end meets the actions, which have the corners there
             .when(ends.0 && x <= 0., |d| d.rounded_tr(px(GROUP_R))).when(ends.1 && x <= 0., |d| d.rounded_br(px(GROUP_R)))
+            .children(check.map(|c| c.size(px(20.)).mr(px(12.))))
             .child(crate::folder_page::entry_icon(e))
             .child(div().flex_1().min_w_0().h_full().pr(px(ROW_PAD_X)).flex().items_center().when(!ends.1, |d| d.border_b_1().border_color(list_line()))
                 .child(div().flex_1().min_w_0().text_size(px(text(17.))).line_height(px(text(22.))).text_color(Theme::text()).truncate().child(ui_text(display_title(&e.title))))
                 .when(e.meta.pinned, |d| d.child(icon("pin-filled", 14., Theme::pinned()).ml(px(8.)).flex_none()))
                 .child(div().ml(px(8.)).flex_none().text_size(px(text(13.))).line_height(px(text(18.))).text_color(Theme::text_placeholder()).child(aux))
-                .when(folder, |d| d.child(icon("chevron-right", 16., color::muted_foreground()).ml(px(6.)).flex_none())))
+                .when(opens, |d| d.child(icon("chevron-right", 16., color::muted_foreground()).ml(px(6.)).flex_none())))
             .on_click(tap);
         div().relative().h(px(row_h())).flex_none().overflow_hidden()
             .child(record(&self.rows, &e.id))
@@ -465,6 +469,39 @@ pub(crate) fn bar(lead: AnyElement, title: String, shown: f32, trail: Vec<AnyEle
         .child(lead).child(div().flex_1()).children(trail)
         // The hairline under the bar once the list runs beneath it.
         .child(div().absolute().left_0().right_0().bottom_0().h(px(0.5)).bg(list_line()).opacity(shown))
+}
+
+/// 批量管理's top bar: 全选 (over `ids`, what the page lists) at the left, the count, `n` checked and
+/// `all` when every one is, 完成 at the right.
+pub(crate) fn batch_bar(n: usize, all: bool, ids: Vec<String>, to: &OnHeader) -> mobile::TopBar {
+    use crate::sidebar::{Check, checkbox};
+    let (pick, done) = (to.clone(), to.clone());
+    let every = mobile::GlassGroup::new("page-batch-all").px(px(14.)).gap(px(8.)).cursor_control().active(|s| s.bg(mobile::tone::pressed()))
+        .child(checkbox(if all { Check::On } else if n > 0 { Check::Partial } else { Check::Off }, false).size(px(20.)))
+        .child(div().text_size(px(16.)).text_color(mobile::tone::title()).child(crate::l10n::text("全选")))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, window, cx| { haptic(Haptic::Selection); pick(HeaderAct::Check(if all { vec![] } else { ids.clone() }), window, cx) });
+    mobile::TopBar::new(crate::localized_format!("已选 {n} 项", "Selected: {n}")).lead(every)
+        .trail(mobile::GlassButton::new("page-batch-exit", "check").primary(true).on_click(move |_, window, cx| { haptic(Haptic::Light); done(HeaderAct::Done, window, cx) }))
+}
+
+/// 批量管理's actions on the `n` checked, one capsule in the dock where the search was: a glyph over
+/// its name each, faint and still with nothing checked.
+pub(crate) fn batch_actions(n: usize, to: &OnHeader) -> impl IntoElement {
+    let act = |id: &'static str, glyph: &'static str, name: &'static str, ink: Hsla, a: HeaderAct| {
+        let to = to.clone();
+        div().id(id).flex_1().h_full().rounded_full().flex().flex_col().items_center().justify_center().gap(px(1.))
+            .child(icon(glyph, 20., ink).flex_none())
+            .child(div().text_size(px(11.)).line_height(px(14.)).text_color(ink).whitespace_nowrap().child(name))
+            .when(n == 0, |d| d.opacity(0.4))
+            .when(n > 0, |d| d.cursor_control().active(|s| s.bg(mobile::tone::pressed())).on_click(move |_, window, cx| { haptic(Haptic::Light); to(a.clone(), window, cx) }))
+    };
+    let ink = mobile::tone::title();
+    // the dock's own touches: none reach the rows under it
+    mobile::GlassGroup::new("phone-batch").flex_1().h(px(mobile::DOCK_H)).occlude()
+        .child(act("page-batch-copy", "copy", crate::l10n::text("创建副本"), ink, HeaderAct::Copy))
+        .child(act("page-batch-move", "folder-input", crate::l10n::text("移动到"), ink, HeaderAct::Move))
+        .child(act("page-batch-delete", "bin", crate::l10n::text("删除"), mobile::tone::danger(), HeaderAct::Delete))
 }
 
 /// The column's top: the search field (`search`: its tap), then the large title.
