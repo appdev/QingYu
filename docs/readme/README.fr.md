@@ -14,7 +14,7 @@
   <a href="https://github.com/appdev/QingYu/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/appdev/QingYu/ci.yml?branch=main&event=push&label=CI" alt="État de la CI"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS, Windows et Linux">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-dea584?logo=rust" alt="Faite avec Rust et GPUI">
-  <a href="../../LICENSE"><img src="https://img.shields.io/github/license/s1dashu/quiet-md?color=green" alt="Licence MIT"></a>
+  <a href="../../LICENSE"><img src="https://img.shields.io/github/license/appdev/QingYu?color=green" alt="Licence MIT"></a>
   <img src="https://img.shields.io/badge/status-beta-orange" alt="Beta">
 </p>
 
@@ -39,7 +39,7 @@
 </p>
 
 > [!NOTE]
-> QingYu est en **bêta** et évolue vite. Si vous rencontrez un bug ou avez une idée, [ouvrez une issue](https://github.com/s1dashu/quiet-md/issues). Pour l’instant, nous préférons les issues aux pull requests : nous avons peu de temps pour relire les PR.
+> QingYu est en **bêta** et évolue vite. Si vous rencontrez un bug ou avez une idée, [ouvrez une issue](https://github.com/appdev/QingYu/issues). Pour l’instant, nous préférons les issues aux pull requests : nous avons peu de temps pour relire les PR.
 
 ## Pourquoi QingYu
 
@@ -156,45 +156,6 @@ Un écran 120 Hz laisse 8,3 ms par image. Même à P95 sur un document d'un mill
 
 Merci à toutes les personnes qui ont contribué à construire QingYu. Les issues sont bienvenues ; pour l’instant, nous les préférons aux pull requests. Compilation, tests et conventions de code sont dans [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
-[![Contributeurs](https://raw.githubusercontent.com/s1dashu/quiet-md/contributors-assets/docs/images/contributors.svg?v=1)](https://github.com/s1dashu/quiet-md/graphs/contributors)
-
-## Communauté
-
-Si vous utilisez WeChat, scannez le code ci-dessous pour rejoindre notre groupe d’utilisateurs. Un serveur Discord arrive bientôt.
-
-<img src="../../docs/images/wechat-group.webp" alt="Groupe d’utilisateurs WeChat" width="200">
-
-## Dernières mises à jour
-
-- **0.2.4** (9 déc) : onglets et volets côte à côte, commentaires, correcteur orthographique, une ligne d'informations sur le document, propriétés Markdown et une vue en mosaïque pour les images ; une première synchronisation plusieurs fois plus rapide, connexion par code reçu par e-mail ou avec Apple, et de nombreuses corrections de synchronisation.
-  - **Onglets et volets** : ⌘T ouvre un onglet, ⌘W le ferme, ⇧⌘T en rouvre un ; glissez un onglet ou une page de la barre latérale au bord d'un volet pour le partager côte à côte ou en hauteur ; ⌘-clic ou clic du milieu ouvre un onglet en arrière-plan. Le + de l'en-tête ouvre le menu Nouveau, et le mode Machine à écrire passe à ⌃⌘T.
-  - **Commentaires** : sur du texte, un bloc ou toute la page (⌘⌥M), dans une colonne à côté du texte ; répondez, réagissez, mentionnez avec @ et résolvez ; les Commentaires d'un dossier les rassemblent tous. Les fichiers Markdown restent tels quels, et les commentaires se synchronisent.
-  - **Synchronisation** : 1 000 notes montent en 20 s environ au lieu de 70 et descendent en 10 environ ; connexion par code reçu par e-mail ou avec Apple ; Gérer le stockage libère de l'espace dans le cloud ; fonctionne derrière les proxys PAC et SOCKS (Réglages › Réseau et confidentialité › Proxy) ; les images et PDF où qu'ils soient dans un dossier, les dossiers vides et les dossiers principaux renommés se synchronisent.
-  - **Écriture** : vérification de l'orthographe et de la grammaire par le correcteur du système ; une ligne sous le titre indique la création et la dernière modification ; le front matter en panneau de propriétés ; liens de référence Markdown (#598).
-  - **Dossiers et tableaux** : une vue en mosaïque pour les dossiers d'images ; désactivez le retour à la ligne par colonne de tableau ou champ de table de données ; les cellules copiées depuis WPS ou Excel se collent en tableau ; les bases de données SiYuan s'importent en tables de données.
-  - **Et aussi** : ajouter un projet de code ne demande plus de confirmation ; un bouton de mise à jour vert dans l'en-tête ; Copier le chemin dans le menu du document ; corrections pour les pièces jointes sous Windows (#596) et les titres de droite à gauche (#597).
-  - **Android (bêta)** : pour la première fois, un APK arm64 signé à télécharger depuis la page de la version ; il se synchronise avec le même compte.
-- **0.2.3** (5 déc) : corrige la connexion avec Google pour la synchronisation sur le bureau, qui échouait en 0.2.2.
-- **0.2.2** (5 déc) : synchronisation entre appareils (bêta), mode Vim, recherche par pinyin, texte justifié et retrait de première ligne, un tri propre à chaque dossier, contrôle complet au clavier, et le retour des diagrammes Mermaid ; presque aucun CPU au repos ; les fichiers Markdown et les coffres Obsidian sont conservés bien plus fidèlement.
-- **0.2.1** (1 déc) : l'app s'appelle désormais Quiet, les grandes bibliothèques consomment beaucoup moins de mémoire et sont plus fluides, et de nombreux problèmes signalés après la 0.2.0 sont corrigés.
-- **0.2.0** (28 nov) : les dossiers deviennent le niveau supérieur, sans page d'accueil séparée ; un seul système de design inspiré de shadcn/ui ; les bases de données pour tous ; les modes d'écriture Concentration, Machine à écrire et Focus sur le paragraphe ; la ligne de commande `quiet` pour les agents IA ; un mode sombre plus lisible ; les bibliothèques passent au FORMAT 6.
-- **0.1.14** (22 nov) : rechercher-remplacer avec des expressions régulières ; les `[[liens wiki]]` d'Obsidian ouvrent leur note ; interfaces en turc et en arabe de droite à gauche ; choix des polices de l'interface et des documents ; nettoyage des images et fichiers inutilisés ; recherche et suppression groupée plus rapides dans les grandes bibliothèques.
-- **0.1.13** (17 nov) : tableaux blancs portés depuis Excalidraw, dans une note ou en fichier `.excalidraw` ; historique des versions pour chaque note ; interfaces en français et en arabe ; Copier en Markdown ; les images collées depuis le web sont enregistrées dans la bibliothèque.
-- **0.1.12** (14 nov) : glissez des fichiers depuis le Finder directement dans les dossiers de la barre latérale ; cartes de l'accueil aux coins continus ; Ouvrir dans le Finder ; une largeur minimale de fenêtre qui garde de la place pour la note.
-- **0.1.11** (13 nov) : la bibliothèque devient de vrais dossiers avec des fichiers nommés d'après leur titre, migrée automatiquement avec une sauvegarde ; un nouveau premier lancement avec import depuis Obsidian ; interfaces en japonais, espagnol et coréen ; équations en bloc dans le Markdown ; lancement plus rapide et moins de mémoire.
-- **0.1.10** (10 nov) : choix d'un type de document dans le menu Nouveau ; les tableaux larges défilent horizontalement ; le Markdown conserve l'alignement des colonnes.
-- **0.1.9** (8 nov) : corrections pour Cmd+Q sur macOS, les boutons de fenêtre sous Windows et les sélections masquées par les surlignages.
-- **0.1.8** (9 nov) : édition sur place des fichiers Markdown locaux ; dossiers imbriqués avec glisser-déposer et annulation ; moins de mémoire pour les images ; une AppImage Linux expérimentale.
-- **0.1.7** (6 nov) : enregistrement multi-fenêtres et récupération de conflits plus sûrs ; les exports Markdown conservent les pièces jointes en ligne.
-- **0.1.6** (6 nov) : frappe et changement de fenêtre plus fluides, tableaux plus larges, ⌥ Space pour la note rapide sur macOS ; collage d'images, export PDF et impression sous Windows.
-- **0.1.5** (5 nov) : l'app devient Quiet.md ; gestion de plusieurs documents à la fois ; la Corbeille se vide en une étape.
-- **0.1.4** (5 nov) : mises à jour depuis l'app, vérifiées par signature ; mode sombre pour chaque thème.
-- **0.1.3** (4 nov) : texte de la barre latérale lisible quand macOS est en mode sombre.
-- **0.1.2** (4 nov) : les menus et raccourcis standard de macOS ; l'icône du Dock rouvre une fenêtre.
-- **0.1.1** (3 nov) : première version Windows x64.
-
-Les notes complètes de chaque version sont sur [Releases](https://github.com/appdev/QingYu/releases).
-
 ## Licence
 
 Le code est sous licence [MIT](../../LICENSE). Le code, les polices et les ressources tiers sont listés dans [THIRD_PARTY.md](../../THIRD_PARTY.md).
@@ -203,12 +164,3 @@ Les éléments suivants ne sont pas couverts par la licence MIT et doivent être
 
 - Les icônes Nucleo de `assets/icons/` (82) et de `assets/editor-icons/` (24) sont sous une licence Nucleo commerciale. Ne les extrayez pas et ne les redistribuez pas seules.
 - Le nom « Quiet » et l'icône de l'app.
-
-## Star History
-
-<a href="https://www.star-history.com/#s1dashu/quiet-md&type=date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=s1dashu/quiet-md&type=date&theme=dark" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=s1dashu/quiet-md&type=date" />
-  </picture>
-</a>

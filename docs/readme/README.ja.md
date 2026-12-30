@@ -14,7 +14,7 @@
   <a href="https://github.com/appdev/QingYu/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/appdev/QingYu/ci.yml?branch=main&event=push&label=CI" alt="CI のステータス"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS、Windows、Linux">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-dea584?logo=rust" alt="Rust と GPUI で構築">
-  <a href="../../LICENSE"><img src="https://img.shields.io/github/license/s1dashu/quiet-md?color=green" alt="MIT ライセンス"></a>
+  <a href="../../LICENSE"><img src="https://img.shields.io/github/license/appdev/QingYu?color=green" alt="MIT ライセンス"></a>
   <img src="https://img.shields.io/badge/status-beta-orange" alt="ベータ版">
 </p>
 
@@ -39,7 +39,7 @@
 </p>
 
 > [!NOTE]
-> QingYu は**ベータ版**で、急速に変化しています。バグを見つけたり、アイデアがあったりしたら、[issue を作成](https://github.com/s1dashu/quiet-md/issues)してください。現在、PR のレビューに割ける時間が限られているため、プルリクエストよりも issue をおすすめします。
+> QingYu は**ベータ版**で、急速に変化しています。バグを見つけたり、アイデアがあったりしたら、[issue を作成](https://github.com/appdev/QingYu/issues)してください。現在、PR のレビューに割ける時間が限られているため、プルリクエストよりも issue をおすすめします。
 
 ## QingYu を選ぶ理由
 
@@ -128,7 +128,7 @@
 - **Windows**: インストーラーを実行します。デフォルトでは現在のユーザーだけにインストールされ、アンインストールしてもノートが削除されることはありません。初回の起動時に SmartScreen が表示された場合は、**詳細情報 → 実行** をクリックしてください。
 - **Linux**（試験的）: `chmod +x QingYu-*.AppImage` を実行してから起動します。FUSE がない場合は `--appimage-extract-and-run` を付けてください。AppImage 0.1.10 以降はアプリ内更新に対応します。以前の Linux 版からは一度手動でインストールしてください。現在の対話的なテストは Wayland 上の Omarchy のみです。詳しくは [Linux の説明](../../CONTRIBUTING.md#linux-experimental)を参照してください。
 
-[quiet.md](https://qynotes.com/en/) からもダウンロードできます。すべてのリリースとその SHA-256 チェックサムは [GitHub Releases](https://github.com/appdev/QingYu/releases) にあります。
+[qynotes.com](https://qynotes.com/en/) からもダウンロードできます。すべてのリリースとその SHA-256 チェックサムは [GitHub Releases](https://github.com/appdev/QingYu/releases) にあります。
 
 初回起動では、書類フォルダの **Quiet Notes** フォルダ（以前のバージョンが作った `Quiet.md` フォルダがあればそれ）がそのまま開き、**Getting started** ガイドが入っています。主な機能を 10 分で紹介するツアーです。既存のノートが上書きされることはありません。ほかのフォルダの追加や他のアプリからの読み込みは、いつでも「ファイル」メニューからできます。
 
@@ -156,45 +156,6 @@
 
 QingYu の開発に協力してくださったすべての方に感謝します。issue を歓迎します。現在はプルリクエストよりも issue をおすすめしています。ビルド、テスト、コードの規約については [CONTRIBUTING.md](../../CONTRIBUTING.md) をご覧ください。
 
-[![コントリビューター](https://raw.githubusercontent.com/s1dashu/quiet-md/contributors-assets/docs/images/contributors.svg?v=1)](https://github.com/s1dashu/quiet-md/graphs/contributors)
-
-## コミュニティ
-
-WeChat をお使いの方は、下の QR コードからユーザーグループに参加できます。Discord サーバーも近日公開予定です。
-
-<img src="../../docs/images/wechat-group.webp" alt="WeChat ユーザーグループ" width="200">
-
-## 最近の更新
-
-- **0.2.4**（12 月 9 日）: タブと分割表示、コメント、スペルチェック、ドキュメント情報の行、Markdown のプロパティ、画像のマソンリー表示。初回の同期が数倍速くなり、メールのコードや Apple でサインインでき、同期の不具合を多数修正。
-  - **タブと分割表示**: ⌘T で新しいタブ、⌘W で閉じる、⇧⌘T で開き直す。タブやサイドバーのページをペインの端にドラッグすると左右・上下に分割。⌘ クリックや中クリックで背面のタブに開く。ヘッダーの + は新規メニューを開き、タイプライターモードは ⌃⌘T に。
-  - **コメント**: テキスト、ブロック、ページ全体に（⌘⌥M）。本文の右の列に並び、返信、リアクション、@ メンション、解決ができる。フォルダーの「コメント」で一覧。Markdown ファイルはそのまま、コメントも同期。
-  - **同期**: 1,000 件のノートの初回アップロードが約 70 秒から約 20 秒に、ダウンロードは約 10 秒。メールのコードや Apple でサインイン。「ストレージを管理」でクラウドの容量を解放。PAC や SOCKS のプロキシ越しでもサインイン（設定 › ネットワークとプライバシー › プロキシ）。フォルダー内のどこにある画像や PDF も、空のフォルダーも、名前を変えたトップレベルのフォルダーも同期。
-  - **書く**: システムのスペル・文法チェック。タイトルの下に作成日時と更新日時。front matter をプロパティパネルで編集。Markdown の参照リンク（#598）。
-  - **フォルダーと表**: 画像フォルダーのマソンリー表示。表の列やデータテーブルのフィールドごとに折り返しをオフ。WPS や Excel からコピーしたセルは表として貼り付け。思源ノートのデータベースをデータテーブルとして取り込み。
-  - **その他**: コードのプロジェクトを追加するときに確認しなくなった。ヘッダーに緑の更新ボタン。ドキュメントメニューに「パスをコピー」。Windows で表の添付ファイルが開けない問題（#596）と右から左へのタイトルの語順（#597）を修正。
-  - **Android（ベータ）**: 署名済みの arm64 APK を初めて公開。リリースページからダウンロードでき、同じアカウントで同期します。
-- **0.2.3**（12 月 5 日）: デスクトップ版で Google アカウントによる同期のサインインができなかった問題（0.2.2）を修正。
-- **0.2.2**（12 月 5 日）: デバイス間の同期（ベータ）、Vim モード、ピンイン検索、両端揃えと字下げ、フォルダーごとの並べ替え、キーボードだけでの操作、Mermaid 図の復活。アイドル時の CPU 使用はほぼゼロに。Markdown ファイルと Obsidian 保管庫をずっと忠実に保つようになりました。
-- **0.2.1**（12 月 1 日）: アプリの名前が Quiet に。大きなライブラリでのメモリー使用量が大きく減って動作も滑らかになり、0.2.0 以降に寄せられた問題も多数修正しました。
-- **0.2.0**（11 月 28 日）: フォルダーが最上位になり独立したホームを廃止、shadcn/ui に倣ったひとつのデザインシステム、誰でも使えるデータベース、集中・タイプライター・段落フォーカスの 3 つの執筆モード、AI エージェントが使える `quiet` コマンドライン、見やすくなったダークモード、ライブラリの FORMAT 6 へのアップグレード。
-- **0.1.14**（11 月 22 日）: 正規表現による検索と置換、Obsidian の `[[ウィキリンク]]` からノートを開く、トルコ語と右から左に表示するアラビア語のインターフェース、インターフェースと書類のフォントの選択、使われていない画像とファイルの整理、大きなライブラリでの検索とまとめて削除の高速化。
-- **0.1.13**（11 月 17 日）: ボード（Excalidraw から移植したホワイトボード）をノートの中でも `.excalidraw` ファイルとしても。すべてのノートにバージョン履歴、フランス語とアラビア語のインターフェース、Markdown としてコピー、Web から貼り付けた画像はライブラリに保存。
-- **0.1.12**（11 月 14 日）: Finder からサイドバーのフォルダーへ直接ドラッグ、ホームのカードを連続曲線の角に、「Finder で開く」、ノートの領域を確保するウインドウの最小幅。
-- **0.1.11**（11 月 13 日）: ライブラリがタイトル名のファイルを持つ本物のフォルダーに（バックアップを取って自動移行）、Obsidian からの読み込みを備えた新しい初回起動、日本語・スペイン語・韓国語のインターフェース、Markdown のディスプレイ数式、より速い起動と少ないメモリー使用量。
-- **0.1.10**（11 月 10 日）: 「新規」メニューで書類の種類を選択、幅の広い表の横スクロール、Markdown の列揃えの保持。
-- **0.1.9**（11 月 8 日）: macOS の Cmd+Q、Windows のウインドウボタン、ハイライトで選択範囲が見えない問題を修正。
-- **0.1.8**（11 月 9 日）: ローカル Markdown ファイルをその場で編集、ドラッグと取り消しに対応した階層フォルダー、画像のメモリー削減、実験的な Linux AppImage。
-- **0.1.7**（11 月 6 日）: より安全な複数ウインドウでの保存と競合からの復元、Markdown エクスポートでのインライン添付ファイルの保持。
-- **0.1.6**（11 月 6 日）: より滑らかな入力とウインドウ切り替え、より広い表、macOS では ⌥ Space でクイックノート、Windows で画像の貼り付け・PDF エクスポート・印刷。
-- **0.1.5**（11 月 5 日）: 名前を Quiet.md に変更、複数の書類をまとめて管理、ゴミ箱をワンステップで空に。
-- **0.1.4**（11 月 5 日）: 署名で検証されるアプリ内アップデート、すべてのテーマにダークモード。
-- **0.1.3**（11 月 4 日）: macOS のダークモードでもサイドバーの文字が読みやすく。
-- **0.1.2**（11 月 4 日）: macOS 標準のメニューとショートカット、Dock アイコンでウインドウを再び開く。
-- **0.1.1**（11 月 3 日）: 初の Windows x64 リリース。
-
-各バージョンの詳しいリリースノートは [Releases](https://github.com/appdev/QingYu/releases) にあります。
-
 ## ライセンス
 
 コードは [MIT](../../LICENSE) のもとでライセンスされています。サードパーティーのコード、フォント、アセットは [THIRD_PARTY.md](../../THIRD_PARTY.md) に記載しています。
@@ -203,12 +164,3 @@ WeChat をお使いの方は、下の QR コードからユーザーグループ
 
 - `assets/icons/` の 82 個と `assets/editor-icons/` の 24 個の Nucleo アイコンは、Nucleo の商用ライセンスのもとにあります。単独で取り出したり再配布したりしないでください。
 - 「Quiet」という名前と、アプリのアイコン。
-
-## Star History
-
-<a href="https://www.star-history.com/#s1dashu/quiet-md&type=date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=s1dashu/quiet-md&type=date&theme=dark" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=s1dashu/quiet-md&type=date" />
-  </picture>
-</a>

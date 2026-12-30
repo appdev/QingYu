@@ -14,7 +14,7 @@
   <a href="https://github.com/appdev/QingYu/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/appdev/QingYu/ci.yml?branch=main&event=push&label=CI" alt="CI 狀態"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS、Windows 與 Linux">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-dea584?logo=rust" alt="以 Rust 與 GPUI 打造">
-  <a href="../../LICENSE"><img src="https://img.shields.io/github/license/s1dashu/quiet-md?color=green" alt="MIT 授權條款"></a>
+  <a href="../../LICENSE"><img src="https://img.shields.io/github/license/appdev/QingYu?color=green" alt="MIT 授權條款"></a>
   <img src="https://img.shields.io/badge/status-beta-orange" alt="Beta 測試版">
 </p>
 
@@ -39,7 +39,7 @@
 </p>
 
 > [!NOTE]
-> 輕羽目前處於 **beta 測試階段**，版本迭代相當迅速。如果你遇到臭蟲或有任何想法，歡迎[回報 Issue](https://github.com/s1dashu/quiet-md/issues)。目前更建議回報 Issue 而非送出 Pull Request：我們審核 PR 的人力有限。
+> 輕羽目前處於 **beta 測試階段**，版本迭代相當迅速。如果你遇到臭蟲或有任何想法，歡迎[回報 Issue](https://github.com/appdev/QingYu/issues)。目前更建議回報 Issue 而非送出 Pull Request：我們審核 PR 的人力有限。
 
 ## 為什麼選擇輕羽
 
@@ -156,45 +156,6 @@
 
 感謝每一位協助打造輕羽的貢獻者。歡迎回報 Issue，目前更建議 Issue 而非 Pull Request。建置流程、測試方式與程式碼規範請參閱 [CONTRIBUTING.md](../../CONTRIBUTING.md)。
 
-[![Contributors](https://raw.githubusercontent.com/s1dashu/quiet-md/contributors-assets/docs/images/contributors.svg?v=1)](https://github.com/s1dashu/quiet-md/graphs/contributors)
-
-## 交流群
-
-微信使用者可以掃描下方 QR Code，加入 Quiet 使用者群組。Discord 社群也即將推出。
-
-<img src="../../docs/images/wechat-group.webp" alt="微信使用者群組" width="200">
-
-## 近期更新
-
-- **0.2.4**（12 月 9 日）：多分頁與分割窗格、評論、拼字檢查、文件資訊列、Markdown 屬性、圖片瀑布流；同步首次上傳和下載快了好幾倍，可以用電子郵件驗證碼或 Apple 登入，修好一批同步問題。
-  - **多分頁與分割窗格**：⌘T 新分頁，⌘W 關閉，⇧⌘T 重新開啟；把分頁或側欄裡的頁面拖到窗格邊上就左右或上下分割；⌘ 點按或中鍵點按在背景分頁開啟。頂欄「+」開啟新增選單，打字機模式改為 ⌃⌘T。
-  - **評論**：可以評論文字、區塊或整篇文件（⌘⌥M），評論在內文右側一欄；能回覆、表情回應、@ 提及、標記解決；資料夾的「查看評論」列出全部。Markdown 原文不改，評論跟著同步。
-  - **同步**：1000 篇筆記首次上傳從約 70 秒降到約 20 秒，下載約 10 秒；可以用電子郵件驗證碼或 Apple 登入；「管理空間」釋放雲端空間；PAC、SOCKS 代理後也能登入（設定 › 網路與隱私 › 網路代理）；資料夾裡任何位置的圖片和 PDF、空資料夾、改名的頂層資料夾都會同步。
-  - **寫作**：用系統的拼字和文法檢查；標題下顯示建立和修改時間；front matter 顯示成屬性面板；Markdown 參照式連結（#598）。
-  - **資料夾和表格**：圖片資料夾的瀑布流檢視；表格按欄、資料表按欄位關掉自動換行；從 WPS、Excel 複製的儲存格貼上成表格；思源資料庫匯入成資料表。
-  - **其他**：加入程式專案不再跳出確認；頂欄綠色更新按鈕；文件選單「拷貝路徑」；修正 Windows 表格附件開啟（#596）和由右至左標題的詞序（#597）。
-  - **Android 測試版**：首次提供已簽署的 arm64 安裝檔，在發布頁下載，與同一帳號雲端同步。
-- **0.2.3**（12 月 5 日）：修正桌面版無法用 Google 登入同步的問題（0.2.2 中登入會失敗）。
-- **0.2.2**（12 月 5 日）：多端同步（測試版）、Vim 模式、拼音搜尋、左右對齊與首行縮排、資料夾各自的排序、全鍵盤操作，Mermaid 圖表回歸；閒置時幾乎不佔 CPU；Markdown 與 Obsidian 庫的相容性大幅提升。
-- **0.2.1**（12 月 1 日）：應用程式改名為 Quiet，大型文件庫更省記憶體、更流暢，並修正了 0.2.0 之後大家回報的問題。
-- **0.2.0**（11 月 28 日）：資料夾成為最上層，不再有獨立的首頁；介面改用參照 shadcn/ui 的統一設計系統；資料庫正式開放；新增專注、打字機和段落聚焦三種寫作模式；能讓 AI Agent 使用的命令列工具 `quiet`；更清晰的深色模式；文件庫升級到 FORMAT 6。
-- **0.1.14**（11 月 22 日）：尋找與取代支援規則運算式；Obsidian 的 `[[雙向連結]]` 可以點擊跳轉；新增土耳其文介面，阿拉伯文由右至左排版；可以選擇介面與文件字型，清理沒有用到的圖片和檔案；大型文件庫的搜尋與批次刪除更快。
-- **0.1.13**（11 月 17 日）：新增白板，移植自 Excalidraw，可以插在筆記裡或直接開啟 `.excalidraw` 檔案；每篇筆記都有版本紀錄；新增法文與阿拉伯文介面；複製為 Markdown；從網頁貼上的圖片會存進文件庫。
-- **0.1.12**（11 月 14 日）：檔案可以從 Finder 直接拖進側邊欄的資料夾；首頁卡片改為連續圓角；新增「在 Finder 中開啟」；視窗最小寬度為筆記區保留足夠空間。
-- **0.1.11**（11 月 13 日）：文件庫改為真實資料夾，檔案以標題命名，舊文件庫自動遷移並保留備份；全新的首次啟動，可從 Obsidian 匯入；新增日文、西班牙文與韓文介面；Markdown 支援區塊數學公式；啟動更快、記憶體更省。
-- **0.1.10**（11 月 10 日）：「新增」選單可選擇文件類型；寬表格可水平捲動；Markdown 表格保留欄位對齊。
-- **0.1.9**（11 月 8 日）：修正 macOS 上的 Cmd+Q、Windows 視窗按鈕，以及選取範圍被螢光筆底色遮蓋的問題。
-- **0.1.8**（11 月 9 日）：原位編輯本機 Markdown 檔案；多層資料夾，支援拖曳與復原；圖片更省記憶體；實驗性 Linux AppImage。
-- **0.1.7**（11 月 6 日）：強化多視窗儲存與衝突復原；匯出 Markdown 時保留行內附件。
-- **0.1.6**（11 月 6 日）：打字與切換視窗更順暢，表格更寬，macOS 快速筆記改用 ⌥ Space；Windows 支援貼上圖片、匯出 PDF 與列印。
-- **0.1.5**（11 月 5 日）：更名為 Quiet.md；一次管理多份文件；一鍵清空垃圾桶。
-- **0.1.4**（11 月 5 日）：應用程式內更新，並驗證簽章；所有主題都有深色模式。
-- **0.1.3**（11 月 4 日）：macOS 深色模式下側邊欄文字清晰可讀。
-- **0.1.2**（11 月 4 日）：補齊標準 macOS 選單與快速鍵；點選 Dock 圖示可重新開啟視窗。
-- **0.1.1**（11 月 3 日）：首個 Windows x64 發行版。
-
-各版本完整更新紀錄請見 [Releases](https://github.com/appdev/QingYu/releases)。
-
 ## 授權條款
 
 程式碼以 [MIT](../../LICENSE) 授權條款釋出，第三方程式碼、字型與素材清單詳列於 [THIRD_PARTY.md](../../THIRD_PARTY.md)。
@@ -203,12 +164,3 @@
 
 - `assets/icons/` 目錄下的 82 個和 `assets/editor-icons/` 目錄下的 24 個 Nucleo 圖示受商業 Nucleo 授權保護，請勿單獨抽離或重新散佈。
 - 「Quiet」名稱與應用程式圖示。
-
-## Star History
-
-<a href="https://www.star-history.com/#s1dashu/quiet-md&type=date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=s1dashu/quiet-md&type=date&theme=dark" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=s1dashu/quiet-md&type=date" />
-  </picture>
-</a>

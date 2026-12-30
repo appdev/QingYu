@@ -14,7 +14,7 @@
   <a href="https://github.com/appdev/QingYu/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/appdev/QingYu/ci.yml?branch=main&event=push&label=CI" alt="CI status"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS, Windows and Linux">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-dea584?logo=rust" alt="Built with Rust and GPUI">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/s1dashu/quiet-md?color=green" alt="MIT license"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/appdev/QingYu?color=green" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/status-beta-orange" alt="Beta">
 </p>
 
@@ -40,7 +40,7 @@
 </p>
 
 > [!NOTE]
-> QingYu is in **beta** and changing quickly. If you hit a bug or have an idea, please [open an issue](https://github.com/s1dashu/quiet-md/issues). For now we prefer issues over pull requests: our bandwidth for reviewing PRs is limited.
+> QingYu is in **beta** and changing quickly. If you hit a bug or have an idea, please [open an issue](https://github.com/appdev/QingYu/issues). For now we prefer issues over pull requests: our bandwidth for reviewing PRs is limited.
 
 ## Why QingYu
 
@@ -138,7 +138,7 @@ Want to try it without installing? Open the **[Live Web Demo](https://demo.qynot
 - **Windows**: run the installer. By default it installs for the current user only, and uninstalling never deletes your notes. If SmartScreen appears on first launch, click **More info → Run anyway**.
 - **Linux** (experimental): `chmod +x QingYu-*.AppImage` and run it; without FUSE, add `--appimage-extract-and-run`. AppImage 0.1.10 and later support in-app updates; older Linux versions need a one-time manual install. Interactive testing so far covers Omarchy on Wayland; see the [Linux notes](CONTRIBUTING.md#linux-experimental).
 
-You can also download from [quiet.md](https://qynotes.com/en/). Every release and its SHA-256 checksums are on [GitHub Releases](https://github.com/appdev/QingYu/releases).
+You can also download from [qynotes.com](https://qynotes.com/en/). Every release and its SHA-256 checksums are on [GitHub Releases](https://github.com/appdev/QingYu/releases).
 
 On first launch, QingYu opens straight into a **Quiet Notes** folder in your Documents (or the `Quiet.md` folder an earlier version made there) with a **Getting started** guide — a ten-minute tour of the main features. Existing notes are never overwritten. Add other folders or bring notes from other apps whenever you like, from the File menu.
 
@@ -188,45 +188,6 @@ A 120 Hz display gives each frame 8.3 ms. Even at P95 on a million-character doc
 
 Thanks to everyone who has helped build QingYu. Issues are welcome; for now we prefer them over pull requests. Building, testing and code conventions are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-[![Contributors](https://raw.githubusercontent.com/s1dashu/quiet-md/contributors-assets/docs/images/contributors.svg?v=1)](https://github.com/s1dashu/quiet-md/graphs/contributors)
-
-## Community
-
-WeChat users can scan the code below to join our user group. A Discord server is coming soon.
-
-<img src="docs/images/wechat-group.webp" alt="WeChat user group" width="200">
-
-## Recent updates
-
-- **0.2.4** (Dec 9): tabs and split panes, comments, spell checking, a document info row, Markdown properties and a masonry view for pictures; a first sync several times faster, sign-in by email code or Apple, and many sync fixes.
-  - **Tabs and split panes**: ⌘T opens a tab, ⌘W closes it, ⇧⌘T reopens one; drag a tab or a sidebar page to a pane's edge to split side by side or stacked; ⌘-click or middle-click opens a tab behind. The page header's + opens the New menu, and Typewriter mode moves to ⌃⌘T.
-  - **Comments**: on text, a block or the whole page (⌘⌥M), in a column beside the text; reply, react, @-mention and resolve; a folder's Comments lists them all. Markdown files stay as written, and comments sync.
-  - **Sync**: 1,000 notes go up in about 20 s instead of 70 and come down in about 10; sign in with an emailed code or with Apple; Manage Storage frees cloud space; works behind PAC and SOCKS proxies (Settings › Network & Privacy › Proxy); pictures and PDFs anywhere in a folder, empty folders and renamed top-level folders sync.
-  - **Writing**: spelling and grammar checking with the system's checker; a row under the title with when a note was created and modified; front matter as a properties panel; Markdown reference links (#598).
-  - **Folders and tables**: a masonry view for folders of pictures; turn off Wrap lines per table column or data table field; cells copied from WPS or Excel paste as a table; SiYuan databases import as data tables.
-  - **Also**: adding a code project no longer asks first; a green update button in the header; Copy Path in the document menu; fixes for Windows attachments (#596) and right-to-left titles (#597).
-  - **Android (beta)**: a signed arm64 APK to download from the release page for the first time; it syncs with the same account.
-- **0.2.3** (Dec 5): fixes signing in to sync with Google on the desktop, which failed in 0.2.2.
-- **0.2.2** (Dec 5): Sync across devices (beta), Vim mode, pinyin search, justified text and first-line indent, a sort of its own for each folder, full keyboard control, and Mermaid diagrams are back; almost no CPU at rest; Markdown files and Obsidian vaults kept far more faithfully.
-- **0.2.1** (Dec 1): the app is now called Quiet, large libraries use far less memory and feel smoother, and many fixes for what people reported after 0.2.0.
-- **0.2.0** (Nov 28): folders became the top level, with no separate Home; one design system after shadcn/ui; databases for everyone; Focus, Typewriter and Paragraph Focus writing modes; the `qingyu` command line for AI agents; clearer dark mode; libraries upgrade to FORMAT 6.
-- **0.1.14** (Nov 22): regular-expression find and replace; Obsidian `[[wikilinks]]` open their note; Turkish and right-to-left Arabic interfaces; choose interface and document fonts; clean up unused images and files; faster search and bulk delete in large libraries.
-- **0.1.13** (Nov 17): boards, a whiteboard ported from Excalidraw, inside a note or as a `.excalidraw` file; version history for every note; French and Arabic interfaces; Copy as Markdown; pasted web images are saved into the library.
-- **0.1.12** (Nov 14): drag files from Finder straight into sidebar folders; squircle Home cards; Open in Finder; a minimum window width that keeps room for the note.
-- **0.1.11** (Nov 13): the library became real folders with files named by title, migrated automatically with a backup; a new first launch with Obsidian import; Japanese, Spanish and Korean interfaces; display math in Markdown; faster launch and less memory.
-- **0.1.10** (Nov 10): pick a document type from the New menu; wide tables scroll sideways; Markdown keeps column alignment.
-- **0.1.9** (Nov 8): fixes for Cmd+Q on macOS, window buttons on Windows and selections hidden by highlights.
-- **0.1.8** (Nov 9): edit local Markdown files in place; nested folders with drag and undo; lower image memory; an experimental Linux AppImage.
-- **0.1.7** (Nov 6): safer multi-window saving and conflict recovery; Markdown exports keep inline attachments.
-- **0.1.6** (Nov 6): smoother typing and window switching, wider tables, ⌥ Space for quick notes on macOS; image paste, PDF export and printing on Windows.
-- **0.1.5** (Nov 5): renamed to Quiet.md; manage several documents at once; empty the Trash in one step.
-- **0.1.4** (Nov 5): in-app updates, verified by signature; dark mode for every theme.
-- **0.1.3** (Nov 4): readable sidebar text when macOS is in dark mode.
-- **0.1.2** (Nov 4): the standard macOS menus and shortcuts; the Dock icon reopens a window.
-- **0.1.1** (Nov 3): first Windows x64 release.
-
-Full notes for each version are on [Releases](https://github.com/appdev/QingYu/releases).
-
 ## License
 
 The code is licensed under [MIT](LICENSE). Third-party code, fonts and assets are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
@@ -235,12 +196,3 @@ The following are not covered by the MIT license and should be replaced in forks
 
 - The Nucleo icons in `assets/icons/` (82) and `assets/editor-icons/` (24) are under a commercial Nucleo license. Do not extract or redistribute them on their own.
 - The name "Quiet" and the app icon.
-
-## Star History
-
-<a href="https://www.star-history.com/#s1dashu/quiet-md&type=date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=s1dashu/quiet-md&type=date&theme=dark" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=s1dashu/quiet-md&type=date" />
-  </picture>
-</a>

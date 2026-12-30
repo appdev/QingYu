@@ -14,7 +14,7 @@
   <a href="https://github.com/appdev/QingYu/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/appdev/QingYu/ci.yml?branch=main&event=push&label=CI" alt="CI 状态"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="支持 macOS、Windows 和 Linux">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-dea584?logo=rust" alt="使用 Rust 和 GPUI 构建">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/s1dashu/quiet-md?color=green" alt="MIT 许可"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/appdev/QingYu?color=green" alt="MIT 许可"></a>
   <img src="https://img.shields.io/badge/status-beta-orange" alt="Beta">
 </p>
 
@@ -40,7 +40,7 @@
 </p>
 
 > [!NOTE]
-> 轻羽目前是 **Beta 版本**，还在快速迭代。遇到 bug 或有想法，欢迎[提 issue](https://github.com/s1dashu/quiet-md/issues)。目前更推荐提 issue 而不是 PR：我们审核 PR 的精力有限。
+> 轻羽目前是 **Beta 版本**，还在快速迭代。遇到 bug 或有想法，欢迎[提 issue](https://github.com/appdev/QingYu/issues)。目前更推荐提 issue 而不是 PR：我们审核 PR 的精力有限。
 
 ## 为什么是轻羽
 
@@ -133,7 +133,7 @@
 - **Windows**：运行安装程序，默认只装到当前用户目录，卸载不会删除笔记。如果首次运行出现 SmartScreen 提示，点「更多信息 → 仍要运行」即可。
 - **Linux**（实验性）：`chmod +x QingYu-*.AppImage` 后直接运行；没有 FUSE 时加 `--appimage-extract-and-run`。AppImage 从 0.1.10 起支持应用内更新；更早的 Linux 版本需先手动安装本版。目前只在 Omarchy（Wayland）上做过交互测试，详见 [Linux 说明](CONTRIBUTING.md#linux-experimental)。
 
-也可以在官网 [quiet.md](https://qynotes.com) 下载。所有版本和 SHA-256 校验值见 [GitHub Releases](https://github.com/appdev/QingYu/releases)。
+也可以在官网 [qynotes.com](https://qynotes.com) 下载。所有版本和 SHA-256 校验值见 [GitHub Releases](https://github.com/appdev/QingYu/releases)。
 
 首次启动会直接打开「文稿」里的 **Quiet Notes** 文件夹（以前的版本建过 `Quiet.md` 文件夹的，就用它），里面放着一套「开始指南」，十分钟带你过一遍主要功能；已有的笔记不会被覆盖。别的文件夹、其他应用里的笔记，随时可以从「文件」菜单添加或导入。
 
@@ -165,45 +165,6 @@
 
 感谢每一位参与轻羽的人。欢迎提 issue，目前更推荐 issue 而不是 PR。构建、测试和代码约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
-[![Contributors](https://raw.githubusercontent.com/s1dashu/quiet-md/contributors-assets/docs/images/contributors.svg?v=1)](https://github.com/s1dashu/quiet-md/graphs/contributors)
-
-## 交流群
-
-微信用户可以扫描下方二维码，加入 Quiet 用户群。Discord 社区也即将上线。
-
-<img src="docs/images/wechat-group.webp" alt="微信用户群" width="200">
-
-## 近期更新
-
-- **0.2.4**（12 月 9 日）：多标签页和分屏、评论、拼写检查、文档信息行、Markdown 属性、图片瀑布流；同步首次上传和下载快了几倍，可以用邮箱验证码或 Apple 登录，修好一批同步问题。
-  - **多标签页和分屏**：⌘T 新标签页，⌘W 关闭，⇧⌘T 重新打开；把标签或侧栏里的页面拖到窗格边上就左右或上下分屏；⌘ 点击或中键点击在后台标签页打开。顶栏「+」打开新建菜单，打字机模式改为 ⌃⌘T。
-  - **评论**：可以评论文字、块或整篇文档（⌘⌥M），评论在正文右侧一栏；能回复、表情回应、@ 提到人、标记解决；文件夹的「查看评论」列出全部。Markdown 原文不改，评论跟着同步。
-  - **同步**：1000 篇笔记首次上传从约 70 秒降到约 20 秒，下载约 10 秒；可以用邮箱验证码或 Apple 登录；「管理空间」释放云端空间；PAC、SOCKS 代理后也能登录（设置 › 网络与隐私 › 网络代理）；文件夹里任何位置的图片和 PDF、空文件夹、改名的顶层文件夹都会同步。
-  - **写作**：用系统的拼写和语法检查；标题下显示创建和修改时间；front matter 显示成属性面板；Markdown 引用式链接（#598）。
-  - **文件夹和表格**：图片文件夹的瀑布流视图；表格按列、数据表按字段关掉自动换行；从 WPS、Excel 复制的单元格粘贴成表格；思源数据库导入成数据表。
-  - **其他**：添加代码项目不再弹窗确认；顶栏绿色更新按钮；文档菜单「复制路径」；修复 Windows 表格附件打开（#596）和从右往左标题的词序（#597）。
-  - **Android 测试版**：首次提供已签名的 arm64 安装包，在发布页下载，和同一账号云同步。
-- **0.2.3**（12 月 5 日）：修复桌面版无法用 Google 登录同步的问题（0.2.2 中登录会失败）。
-- **0.2.2**（12 月 5 日）：多端同步（测试版）、Vim 模式、拼音搜索、两端对齐和首行缩进、文件夹各自的排序、全键盘操作，Mermaid 图表回归；空闲时几乎不占 CPU；Markdown 和 Obsidian 库的兼容性大幅提升。
-- **0.2.1**（12 月 1 日）：应用改名为 Quiet，大文档库更省内存、更流畅，并修复了 0.2.0 之后大家反馈的问题。
-- **0.2.0**（11 月 28 日）：文件夹成为最上层，不再有单独的主页；界面换成参照 shadcn/ui 的统一设计系统；数据库正式开放；新增专注、打字机和段落聚焦三种写作模式；能让 AI Agent 使用的命令行工具 `qingyu`；更清晰的深色模式；文档库升级到 FORMAT 6。
-- **0.1.14**（11 月 22 日）：查找替换支持正则表达式；Obsidian 的 `[[双链]]` 可以点击跳转；新增土耳其语界面，阿拉伯语从右往左排版；可以选择界面和文档字体，清理没有用到的图片和文件；大文档库搜索和批量删除更快。
-- **0.1.13**（11 月 17 日）：新增画板，按 Excalidraw 移植，可以插在文档里或直接打开 `.excalidraw` 文件；每篇文档都有版本历史；新增法语和阿拉伯语界面；复制为 Markdown；从网页粘贴的图片存进文档库。
-- **0.1.12**（11 月 14 日）：文件可以从访达直接拖进侧栏的文件夹；主页卡片改为连续圆角；新增「在访达中打开」；窗口最小宽度给文档区留足空间。
-- **0.1.11**（11 月 13 日）：文档库改为真实文件夹，文件以标题命名，旧文档库自动迁移并留有备份；全新的首次启动，可从 Obsidian 导入；新增日语、西班牙语和韩语界面；Markdown 支持块级公式；启动更快、内存更省。
-- **0.1.10**（11 月 10 日）：新建菜单可选择文档类型；宽表格横向滚动；Markdown 表格保存列对齐。
-- **0.1.9**（11 月 8 日）：修复 macOS ⌘Q、Windows 窗口按钮和背景色遮挡选区的问题。
-- **0.1.8**（11 月 9 日）：本机 Markdown 原地编辑；多级文件夹与拖动、撤销；图片更省内存；实验性 Linux AppImage。
-- **0.1.7**（11 月 6 日）：加固多窗口保存和冲突恢复；Markdown 导出保留行内附件。
-- **0.1.6**（11 月 6 日）：输入和切换窗口更顺，表格更宽，macOS 快速笔记改为 ⌥ Space；Windows 支持粘贴图片、导出 PDF 和打印。
-- **0.1.5**（11 月 5 日）：更名为 Quiet.md；批量管理多篇文档；回收站一键清空。
-- **0.1.4**（11 月 5 日）：应用内自动更新，校验签名；所有主题都有深色模式。
-- **0.1.3**（11 月 4 日）：macOS 深色模式下侧栏文字清晰可读。
-- **0.1.2**（11 月 4 日）：补齐 macOS 标准菜单和快捷键；点 Dock 图标可重新打开窗口。
-- **0.1.1**（11 月 3 日）：推出 Windows x64 版。
-
-每个版本的完整说明见 [Releases](https://github.com/appdev/QingYu/releases)。
-
 ## 许可
 
 代码使用 [MIT](LICENSE) 许可。第三方代码、字体和素材见 [THIRD_PARTY.md](THIRD_PARTY.md)。
@@ -212,12 +173,3 @@
 
 - `assets/icons/` 里的 82 个和 `assets/editor-icons/` 里的 24 个 Nucleo 图标使用 Nucleo 商业授权，请勿单独提取再分发；
 - 「Quiet」这个名字和应用图标。
-
-## Star History
-
-<a href="https://www.star-history.com/#s1dashu/quiet-md&type=date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=s1dashu/quiet-md&type=date&theme=dark" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=s1dashu/quiet-md&type=date" />
-  </picture>
-</a>

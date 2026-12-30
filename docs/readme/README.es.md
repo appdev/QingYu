@@ -14,7 +14,7 @@
   <a href="https://github.com/appdev/QingYu/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/appdev/QingYu/ci.yml?branch=main&event=push&label=CI" alt="Estado de CI"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS, Windows y Linux">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-dea584?logo=rust" alt="Hecha con Rust y GPUI">
-  <a href="../../LICENSE"><img src="https://img.shields.io/github/license/s1dashu/quiet-md?color=green" alt="Licencia MIT"></a>
+  <a href="../../LICENSE"><img src="https://img.shields.io/github/license/appdev/QingYu?color=green" alt="Licencia MIT"></a>
   <img src="https://img.shields.io/badge/status-beta-orange" alt="Beta">
 </p>
 
@@ -39,7 +39,7 @@
 </p>
 
 > [!NOTE]
-> QingYu está en **beta** y cambia rápido. Si encuentras un error o tienes una idea, [abre un issue](https://github.com/s1dashu/quiet-md/issues). Por ahora preferimos issues antes que pull requests: tenemos poco tiempo para revisar PR.
+> QingYu está en **beta** y cambia rápido. Si encuentras un error o tienes una idea, [abre un issue](https://github.com/appdev/QingYu/issues). Por ahora preferimos issues antes que pull requests: tenemos poco tiempo para revisar PR.
 
 ## Por qué QingYu
 
@@ -128,7 +128,7 @@ Importar desde otra app… (en el menú Archivo) busca en el ordenador tus bibli
 - **Windows**: ejecuta el instalador. Por defecto se instala solo para el usuario actual, y desinstalarla nunca borra tus notas. Si aparece SmartScreen en el primer arranque, haz clic en **Más información → Ejecutar de todas formas**.
 - **Linux** (experimental): `chmod +x QingYu-*.AppImage` y ejecútala; sin FUSE, añade `--appimage-extract-and-run`. La AppImage admite actualizaciones desde la app a partir de la 0.1.10; las versiones de Linux anteriores necesitan una instalación manual una sola vez. Por ahora solo se ha probado a mano en Omarchy con Wayland; consulta las [notas para Linux](../../CONTRIBUTING.md#linux-experimental).
 
-También puedes descargarla desde [quiet.md](https://qynotes.com/en/). Todas las versiones y sus sumas SHA-256 están en [GitHub Releases](https://github.com/appdev/QingYu/releases).
+También puedes descargarla desde [qynotes.com](https://qynotes.com/en/). Todas las versiones y sus sumas SHA-256 están en [GitHub Releases](https://github.com/appdev/QingYu/releases).
 
 En el primer arranque, QingYu abre directamente una carpeta **Quiet Notes** en tus Documentos (o la carpeta `Quiet.md` que creó una versión anterior) con la guía **Getting started**: un recorrido de diez minutos por las funciones principales. Nunca sobrescribe las notas que ya tengas. Añade otras carpetas o trae notas de otras apps cuando quieras, desde el menú Archivo.
 
@@ -156,45 +156,6 @@ Una pantalla de 120 Hz da 8.3 ms a cada fotograma. Incluso en el P95 de un docum
 
 Gracias a todas las personas que han ayudado a construir QingYu. Los issues son bienvenidos; por ahora los preferimos a los pull requests. Cómo compilar, probar y las convenciones de código están en [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
-[![Colaboradores](https://raw.githubusercontent.com/s1dashu/quiet-md/contributors-assets/docs/images/contributors.svg?v=1)](https://github.com/s1dashu/quiet-md/graphs/contributors)
-
-## Comunidad
-
-Si usas WeChat, escanea el código de abajo para unirte a nuestro grupo de usuarios. Pronto abriremos también un servidor de Discord.
-
-<img src="../../docs/images/wechat-group.webp" alt="Grupo de usuarios de WeChat" width="200">
-
-## Novedades recientes
-
-- **0.2.4** (9 dic): pestañas y paneles divididos, comentarios, corrector ortográfico, una fila de información del documento, propiedades en Markdown y una vista en mosaico para las imágenes; la primera sincronización es varias veces más rápida, se puede iniciar sesión con un código por correo o con Apple, y muchas correcciones de sincronización.
-  - **Pestañas y paneles divididos**: ⌘T abre una pestaña, ⌘W la cierra, ⇧⌘T vuelve a abrirla; arrastra una pestaña o una página de la barra lateral al borde de un panel para dividirlo en horizontal o vertical; ⌘-clic o clic central abre una pestaña detrás. El + de la cabecera abre el menú Nuevo, y el modo Máquina de escribir pasa a ⌃⌘T.
-  - **Comentarios**: sobre texto, un bloque o la página entera (⌘⌥M), en una columna junto al texto; responde, reacciona, menciona con @ y resuelve; los Comentarios de una carpeta los reúnen todos. Los archivos Markdown quedan como estaban, y los comentarios se sincronizan.
-  - **Sincronización**: 1.000 notas suben en unos 20 s en vez de 70 y bajan en unos 10; inicia sesión con un código por correo o con Apple; Gestionar almacenamiento libera espacio en la nube; funciona tras proxies PAC y SOCKS (Ajustes › Red y privacidad › Proxy); se sincronizan imágenes y PDF en cualquier lugar de la carpeta, carpetas vacías y carpetas principales renombradas.
-  - **Escritura**: revisión ortográfica y gramatical con el corrector del sistema; una fila bajo el título con cuándo se creó y modificó la nota; el front matter como panel de propiedades; enlaces de referencia en Markdown (#598).
-  - **Carpetas y tablas**: una vista en mosaico para carpetas de imágenes; desactiva el ajuste de línea por columna de tabla o campo de tabla de datos; las celdas copiadas de WPS o Excel se pegan como tabla; las bases de datos de SiYuan se importan como tablas de datos.
-  - **Además**: añadir un proyecto de código ya no pide confirmación; un botón verde de actualización en la cabecera; Copiar ruta en el menú del documento; correcciones para adjuntos en Windows (#596) y títulos de derecha a izquierda (#597).
-  - **Android (beta)**: por primera vez, un APK arm64 firmado para descargar desde la página de la versión; se sincroniza con la misma cuenta.
-- **0.2.3** (5 dic): corrige el inicio de sesión con Google para la sincronización en el escritorio, que fallaba en 0.2.2.
-- **0.2.2** (5 dic): sincronización entre dispositivos (beta), modo Vim, búsqueda por pinyin, texto justificado y sangría de primera línea, un orden propio para cada carpeta, control total con el teclado y vuelven los diagramas Mermaid; casi nada de CPU en reposo; los archivos Markdown y las bóvedas de Obsidian se conservan con mucha más fidelidad.
-- **0.2.1** (1 dic): la app pasa a llamarse Quiet, las bibliotecas grandes usan mucha menos memoria y van más fluidas, y llegan muchas correcciones de lo que se reportó tras la 0.2.0.
-- **0.2.0** (28 nov): las carpetas pasan a ser el nivel superior, sin página de Inicio aparte; un único sistema de diseño basado en shadcn/ui; bases de datos para todos; modos de escritura Concentración, Máquina de escribir y Enfoque de párrafo; la línea de comandos `quiet` para agentes de IA; un modo oscuro más legible; las bibliotecas se actualizan a FORMAT 6.
-- **0.1.14** (22 nov): buscar y reemplazar con expresiones regulares; los `[[enlaces wiki]]` de Obsidian abren su nota; interfaces en turco y en árabe de derecha a izquierda; elige las fuentes de la interfaz y de los documentos; limpia imágenes y archivos sin usar; búsqueda y borrado masivo más rápidos en bibliotecas grandes.
-- **0.1.13** (17 nov): pizarras, portadas de Excalidraw, dentro de una nota o como archivo `.excalidraw`; historial de versiones en cada nota; interfaces en francés y árabe; Copiar como Markdown; las imágenes pegadas desde la web se guardan en la biblioteca.
-- **0.1.12** (14 nov): arrastra archivos desde el Finder directamente a las carpetas de la barra lateral; tarjetas de Inicio con esquinas continuas; Abrir en el Finder; un ancho mínimo de ventana que deja sitio a la nota.
-- **0.1.11** (13 nov): la biblioteca pasa a ser carpetas reales con archivos nombrados por su título, migrada automáticamente con copia de seguridad; un nuevo primer arranque con importación desde Obsidian; interfaces en japonés, español y coreano; fórmulas en bloque en Markdown; arranque más rápido y menos memoria.
-- **0.1.10** (10 nov): elige un tipo de documento en el menú Nuevo; las tablas anchas se desplazan en horizontal; Markdown conserva la alineación de columnas.
-- **0.1.9** (8 nov): correcciones para Cmd+Q en macOS, los botones de ventana en Windows y las selecciones ocultas por los resaltados.
-- **0.1.8** (9 nov): edita archivos Markdown locales en su sitio; carpetas anidadas con arrastre y deshacer; menos memoria para imágenes; un AppImage experimental para Linux.
-- **0.1.7** (6 nov): guardado en varias ventanas y recuperación de conflictos más seguros; las exportaciones a Markdown conservan los adjuntos en línea.
-- **0.1.6** (6 nov): escritura y cambio de ventana más fluidos, tablas más anchas, ⌥ Space para notas rápidas en macOS; pegar imágenes, exportar a PDF e imprimir en Windows.
-- **0.1.5** (5 nov): pasa a llamarse Quiet.md; gestiona varios documentos a la vez; vacía la Papelera de una vez.
-- **0.1.4** (5 nov): actualizaciones desde la app, verificadas por firma; modo oscuro en todos los temas.
-- **0.1.3** (4 nov): texto de la barra lateral legible cuando macOS está en modo oscuro.
-- **0.1.2** (4 nov): los menús y atajos estándar de macOS; el icono del Dock vuelve a abrir una ventana.
-- **0.1.1** (3 nov): primera versión para Windows x64.
-
-Las notas completas de cada versión están en [Releases](https://github.com/appdev/QingYu/releases).
-
 ## Licencia
 
 El código se publica bajo la licencia [MIT](../../LICENSE). El código, las fuentes y los recursos de terceros se enumeran en [THIRD_PARTY.md](../../THIRD_PARTY.md).
@@ -203,12 +164,3 @@ Lo siguiente no está cubierto por la licencia MIT y debe sustituirse en los for
 
 - Los iconos de Nucleo de `assets/icons/` (82) y `assets/editor-icons/` (24) están bajo una licencia comercial de Nucleo. No los extraigas ni los redistribuyas por separado.
 - El nombre “Quiet” y el icono de la app.
-
-## Star History
-
-<a href="https://www.star-history.com/#s1dashu/quiet-md&type=date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=s1dashu/quiet-md&type=date&theme=dark" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=s1dashu/quiet-md&type=date" />
-  </picture>
-</a>
