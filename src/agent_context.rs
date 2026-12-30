@@ -152,8 +152,8 @@ pub fn context_block(doc: Option<&Doc>) -> Block { context_in(crate::l10n::lang(
 #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
 pub(crate) fn context_in(l: Lang, doc: Option<&Doc>) -> Block {
     match doc {
-        None => Block { title: Some("Quiet".into()), text: say!(l, "Quiet：没有打开文档", "Quiet: no document open") },
-        Some(doc) => Block { title: Some(say!(l, "Quiet：{}", "Quiet: {}", doc.title)), text: say!(l, "正在 Quiet 里看《{}》\n文档（quiet CLI 路径）：{}", "Open in Quiet: “{}”\nDocument (quiet CLI path): {}", doc.title, doc.path) },
+        None => Block { title: Some(say!(l, "轻羽", "QingYu")), text: say!(l, "轻羽：没有打开文档", "QingYu: no document open") },
+        Some(doc) => Block { title: Some(say!(l, "轻羽：{}", "QingYu: {}", doc.title)), text: say!(l, "正在轻羽里看《{}》\n文档（qingyu CLI 路径）：{}", "Open in QingYu: “{}”\nDocument (qingyu CLI path): {}", doc.title, doc.path) },
     }
 }
 

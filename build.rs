@@ -103,7 +103,7 @@ END
 /// no misses).
 const LATE: &[&str] = &["fonts/excalidraw/", "fonts/katex/", "covers/", "folder-covers/", "branding/app-icon.png", "icons/excalidraw/", "icons/LICENSE-lucide", "editor-icons/LICENSE-lucide"];
 
-const SKIP: &[&str] = &["branding/hamster-source.png", "branding/quiet-q/", "branding/app-icon-dev.png", "branding/app-icon.ico", "themes/"];
+const SKIP: &[&str] = &["branding/app-icon-dev.png", "branding/app-icon.ico", "themes/"];
 
 fn embed(source: &str, output: &str, skip: &[&str], late: &[&str], extra_late: Vec<(String, String)>) {
     // Read at run time: a compile-time path goes stale when the checkout moves.

@@ -13,7 +13,7 @@
 AppId={{59DC98EE-A136-40C9-A7BD-EB0CC50E37C2}
 AppName=QingYu
 AppVersion={#AppVersion}
-AppPublisher=Quiet
+AppPublisher=QingYu
 AppPublisherURL=https://github.com/appdev/QingYu
 ; quiet.md before 0.2.1 (the app was Quiet.md): an earlier install keeps its folder (UsePreviousAppDir).
 DefaultDirName={localappdata}\Programs\Quiet
@@ -74,11 +74,13 @@ Source: "{#AppSource}\vcruntime140_1.dll"; DestDir: "{app}"; Flags: ignoreversio
 Source: "..\..\LICENSE"; DestDir: "{app}"
 Source: "..\..\THIRD_PARTY.md"; DestDir: "{app}"
 
-; The shortcuts were named Quiet.md before 0.2.1.
+; The shortcuts were named Quiet.md before 0.2.1 and Quiet before QingYu.
 [InstallDelete]
 Type: files; Name: "{userprograms}\Quiet.md.lnk"; Check: not IsStage
 Type: files; Name: "{userdesktop}\Quiet.md.lnk"; Check: not IsStage
-Type: files; Name: "{userprograms}\Quiet.lnk"; Tasks: not startmenu; Check: not IsStage
+Type: files; Name: "{userprograms}\Quiet.lnk"; Check: not IsStage
+Type: files; Name: "{userdesktop}\Quiet.lnk"; Check: not IsStage
+Type: files; Name: "{userprograms}\QingYu.lnk"; Tasks: not startmenu; Check: not IsStage
 
 [UninstallDelete]
 Type: files; Name: "{app}\registration"
@@ -86,8 +88,8 @@ Type: files; Name: "{app}\registration"
 Type: filesandordirs; Name: "{app}\.update-old-*"
 
 [Icons]
-Name: "{userprograms}\Quiet"; Filename: "{app}\quiet_md.exe"; WorkingDir: "{app}"; Tasks: startmenu; Check: not IsStage
-Name: "{userdesktop}\Quiet"; Filename: "{app}\quiet_md.exe"; WorkingDir: "{app}"; Tasks: desktopicon; Check: not IsStage
+Name: "{userprograms}\QingYu"; Filename: "{app}\quiet_md.exe"; WorkingDir: "{app}"; Tasks: startmenu; Check: not IsStage
+Name: "{userdesktop}\QingYu"; Filename: "{app}\quiet_md.exe"; WorkingDir: "{app}"; Tasks: desktopicon; Check: not IsStage
 
 ; "Open with" for Markdown, PDFs, code and text, and folders (not the default app): they are opened in place.
 [Registry]

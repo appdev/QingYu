@@ -884,7 +884,7 @@ pub fn build_runs(
     let ascii = text.text.is_ascii();
     let chinese_quotes = if !ascii && text.text.chars().any(is_quote) { cjk_quotes(&text.text) } else { vec![] };
     // `#标签` in the link colour, grey on a card (a click searches for it); in page text, not code or a field
-    let tags: Vec<Range<usize>> = if spec.mono || !spec.doc_font { vec![] } else { fdl_core::props::tag_spans(&text.text).into_iter().map(|(r, _)| r).collect() };
+    let tags: Vec<Range<usize>> = if spec.mono || !spec.doc_font { vec![] } else { text.tag_spans().into_iter().map(|(r, _)| r).collect() };
     // Both the text runs and their cuts advance in byte order. Keep the
     // first live token, including across cuts inside a string or comment.
     let mut tokens = highlight.map_or(&[][..], Vec::as_slice);

@@ -239,7 +239,7 @@ impl Session {
 
     /// `r`'s key, when it opens.
     fn usable(&self, r: &fdl_core::api::library::top_folders::TopFolder) -> R<String> {
-        if let Some(e) = &r.error { return Err(fail("unavailable", format!("{} ({}) cannot be opened: {e}", r.name(), r.path.display())).hint("`quiet ls` shows every top-level folder and whether it opens")); }
+        if let Some(e) = &r.error { return Err(fail("unavailable", format!("{} ({}) cannot be opened: {e}", r.name(), r.path.display())).hint("`qingyu ls` shows every top-level folder and whether it opens")); }
         Ok(r.key.clone())
     }
 
@@ -1071,7 +1071,7 @@ impl Session {
             Ok(())
         })?;
         // A script's setDone/setText/… asks for a state, and one already so is no failure there.
-        if self.docs[i].doc == before && !flag(a, "same_ok") { return Err(fail("no_change", format!("block {} is already so; nothing changed", blocks::pin_of(&self.docs[i].doc, id).unwrap_or_default())).hint("`quiet blocks DOC` shows the block as it is")); }
+        if self.docs[i].doc == before && !flag(a, "same_ok") { return Err(fail("no_change", format!("block {} is already so; nothing changed", blocks::pin_of(&self.docs[i].doc, id).unwrap_or_default())).hint("`qingyu blocks DOC` shows the block as it is")); }
         Ok(json!({ "path": self.docs[i].path, "set": self.refs(i, &[id]) }))
     }
 
@@ -1561,7 +1561,7 @@ impl Session {
                     let from = self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default();
                     self.lib_of(&id)?.convert(&id, markdown).map_err(|e| fail("io", format!("{from}: {e:#}")))?;
                     self.refresh();
-                    report.push(json!({ "path": self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default(), "action": if markdown { "converted to Markdown" } else { "converted to a Quiet document" }, "from": from }));
+                    report.push(json!({ "path": self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default(), "action": if markdown { "converted to Markdown" } else { "converted to a QingYu document" }, "from": from }));
                 }
                 Pending::RestoreTable { id, version } => {
                     self.lib_of(&id)?.restore_version(&id, &version).map_err(crate::fail::Fail::from)?;
@@ -1613,7 +1613,7 @@ impl Session {
                 VersionOp::Copy(n, t) => json!({ "path": t, "action": "would create from version", "source": format!("{} {n}", rel(id)) }),
             },
             Pending::Props { id, .. } => json!({ "path": rel(id), "action": "would save settings" }),
-            Pending::Convert { id, markdown } => json!({ "path": rel(id), "action": if *markdown { "would convert to Markdown" } else { "would convert to a Quiet document" } }),
+            Pending::Convert { id, markdown } => json!({ "path": rel(id), "action": if *markdown { "would convert to Markdown" } else { "would convert to a QingYu document" } }),
             Pending::CleanAssets { top, names } => json!({ "path": self.full_path(top, fdl_core::api::library::library_paths::ASSETS), "action": format!("would move {} unused file(s) out", names.len()), "changes": names }),
         })
     }
@@ -1681,7 +1681,7 @@ fn near_text(doc: &Document, q: &str) -> String {
     }).collect();
     let title = doc.title.text.clone();
     if blocks::common(&title, q) >= 2 { scored.push((blocks::common(&title, q), 0, "title".into(), title)); }
-    if scored.is_empty() { return "match the text as it reads, without Markdown marks: `quiet read DOC` shows it; `quiet blocks DOC --grep WORD` finds a word".into(); }
+    if scored.is_empty() { return "match the text as it reads, without Markdown marks: `qingyu read DOC` shows it; `qingyu blocks DOC --grep WORD` finds a word".into(); }
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     let lines = scored.iter().take(3).map(|(_, _, r, t)| format!("{r} {:?}", around(t, q, 60))).collect::<Vec<_>>().join("; ");
     format!("closest text: {lines}")

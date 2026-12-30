@@ -64,6 +64,7 @@ impl Workspace {
                 anim
             });
         });
+        self.visit_folder(id);
         self.batch.update(cx, |b, _| b.tree_focus = false);
         self.row_menu = None;
         self.shut_create_menu(cx);

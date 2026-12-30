@@ -219,8 +219,9 @@ impl Prefix {
             }).collect());
         }
         let mut table = Table {
-            rows, col_widths: table.col_widths.clone(), nowrap: table.nowrap.clone(),
-            header_rows: table.header_rows, header_col: table.header_col, caption: table.caption.clone(),
+            rows, col_widths: table.col_widths.clone(), markdown_widths: table.markdown_widths.clone(),
+            nowrap: table.nowrap.clone(), header_rows: table.header_rows, header_col: table.header_col,
+            caption: table.caption.clone(),
         };
         table.repair();
         table

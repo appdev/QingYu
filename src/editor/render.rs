@@ -388,11 +388,12 @@ pub(super) fn margins(b: &Block, env: Env) -> (f32, f32) {
 /// name, which cost more than walking a long document's blocks, so they are looked up once a
 /// theme generation (it moves with the theme, 正文字号 and 段间距).
 #[derive(Clone, Copy)]
-struct Gaps { key: (u64, usize, bool), heading: [(f32, f32); 9], table: (f32, f32), text: f32 }
+struct Gaps { key: (u64, usize, bool, Option<u32>), heading: [(f32, f32); 9], table: (f32, f32), text: f32 }
 
 fn gaps() -> Gaps {
     thread_local! { static GAPS: std::cell::Cell<Option<Gaps>> = const { std::cell::Cell::new(None) }; }
-    let key = (crate::themes::generation(), crate::themes::active() as *const _ as usize + usize::from(crate::themes::on_card()), crate::prefs::feishu());
+    // The wall and the enlarged card share a theme but 宽松 depends on the card's body size.
+    let key = (crate::themes::generation(), crate::themes::active() as *const _ as usize, crate::prefs::feishu(), crate::themes::card_scale().map(f32::to_bits));
     GAPS.with(|c| match c.get() {
         Some(g) if g.key == key => g,
         _ => {
@@ -2658,7 +2659,7 @@ impl Editor {
             self.custom_pick = None;
             if self.color_field.focus_handle(cx).is_focused(window) { window.focus(&self.focus, cx); }
         }
-        if self.table_open() { return div().size_full().children(self.table_el()).into_any_element(); }
+        if self.table_open() { return div().size_full().children(self.table_el(window, cx)).into_any_element(); }
         // Which caption (if any) is being typed in this frame. Captions that
         // are not focused render their inline formulas instead of the source.
         let editing = self.captions.iter()
@@ -3577,6 +3578,23 @@ mod splice_tests {
             }
         }
         assert!(spliced > 200, "only {spliced} edits spliced");
+    }
+}
+
+#[cfg(test)]
+mod card_gap_tests {
+    use crate::themes::{gap_for, with_card_text};
+
+    #[test]
+    fn enlarged_card_and_wall_do_not_share_paragraph_gap_cache() {
+        let key = |size: f32| with_card_text(Some(size / 16.), || super::gaps().key);
+        assert_eq!(gap_for("loose", 6., 15.), 15.);
+        assert_eq!(gap_for("loose", 6., 17.), 16.);
+        let wall = key(15.);
+        let enlarged = key(17.);
+        assert_ne!(wall, enlarged);
+        assert_ne!(enlarged, key(15.));
+        assert_ne!(super::gaps().key, key(16.));
     }
 }
 

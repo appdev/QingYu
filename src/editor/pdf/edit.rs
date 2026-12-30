@@ -439,7 +439,7 @@ impl PdfView {
                     quiet_pdf::Error::Refused(_) if filled => tr("这里填不了这个内容，检查一下格式", "That doesn’t fit this field. Check how it is written."),
                     quiet_pdf::Error::Remains(_) => tr("没能确认这些内容已经删干净，文件没有改动", "It couldn’t be confirmed that everything was removed, so the file wasn’t changed"),
                     quiet_pdf::Error::Forbidden => tr("文件的作者不允许修改", "The file’s author doesn’t allow changes"),
-                    quiet_pdf::Error::Password => tr("那个文件有密码，先在 Quiet 里打开它，去掉密码再插入", "That file has a password. Take it off first, then insert it."),
+                    quiet_pdf::Error::Password => tr("那个文件有密码，先在轻羽里打开它，去掉密码再插入", "That file has a password. Take it off first, then insert it."),
                     _ => tr("没能修改这个文件", "The change couldn’t be made"),
                 }, cx);
             }
@@ -542,7 +542,7 @@ impl PdfView {
                 self.reopen(cx);
             }
             Kept::Gone => { self.edit.unsaved = true; self.say(tr("文件已移走或删除，修改没有保存", "The file was moved or deleted. Your changes aren’t saved."), cx) }
-            Kept::Failed(e) => { log::warn!("pdf save: {e}"); self.edit.unsaved = true; self.say(tr("没能保存这个 PDF，下次修改时会再试", "This PDF couldn’t be saved. Quiet will try again after your next change."), cx) }
+            Kept::Failed(e) => { log::warn!("pdf save: {e}"); self.edit.unsaved = true; self.say(tr("没能保存这个 PDF，下次修改时会再试", "This PDF couldn’t be saved. QingYu will try again after your next change."), cx) }
         }
     }
 

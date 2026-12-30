@@ -26,7 +26,7 @@ fn register() {
         let icon = crate::store::Store::settings_dir().join("toast-icon.png");
         if !icon.exists() { let _ = std::fs::create_dir_all(icon.parent().unwrap()); let _ = std::fs::write(&icon, include_bytes!("../assets/branding/app-icon.png")); }
         let r = windows_registry::CURRENT_USER.create(format!(r"Software\Classes\AppUserModelId\{ID}")).and_then(|k| {
-            k.set_string("DisplayName", "Quiet")?;
+            k.set_string("DisplayName", crate::l10n::app_name())?;
             k.set_string("IconUri", icon.to_string_lossy().as_ref())
         });
         if let Err(e) = r { crate::logging::write(&format!("toast: register: {e}")) }

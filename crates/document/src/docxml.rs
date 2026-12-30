@@ -791,7 +791,7 @@ fn parse_table(e: &Element) -> Table {
             }
         }
     }
-    let mut t = Table { col_widths, header_rows, header_col, caption: e.attr("caption").filter(|c| !c.is_empty()).map(str::to_string), rows, nowrap };
+    let mut t = Table { markdown_widths: None, col_widths, header_rows, header_col, caption: e.attr("caption").filter(|c| !c.is_empty()).map(str::to_string), rows, nowrap };
     t.repair();
     t
 }

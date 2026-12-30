@@ -70,6 +70,17 @@ pub fn start(window: &mut Window, cx: &mut App) {
             // middle, looked up in a fresh frame. Not there: stop rather than click into nothing.
             let resolved;
             let (cmd, rest) = match cmd {
+                // Override only this test process's NSAppearance. Leave Quiet set to
+                // follow the system, so only the native observer can refresh the UI.
+                #[cfg(target_os = "macos")]
+                "native-appearance" => {
+                    let look = match rest.trim() {
+                        "light" => "light", "dark" => "dark", "system" => "",
+                        _ => { eprintln!("devtools: expected light, dark or system"); std::process::exit(3); }
+                    };
+                    crate::settings::apply_appearance(look);
+                    continue
+                }
                 "row" | "rrow" | "hoverrow" | "anchor" => {
                     let name = rest.trim();
                     let at = handle.update(cx, |root, window, cx| {
@@ -242,6 +253,7 @@ pub fn start(window: &mut Window, cx: &mut App) {
                         let w = w.read(cx);
                         let e = w.editor.as_ref()?.read(cx);
                         let focus = if w.search.read(cx).is_focused(window) { "search" }
+                            else if rest.trim().starts_with("notes-") && w.notes.width > 0. && w.notes.focus.is_focused(window) { "notes" }
                             else if w.view == crate::shell::View::Settings && w.focus.is_focused(window) { "settings" }
                             else { "other" };
                         Some((w.reading(), e.read_only, w.previewing(cx), focus))
@@ -250,6 +262,8 @@ pub fn start(window: &mut Window, cx: &mut App) {
                         "editing" => (false, false, false, "other"),
                         "settings" => (false, false, false, "settings"),
                         "preview" => (false, true, true, "other"),
+                        "notes-reading" => (true, true, false, "notes"),
+                        "notes-editing" => (false, false, false, "notes"),
                         "search-reading" => (true, true, false, "search"),
                         "search-editing" => (false, false, false, "search"),
                         _ => panic!("unknown reading-state {rest}"),

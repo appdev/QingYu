@@ -595,11 +595,11 @@ fn main() {
 /// the command never looked at is named on stderr: a mistyped or misplaced one did nothing.
 pub fn execute(raw: Vec<String>, input: Input, out: &mut String) -> R<()> {
     let mut a = parse(raw)?;
-    let cmd = a.pos.first().map_or("quiet".to_string(), |c| format!("quiet {c}"));
+    let cmd = a.pos.first().map_or("qingyu".to_string(), |c| format!("qingyu {c}"));
     let r = run(&mut a, input, out);
     let unused = a.unused();
     if !unused.is_empty() {
-        eprintln!("note: {} {} ignored: not an option of {cmd} (`quiet help` lists them)", unused.join(", "), if unused.len() == 1 { "was" } else { "were" });
+        eprintln!("note: {} {} ignored: not an option of {cmd} (`qingyu help` lists them)", unused.join(", "), if unused.len() == 1 { "was" } else { "were" });
     }
     r
 }

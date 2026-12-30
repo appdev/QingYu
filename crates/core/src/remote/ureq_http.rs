@@ -63,7 +63,7 @@ impl UreqHttp {
                 .timeout_per_read(Some(Duration::from_secs(60)))
                 .timeout_per_write(Some(Duration::from_secs(60)))
                 .timeout_global(Some(Duration::from_secs(3 * 3600)))
-                .user_agent(concat!("Quiet/", env!("CARGO_PKG_VERSION")));
+                .user_agent(concat!("QingYu/", env!("CARGO_PKG_VERSION")));
             let config = if self.public_share { config.max_redirects(0).timeout_global(Some(Duration::from_secs(120))) } else { config };
             config.build().into()
         };

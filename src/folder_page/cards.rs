@@ -379,7 +379,9 @@ impl FolderPage {
                     .on_mouse_up(MouseButton::Middle, env.behind(&e.id))
                     .on_click(env.click(&e.id, false))
                     .when(check.is_none(), |d| d.on_mouse_down(MouseButton::Right, env.right(&e.id)))
-                    .child(crate::ui::squircle_surface(radius, down(top, 0., bottom, 1.)).size_full().overflow_hidden().child(page.relative())
+                    .child(crate::ui::squircle_surface(radius, down(top, 0., bottom, 1.)).size_full().overflow_hidden()
+                        // cut where the fade is whole: `overflow_hidden` clips square, and the words showed past the round corners under it
+                        .child(div().absolute().top_0().left_0().right_0().h(relative(if foot { 0.9 } else { 1. })).overflow_hidden().child(page.relative()))
                         .when(foot, |d| d.child(crate::ui::squircle_surface(radius, down(bottom.opacity(0.), 0.66, bottom, 0.9)).absolute().inset_0())
                             .child(div().absolute().left(px(pad)).bottom(px(pad - 6.)).text_size(px(11.)).line_height(px(16.)).text_color(Theme::text_caption()).child(cell_text(e, Col::Modified)))))
                     .children(paper_edge(radius))

@@ -3,7 +3,7 @@ use super::Row;
 
 pub const STRINGS: &[Row] = &[
     ("轻羽", ["輕羽", "", "", "", "", "", "", ""]),
-    ("这个文档库由更新版本的轻羽创建，请升级后再打开", ["此文件庫由較新版本的輕羽建立，請更新後再開啟。", "", "", "", "", "", "", ""]),
+    ("这个文档库由更新版本的轻羽创建，请升级后再打开", ["此文件庫由較新版本的輕羽建立，請更新後再開啟。", "このライブラリは新しいバージョンの QingYu で作成されました。アプリをアップデートしてから開いてください。", "이 라이브러리는 더 새로운 버전의 QingYu에서 만들어졌습니다. 앱을 업데이트한 후 여세요.", "Cette bibliothèque a été créée par une version plus récente de QingYu. Mettez l’app à jour avant de l’ouvrir.", "Esta biblioteca se creó con una versión más reciente de QingYu. Actualiza la app antes de abrirla.", "أُنشئت هذه المكتبة بإصدار أحدث من QingYu. حدّث التطبيق قبل فتحها.", "Bu kitaplık QingYu'nun daha yeni bir sürümüyle oluşturuldu. Açmadan önce uygulamayı güncelleyin.", "Thư viện này được tạo bởi phiên bản QingYu mới hơn. Hãy cập nhật ứng dụng trước khi mở."]),
     ("文档库已升级到新格式，请重新打开轻羽", ["文件庫已升級至新格式，請重新開啟輕羽。", "", "", "", "", "", "", ""]),
     ("轻羽组件库", ["輕羽元件庫", "", "", "", "", "", "", ""]),
     ("正在与轻羽云同步…", ["正在與輕羽雲同步…", "QingYu Cloud と同期中…", "QingYu Cloud와 동기화하는 중…", "Synchronisation avec QingYu Cloud…", "Sincronizando con QingYu Cloud…", "جارٍ المزامنة مع QingYu Cloud…", "QingYu Cloud ile eşitleniyor…", "Đang đồng bộ với QingYu Cloud…"]),

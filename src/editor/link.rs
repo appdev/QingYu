@@ -405,8 +405,7 @@ impl Editor {
         for (id, l) in cache.iter() {
             if *id == TITLE || !l.bounds.contains(&p) || self.core.block(*id).is_some_and(|b| matches!(b.kind, crate::model::BlockKind::Code { .. })) { continue }
             let Some(t) = self.core.text_of(*id) else { continue };
-            for (r, tag) in fdl_core::props::tag_spans(&t.text) {
-                if t.spans().any(|(s, m)| s.start < r.end && r.start < s.end && (m.code || m.link.is_some())) { continue }
+            for (r, tag) in t.tag_spans() {
                 if l.rects_for(r.clone()).iter().any(|b| b.contains(&p)) { return Some(((*id, r), tag.to_string())) }
             }
         }

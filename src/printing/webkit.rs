@@ -127,7 +127,9 @@ struct Api {
     gtk_page_setup_set_bottom_margin: unsafe extern "C" fn(*mut c_void, c_double, c_int),
     gtk_page_setup_set_left_margin: unsafe extern "C" fn(*mut c_void, c_double, c_int),
     gtk_page_setup_set_right_margin: unsafe extern "C" fn(*mut c_void, c_double, c_int),
-    webkit_web_view_new: unsafe extern "C" fn() -> *mut c_void,
+    webkit_settings_new: unsafe extern "C" fn() -> *mut c_void,
+    webkit_settings_set_hardware_acceleration_policy: unsafe extern "C" fn(*mut c_void, c_int),
+    webkit_web_view_new_with_settings: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     webkit_web_view_load_uri: unsafe extern "C" fn(*mut c_void, *const c_char),
     webkit_print_operation_new: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     webkit_print_operation_set_print_settings: unsafe extern "C" fn(*mut c_void, *mut c_void),
@@ -150,7 +152,10 @@ impl Api {
             gtk_page_setup_set_paper_size: f!(gtk_page_setup_set_paper_size),
             gtk_page_setup_set_top_margin: f!(gtk_page_setup_set_top_margin), gtk_page_setup_set_bottom_margin: f!(gtk_page_setup_set_bottom_margin),
             gtk_page_setup_set_left_margin: f!(gtk_page_setup_set_left_margin), gtk_page_setup_set_right_margin: f!(gtk_page_setup_set_right_margin),
-            webkit_web_view_new: f!(webkit_web_view_new), webkit_web_view_load_uri: f!(webkit_web_view_load_uri),
+            webkit_settings_new: f!(webkit_settings_new),
+            webkit_settings_set_hardware_acceleration_policy: f!(webkit_settings_set_hardware_acceleration_policy),
+            webkit_web_view_new_with_settings: f!(webkit_web_view_new_with_settings),
+            webkit_web_view_load_uri: f!(webkit_web_view_load_uri),
             webkit_print_operation_new: f!(webkit_print_operation_new),
             webkit_print_operation_set_print_settings: f!(webkit_print_operation_set_print_settings),
             webkit_print_operation_set_page_setup: f!(webkit_print_operation_set_page_setup),
@@ -165,6 +170,10 @@ impl Api {
 struct Job { api: Api, view: *mut c_void, out: Option<String>, code: i32 }
 
 const WEBKIT_LOAD_FINISHED: c_int = 3;
+/// `WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER`. Printing only lays out and draws static pages, so
+/// software rendering also avoids GDK aborting when a Wayland/GL driver in the helper cannot make
+/// an OpenGL context (seen with Plasma Wayland and NVIDIA).
+const WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER: c_int = 2;
 const GTK_UNIT_POINTS: c_int = 1;
 const WEBKIT_PRINT_OPERATION_RESPONSE_PRINT: c_int = 0;
 
@@ -270,7 +279,9 @@ pub fn helper_main(args: &[String]) -> i32 {
         let a = &(*job).api;
         let window = (a.gtk_offscreen_window_new)();
         (a.gtk_window_set_default_size)(window, 800, 1000);
-        let view = (a.webkit_web_view_new)();
+        let settings = (a.webkit_settings_new)();
+        (a.webkit_settings_set_hardware_acceleration_policy)(settings, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
+        let view = (a.webkit_web_view_new_with_settings)(settings);
         (*job).view = view;
         (a.gtk_container_add)(window, view);
         (a.gtk_widget_show_all)(window);

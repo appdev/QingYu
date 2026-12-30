@@ -19,10 +19,13 @@ pub fn html_to_blocks(html: &str) -> Vec<Block> {
     let mut sizes = Sizes::default();
     sized_text(&root, None, &mut sizes);
     BODY.with(|b| b.set((sizes.most(), sizes.chars())));
-    container(&root, &Ctx::default(), &mut out);
+    let mut explicit_headings = false;
+    let lark_doc = has_lark_doc(&dom.document, &mut explicit_headings);
+    let explicit_headings = lark_doc || explicit_headings;
+    container(&root, &Ctx { explicit_headings, ..Ctx::default() }, &mut out);
     join_split_tables(&mut out);
     // Markdown typed into another app's rich text still converts (inline).
-    if !has_class(&dom.document, "lark-doc") {
+    if !lark_doc {
         reparse_markdown(&mut out);
     }
     out
@@ -44,8 +47,27 @@ fn join_split_tables(out: &mut Vec<Block>) {
     out.iter_mut().for_each(|b| join_split_tables(&mut b.children));
 }
 
-fn has_class(n: &Handle, class: &str) -> bool {
-    has_own_class(n, class) || n.children.borrow().iter().any(|c| has_class(c, class))
+// A clipped selection may keep only Feishu's line classes. Detect them before
+// walking the outer wrappers, which can also promote paragraphs by font size.
+// Only a full lark-doc suppresses Markdown reparsing.
+fn has_lark_doc(n: &Handle, explicit: &mut bool) -> bool {
+    if let Some(class) = attr(n, "class") {
+        let has = |name| class.split_whitespace().any(|c| c == name);
+        if has("lark-doc") { return true }
+        if !*explicit && has("ace-line") && (class.split_whitespace().any(|c| c.starts_with("old-record-id-"))
+            || (tag(n).as_deref() == Some("li") && attr(n, "data-list").as_deref() == Some("number"))) {
+            *explicit = true;
+        }
+        // A clipped numbered selection can lose the root and record IDs.
+        // The list still identifies the surrounding body, even before the list.
+        if !*explicit && tag(n).as_deref() == Some("ol")
+            && class.split_whitespace().filter_map(|c| c.strip_prefix("list-number")).any(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            && n.children.borrow().iter().any(|li| tag(li).as_deref() == Some("li") && attr(li, "data-list").as_deref() == Some("number")) {
+            *explicit = true;
+        }
+    }
+    if !*explicit && attr(n, "data-lark-html-role").as_deref() == Some("root") { *explicit = true; }
+    n.children.borrow().iter().any(|c| has_lark_doc(c, explicit))
 }
 
 fn has_own_class(n: &Handle, class: &str) -> bool {
@@ -126,6 +148,8 @@ const BLOCK: &[&str] = &[
 
 #[derive(Clone, Default)]
 struct Ctx {
+    // Feishu uses h1–h6 for headings. A larger font alone does not change a paragraph or list item.
+    explicit_headings: bool,
     marks: Marks,
     align: Option<Align>,
     /// The font size in px the elements around set, if any.
@@ -221,15 +245,29 @@ fn all_in_code(n: &Handle) -> bool {
     walk(n, &mut code) && code
 }
 
+// Only the effective declarations identify a code editor. A later font shorthand
+// also replaces font-family, unless the earlier declaration was important.
+fn code_style<'a>(st: &'a [(String, String)], keys: &[&str]) -> Option<&'a str> {
+    let mut last = None;
+    for (k, v) in st.iter().rev() {
+        if !keys.contains(&k.as_str()) || v.is_empty() { continue }
+        if let Some((value, priority)) = v.rsplit_once('!') && priority.trim() == "important" {
+            return Some(value.trim_end())
+        }
+        last.get_or_insert(v.as_str());
+    }
+    last
+}
+
 /// The box a code editor puts its copy in: `white-space: pre` in a monospace face.
 fn editor_code(st: &[(String, String)]) -> bool {
-    st.iter().any(|(k, v)| k == "white-space" && v == "pre") && mono(st)
+    code_style(st, &["white-space"]) == Some("pre") && mono(st)
 }
 
 /// A monospace face set in `font-family` or the `font` shorthand.
 fn mono(st: &[(String, String)]) -> bool {
     const FACES: [&str; 12] = ["monospace", "menlo", "consolas", "monaco", "courier", "sf mono", "jetbrains mono", "fira code", "cascadia", "roboto mono", "source code", "ubuntu mono"];
-    st.iter().any(|(k, v)| (k == "font-family" || k == "font") && FACES.iter().any(|m| v.contains(m)))
+    code_style(st, &["font-family", "font"]).is_some_and(|v| FACES.iter().any(|m| v.contains(m)))
 }
 
 /// A `<pre>` that is code: a language, all its text in `<code>`, or set in a monospace face of
@@ -696,7 +734,7 @@ fn node(n: &Handle, ctx: &Ctx, out: &mut Vec<Block>, para: &mut RichText) {
                     container(n, &bctx, out);
                     // Big text (a styled title) reads as a heading, by how big (#607).
                     // One paragraph only: a box holding a title and its byline isn't all title.
-                    if out.len() == before + 1 && let Some(level) = heading_for_size(n, ctx.font) {
+                    if !bctx.explicit_headings && out.len() == before + 1 && let Some(level) = heading_for_size(n, ctx.font) {
                         for b in &mut out[before..] {
                             if matches!(b.kind, BlockKind::Text) && b.children.is_empty() {
                                 b.kind = BlockKind::Heading { level, seq_auto: false };
@@ -917,7 +955,10 @@ fn list(n: &Handle, ctx: &Ctx, out: &mut Vec<Block>, ordered: bool) {
         match tag(c).as_deref() {
             Some("li") => {
                 let seq = if items.is_empty() { start } else { None };
-                items.push(item(c, ctx, ordered, seq));
+                // A clipped Feishu numbered list may have lost its root wrapper.
+                if ordered && !ctx.explicit_headings && attr(c, "data-list").as_deref() == Some("number") {
+                    items.push(item(c, &Ctx { explicit_headings: true, ..ctx.clone() }, ordered, seq));
+                } else { items.push(item(c, ctx, ordered, seq)); }
             }
             // A list nested straight in a list belongs to the item before it.
             Some(t @ ("ul" | "ol")) => {
@@ -1284,7 +1325,7 @@ fn table(n: &Handle, ctx: &Ctx) -> Option<Block> {
                 }
             }
             let mut blocks = vec![];
-            container(td, &Ctx { align: align_of(td, &style(td)).or(ctx.align), ..Ctx::default() }, &mut blocks);
+            container(td, &Ctx { explicit_headings: ctx.explicit_headings, align: align_of(td, &style(td)).or(ctx.align), ..Ctx::default() }, &mut blocks);
             // Cells hold no nested tables.
             blocks.retain(|b| !matches!(b.kind, BlockKind::Table(_)));
             if blocks.is_empty() {
@@ -1309,7 +1350,7 @@ fn table(n: &Handle, ctx: &Ctx) -> Option<Block> {
     }
     let head = trs.iter().take_while(|(_, h)| *h).count();
     let header_rows = if head > 0 { head } else { usize::from(all_th.first().copied().unwrap_or(false)) };
-    let mut t = Table { col_widths: col_widths(n, &trs, ncols), header_rows, header_col: false, caption: None, rows, nowrap: vec![] };
+    let mut t = Table { markdown_widths: None, col_widths: col_widths(n, &trs, ncols), header_rows, header_col: false, caption: None, rows, nowrap: vec![] };
     t.repair();
     Some(Block::new(BlockKind::Table(t), RichText::default()))
 }
@@ -1435,11 +1476,22 @@ fn drawn_table(group: &[String]) -> Option<Vec<String>> {
 
 /// Lines of code a terminal drew without their fences: most of them look like code.
 fn looks_code(group: &[String]) -> bool {
-    const LEADS: &[&str] = &["fn ", "pub ", "let ", "use ", "impl ", "struct ", "enum ", "match ", "if ", "} else", "for ", "while ", "return", "def ", "class ", "import ", "from ", "const ", "var ", "function ", "async ", "await ", "export ", "#include", "int ", "void ", "package ", "func ", "$ ", ">>> ", "//", "# ", "SELECT ", "try", "except", "catch"];
+    const LEADS: &[&str] = &["fn ", "pub ", "let ", "use ", "impl ", "struct ", "enum ", "match ", "if ", "} else", "for ", "while ", "def ", "class ", "import ", "from ", "const ", "var ", "function ", "async ", "await ", "export ", "#include", "int ", "void ", "package ", "func ", "$ ", ">>> ", "//", "# ", "SELECT "];
     if group.len() < 2 || md_block_start(group[0].trim_start()) { return false; }
+    // A wrapped sentence can start several lines with "if", "for" or "use".
+    // Keep the keyword heuristic for indented bodies and lines with code syntax.
+    if group.last().is_some_and(|l| l.trim_end().ends_with(['.', '?', '!', '。', '？', '！']))
+        && group.iter().all(|l| indent_of(l) == indent_of(&group[0]) && l.split_whitespace().nth(1).is_some()
+            && l.chars().all(|c| c.is_alphabetic() || c.is_whitespace() || ".,?!，。？！".contains(c))) { return false }
     let code = group.iter().filter(|l| {
         let t = l.trim();
-        t.ends_with(['{', '}', ';', '[', ']']) || t.starts_with(['}', ')', ']', '@']) || LEADS.iter().any(|k| t.starts_with(k)) || t.contains(" = ") || t.contains("=>") || t.contains("::") || t.contains("();")
+        // Match whole keywords, not wrapped prose such as "trying" and "returning" (#619).
+        let keyword = ["return", "try", "except", "catch"].iter().any(|k| {
+            t.strip_prefix(k).is_some_and(|rest| !rest.starts_with(|c: char| c == '_' || c.is_alphanumeric()))
+        });
+        keyword || t.ends_with(['{', '}', ';', '[', ']']) || t.starts_with(['}', ')', ']', '@']) || LEADS.iter().any(|k| t.starts_with(k))
+            // An inline example in an explanation is not a bare code line.
+            || [" = ", "=>", "::", "();"].iter().any(|op| next_delim(t, 0, op).is_some())
     }).count();
     code * 5 >= group.len() * 3
 }
@@ -2443,7 +2495,7 @@ pub fn pipe_table(lines: &[&str]) -> Option<(Block, usize)> {
         })
         .collect();
     let col_widths = pipe_table_widths(&rows, ncols);
-    let mut t = Table { col_widths, header_rows: 1, header_col: false, caption: None, rows, nowrap: vec![] };
+    let mut t = Table { markdown_widths: Some(col_widths.as_slice().into()), col_widths, header_rows: 1, header_col: false, caption: None, rows, nowrap: vec![] };
     t.repair();
     Some((Block::new(BlockKind::Table(t), RichText::default()), n))
 }
@@ -2579,7 +2631,7 @@ pub fn spreadsheet_table(rows: Vec<Vec<String>>, ncols: usize) -> Block {
         }).collect())
         .collect();
     let col_widths = pipe_table_widths(&rows, ncols);
-    let mut t = Table { col_widths, header_rows: 0, header_col: false, caption: None, rows, nowrap: vec![] };
+    let mut t = Table { markdown_widths: Some(col_widths.as_slice().into()), col_widths, header_rows: 0, header_col: false, caption: None, rows, nowrap: vec![] };
     t.repair();
     Block::new(BlockKind::Table(t), RichText::default())
 }
@@ -2726,7 +2778,7 @@ pub fn md_inline(s: &str) -> RichText {
             let delim = &rest[..n];
             if let Some(end) = find_run(&rest[n..], delim, b'`') {
                 let inner = &rest[n..n + end];
-                let inner = if inner.len() > 2 && inner.starts_with(' ') && inner.ends_with(' ') { &inner[1..inner.len() - 1] } else { inner };
+                let inner = if inner.starts_with(' ') && inner.ends_with(' ') && !inner.trim_matches(' ').is_empty() { &inner[1..inner.len() - 1] } else { inner };
                 if !inner.is_empty() {
                     flush(&mut plain, &mut out);
                     out.push(inner, Marks { code: true, ..Marks::default() });
@@ -3291,6 +3343,78 @@ mod tests {
     }
 
     #[test]
+    fn feishu_numbered_body_keeps_its_role_despite_large_text() {
+        let list = r#"<ol><li><h3>项目进展</h3></li><li><div style="font-size:20px">有序正文</div></li></ol>"#;
+        let body = r#"<p style="font-size:20px">普通正文</p><p style="font-size:14px">这是一段较长的说明用于模拟飞书文档中占正文多数的默认字号</p>"#;
+        for marker in [r#"class="lark-doc""#, r#"data-lark-html-role="root""#] {
+            let x = xml(&format!("<div {marker}>{list}{body}</div>"));
+            assert!(x.contains(r#"<h3 seq="auto">项目进展</h3>"#), "{x}");
+            assert!(x.contains("<li>有序正文</li>") && x.contains("<p>普通正文</p>"), "{x}");
+        }
+        let wrapped = xml(r#"<div><div data-lark-html-role="root"><p style="font-size:28px">普通正文</p></div></div>"#);
+        assert!(wrapped.contains("<p>普通正文</p>"), "{wrapped}");
+        let x = xml(r#"<ol><li data-list="number"><div style="font-size:24px">编号</div></li></ol>"#);
+        assert!(x.contains("<li>编号</li>") && !x.contains("<h"), "{x}");
+        // Generic web pages still infer headings from large text (#607).
+        assert!(xml(body).contains("<h2>普通正文</h2>"));
+    }
+
+    #[test]
+    fn feishu_clipped_numbered_selection_keeps_sibling_paragraphs() {
+        let other = xml(r#"<div class="ace-line" style="font-size:24px">大标题</div><div style="font-size:14px">较长的正文用于模拟非飞书的普通网页。</div>"#);
+        assert!(other.contains("<h2>大标题</h2>"), "{other}");
+        let x = xml(r#"<ol class="list-number1"><li class="ace-line old-record-id-A" data-list="number"><div>编号</div></li></ol>
+            <div class="ace-line old-record-id-B" style="font-size:24px">普通正文</div>
+            <div class="ace-line old-record-id-C" style="font-size:14px">其余普通正文用于模拟默认字号占大多数的情况。</div>
+            <h2>实际标题</h2>"#);
+        assert!(x.contains("<li>编号</li>") && x.contains("<p>普通正文</p>") && x.contains("<h2>实际标题</h2>"), "{x}");
+    }
+
+    #[test]
+    fn feishu_numbered_lines_without_record_ids_keep_sibling_roles() {
+        let x = xml(r#"<div style="font-size:24px">前言</div>
+            <ol><li class="ace-line" data-list="number"><h3>进展</h3></li>
+            <li class="ace-line" data-list="number"><div>编号正文</div></li></ol>
+            <div style="font-size:24px">后记</div>
+            <div style="font-size:14px">这段普通正文占大多数字符，以便在缺少飞书标记时触发字号推断。</div>"#);
+        for expected in ["<p>前言</p>", r#"<h3 seq="auto">进展</h3>"#, "<li>编号正文</li>", "<p>后记</p>"] {
+            assert!(x.contains(expected), "{x}");
+        }
+    }
+
+    #[test]
+    fn feishu_numbered_clip_keeps_coloured_body_and_explicit_heading_across_units() {
+        // select.html's list-numberN and data-list pair, without the outer div
+        // and per-record classes. All five sizes describe 24px on a 16px page.
+        for size in ["24px", "18pt", "1.5em", "150%", "1.5rem"] {
+            let x = xml(&format!(r#"<div style="font-size:16px">
+                <p><span style="font-size:{size};color:rgb(0 128 128)">前言</span></p>
+                <ol class="list-number2"><li data-list="number"><h3>第三层</h3></li>
+                <li data-list="number"><div style="font-size:{size}"><span style="color:rgb(255 0 102)">编号正文</span></div></li></ol>
+                <p style="font-size:{size}">后记</p><p>这是一段较长的普通正文用于确定默认字号，前后段落都应保留。</p>
+                </div>"#));
+            for expected in [r##"<p><span text-color="#008080">前言</span></p>"##, r#"<h3 seq="auto">第三层</h3>"#,
+                r##"<li><span text-color="#ff0066">编号正文</span></li>"##, "<p>后记</p>"] {
+                assert!(x.contains(expected), "{size}: {x}");
+            }
+        }
+        // An ordinary site's list class alone must not turn off size inference.
+        let other = xml(r#"<ol class="list-number2"><li>项目</li></ol><p style="font-size:18pt">标题</p><p>一段较长的网页正文用于确定字号。</p>"#);
+        assert!(other.contains("<h2>标题</h2>"), "{other}");
+    }
+
+    #[test]
+    fn feishu_numbered_table_cell_keeps_large_body_as_text() {
+        let blocks = html_to_blocks(r#"<div class="lark-doc"><table><tr>
+            <td><ol><li><div style="font-size:28px">编号正文</div></li></ol></td>
+            <td><p style="font-size:24px">普通正文</p><p>较长的说明用于确定默认字号，表格内也不应按字号提升标题。</p></td>
+            </tr></table></div>"#);
+        let t = table_of(&blocks).unwrap();
+        assert!(matches!(t.rows[0][0].blocks[0].kind, super::BlockKind::Ordered { .. }));
+        assert!(matches!(t.rows[0][1].blocks[0].kind, super::BlockKind::Text));
+    }
+
+    #[test]
     fn feishu_numbered_heading_is_one_heading() {
         // Feishu's H3 with 标题自动编号 is a heading in a list item (#594): one numbered heading, not
         // an empty item and the heading on a line of its own; the list's items around it stay items.
@@ -3784,6 +3908,47 @@ mod code_paste_tests {
         assert_eq!(html("<p><code>inline</code> 正文</p>"), [false]);
         // White space kept, but not in a monospace face (a chat app's message).
         assert_eq!(html("<div style=\"white-space: pre\">一\n二</div>"), [false]);
+    }
+
+    #[test]
+    fn overridden_pre_whitespace_does_not_make_web_prose_a_code_block() {
+        let paste = |ws: &str| super::html_to_blocks(&format!("<div style='font-family:monospace;{ws}'>Keep this text</div>"));
+        for ws in ["white-space:pre-wrap", "white-space:pre; white-space:pre-wrap", "white-space:pre-wrap!important; white-space:pre"] {
+            let blocks = paste(ws);
+            assert_eq!(kinds(&blocks), [false], "{ws}");
+            assert_eq!(blocks[0].text.text, "Keep this text");
+        }
+        assert_eq!(kinds(&paste("white-space:pre-wrap; white-space:pre")), [true]);
+        assert_eq!(kinds(&paste("white-space:pre ! important; white-space:pre-wrap")), [true]);
+        assert_eq!(kinds(&paste("white-space:pre; font: 14px Arial")), [false]);
+        assert_eq!(kinds(&paste("white-space:pre; font-family: Arial !important; font-family: Menlo")), [false]);
+        assert_eq!(kinds(&paste("white-space:pre; font:14px Arial; font-family:Menlo")), [true]);
+    }
+
+    #[test]
+    fn terminal_inline_code_examples_do_not_fence_the_explanation() {
+        let text = "• Compare `foo = bar` with\n  the ``a::b`` example.";
+        let md = super::terminal_text(text).unwrap();
+        assert_eq!(md, "Compare `foo = bar` with the ``a::b`` example.");
+        let blocks = super::markdown_to_blocks(&md, super::Off::default());
+        assert_eq!(kinds(&blocks), [false]);
+        assert_eq!(blocks[0].text.text, "Compare foo = bar with the a::b example.");
+        assert_eq!(blocks[0].text.runs.iter().filter(|r| r.marks.code).count(), 2);
+        let code = "• name = `value`\n  log();";
+        assert_eq!(super::terminal_text(code).unwrap(), "```\nname = `value`\nlog();\n```");
+    }
+
+    #[test]
+    fn terminal_prose_with_keyword_prefixes_stays_text() {
+        use super::terminal_text as t;
+        let prose = "• trying to avoid\n  catching colds while\n  returning home";
+        assert_eq!(t(prose).unwrap(), "trying to avoid catching colds while returning home");
+        let wrapped = "• if you need help,\n  use the example\n  from the guide.";
+        assert_eq!(t(wrapped).unwrap(), "if you need help, use the example from the guide.");
+        let imports = "• from os import path\n  import sys";
+        assert_eq!(t(imports).unwrap(), "```\nfrom os import path\nimport sys\n```");
+        let code = "• try:\n      return result\n  except Exception:\n      return None";
+        assert_eq!(t(code).unwrap(), "```\ntry:\n    return result\nexcept Exception:\n    return None\n```");
     }
 
     #[test]

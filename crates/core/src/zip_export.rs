@@ -204,7 +204,7 @@ pub fn plan(top: &Path, folder: &Path) -> Result<Plan> {
     for (abs, name) in &p.copies {
         if !done.contains(name) { entries.push(Entry { name: name.clone(), data: Data::File(abs.clone()) }) }
     }
-    let root = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Quiet".into());
+    let root = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "QingYu".into());
     Ok(Plan { root, entries, copied, missing: p.missing.into_iter().collect() })
 }
 

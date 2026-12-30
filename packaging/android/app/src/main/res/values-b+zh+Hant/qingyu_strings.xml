@@ -1,3 +1,6 @@
 <resources>
     <string name="app_name">輕羽</string>
+    <string name="invalid_qingyu_qr">這不是輕羽的裝置 QR Code。</string>
+    <string name="qingyu_scan_title">掃碼登入</string>
+    <string name="qingyu_scan_close">關閉</string>
 </resources>

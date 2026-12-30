@@ -17,7 +17,7 @@ pub fn window(a: &Args, out: &mut String) -> R<()> {
     let mut req = json!({ "op": "window", "action": action });
     if let Some(w) = a.get("window") { req["window"] = json!(w); }
     match action {
-        "front" | "center" | "maximize" | "minimize" | "status" => { if a.pos.len() > 1 { return Err(fail("usage", format!("quiet window {action} takes no {:?}", a.pos[1]))); } }
+        "front" | "center" | "maximize" | "minimize" | "status" => { if a.pos.len() > 1 { return Err(fail("usage", format!("qingyu window {action} takes no {:?}", a.pos[1]))); } }
         "fullscreen" => { if a.has("exit") { req["exit"] = json!(true); } }
         "size" => {
             let (w, h) = pair(a.pos.get(1).map(String::as_str), &['x', 'X', '×', '*', ','], "size WxH, e.g. 1280x800")?;
@@ -28,25 +28,25 @@ pub fn window(a: &Args, out: &mut String) -> R<()> {
             let (x, y) = pair(a.pos.get(1).map(String::as_str), &[','], "move X,Y, e.g. 100,80 (from the screen's top-left)")?;
             (req["x"], req["y"]) = (json!(x), json!(y));
         }
-        _ => return Err(fail("usage", format!("unknown window command {action:?}")).hint("quiet window front|fullscreen [--exit]|center|size WxH|move X,Y [--screen N]|maximize|minimize|status")),
+        _ => return Err(fail("usage", format!("unknown window command {action:?}")).hint("qingyu window front|fullscreen [--exit]|center|size WxH|move X,Y [--screen N]|maximize|minimize|status")),
     }
     if let Some(n) = a.get("screen") {
         if !matches!(action, "move" | "center") { return Err(fail("usage", "--screen goes with move and center")); }
-        req["screen"] = json!(n.parse::<u64>().ok().filter(|n| *n >= 1).ok_or_else(|| fail("bad_args", format!("--screen {n}: a number from 1 (quiet window status shows each window's)")))?);
+        req["screen"] = json!(n.parse::<u64>().ok().filter(|n| *n >= 1).ok_or_else(|| fail("bad_args", format!("--screen {n}: a number from 1 (qingyu window status shows each window's)")))?);
     }
-    if a.has("dry-run") { *out += &if a.has("json") { format!("{}\n", json!({ "request": req, "dry_run": true })) } else { format!("would ask Quiet: {req}\n") }; return Ok(()); }
+    if a.has("dry-run") { *out += &if a.has("json") { format!("{}\n", json!({ "request": req, "dry_run": true })) } else { format!("would ask QingYu: {req}\n") }; return Ok(()); }
     // A note whose app no longer listens (killed, its pid since taken by another program) is
     // dropped and the next one asked; with none left, `front` starts Quiet.
     let v = loop {
         let app = match running() {
             Some(app) => app,
             None if action == "front" => start()?,
-            None => return Err(fail("not_running", "Quiet is not running").hint("quiet window front starts it")),
+            None => return Err(fail("not_running", "QingYu is not running").hint("qingyu window front starts it")),
         };
         match control::ask(&app, &req, Duration::from_secs(12)) {
             Ok(v) => break v,
             Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound) => control::forget(app.pid),
-            Err(e) => return Err(fail("not_running", format!("Quiet did not answer: {e}")).hint("is it still starting? try again in a moment")),
+            Err(e) => return Err(fail("not_running", format!("QingYu did not answer: {e}")).hint("is it still starting? try again in a moment")),
         }
     };
     if let Some(e) = v.get("error") {
@@ -56,7 +56,7 @@ pub fn window(a: &Args, out: &mut String) -> R<()> {
     }
     if a.has("json") { *out += &format!("{v}\n"); return Ok(()); }
     for w in v.get("windows").and_then(Value::as_array).into_iter().flatten().chain(v.get("window")) { *out += &line(w); }
-    if v.get("windows").and_then(Value::as_array).is_some_and(|l| l.is_empty()) { *out += "Quiet is running with no window open (quiet window front opens one)\n"; }
+    if v.get("windows").and_then(Value::as_array).is_some_and(|l| l.is_empty()) { *out += "QingYu is running with no window open (qingyu window front opens one)\n"; }
     let screens: Vec<String> = v.get("screens").and_then(Value::as_array).into_iter().flatten()
         .map(|d| format!("{} {}×{}{}", d["screen"], n(&d["width"]), n(&d["height"]), if d["main"] == true { " (main)" } else { "" })).collect();
     if !screens.is_empty() { *out += &format!("screens: {}\n", screens.join(", ")); }
@@ -65,11 +65,11 @@ pub fn window(a: &Args, out: &mut String) -> R<()> {
 
 /// `1280x800` / `100,80`: two numbers.
 fn pair(s: Option<&str>, seps: &[char], usage: &str) -> R<(f64, f64)> {
-    let s = s.ok_or_else(|| fail("usage", format!("quiet window {usage}")))?;
+    let s = s.ok_or_else(|| fail("usage", format!("qingyu window {usage}")))?;
     let mut it = s.splitn(2, |c| seps.contains(&c)).map(|p| p.trim().trim_end_matches("px").parse::<f64>());
     match (it.next(), it.next()) {
         (Some(Ok(a)), Some(Ok(b))) if a.is_finite() && b.is_finite() => Ok((a, b)),
-        _ => Err(fail("bad_args", format!("{s:?}: quiet window {usage}"))),
+        _ => Err(fail("bad_args", format!("{s:?}: qingyu window {usage}"))),
     }
 }
 
@@ -123,15 +123,15 @@ fn start() -> R<Instance> {
         (_, Some(b)) if cfg!(target_os = "macos") && !own_env => std::process::Command::new("open").arg("-a").arg(b).status().map(|s| s.success()),
         (Some(a), _) => detached(a).map(|_| true),
         (None, _) if cfg!(target_os = "macos") => std::process::Command::new("open").args(["-b", "com.s1dashu.quietmd"]).status().map(|s| s.success()),
-        (None, _) => return Err(fail("not_running", "Quiet is not running, and this quiet came without it").hint("start Quiet yourself, or use the quiet that comes with it")),
+        (None, _) => return Err(fail("not_running", "QingYu is not running, and this qingyu came without it").hint("start QingYu yourself, or use the qingyu that comes with it")),
     };
-    if !started.unwrap_or(false) { return Err(fail("launch", "could not start Quiet")); }
+    if !started.unwrap_or(false) { return Err(fail("launch", "could not start QingYu")); }
     let until = Instant::now() + Duration::from_secs(30);
     while Instant::now() < until {
         if let Some(i) = control::instances().into_iter().find(|i| !before.contains(&i.pid)) { return Ok(i); }
         std::thread::sleep(Duration::from_millis(200));
     }
-    Err(fail("launch", "Quiet was started but did not answer within 30 seconds"))
+    Err(fail("launch", "QingYu was started but did not answer within 30 seconds"))
 }
 
 /// The app on its own, not tied to this terminal.

@@ -350,7 +350,7 @@ impl PdfView {
                 (if locked { tr("修改密码", "Change the password") } else { tr("设置密码", "Set a password") }, if locked { tr("修改", "Change") } else { tr("设置", "Set") }, vec![
                     group(if locked { tr("新密码", "New password") } else { tr("密码", "Password") }, field(0, cx).into_any_element()),
                     group(tr("再输入一次", "Again"), field(1, cx).into_any_element()),
-                    small(tr("以后每次打开这个文件都要输入密码。Quiet 不保存密码，忘了就打不开了。", "The file asks for it every time it is opened. Quiet doesn’t keep it: without it the file can’t be opened.")).into_any_element(),
+                    small(tr("以后每次打开这个文件都要输入密码。轻羽不保存密码，忘了就打不开了。", "The file asks for it every time it is opened. QingYu doesn’t keep it: without it the file can’t be opened.")).into_any_element(),
                 ])
             }
             Kind::Info => {

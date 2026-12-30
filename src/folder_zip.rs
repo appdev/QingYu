@@ -37,7 +37,7 @@ pub(crate) fn export(store: &crate::shared_store::SharedStore, dir: PathBuf, win
     use crate::ui::ToastKind;
     let h = window.window_handle();
     let top = store.folder_of_path(&dir).and_then(|k| store.top_path(&k)).unwrap_or_else(|| dir.clone());
-    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Quiet".into());
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "QingYu".into());
     let path = save_path(&format!("{name}.zip"), cx);
     cx.spawn(async move |cx| {
         let Some(mut out) = path.await else { return };

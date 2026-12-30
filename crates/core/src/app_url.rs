@@ -165,7 +165,8 @@ impl std::fmt::Debug for Connection {
 impl Connection {
     pub fn parse(s: &str) -> Option<Connection> {
         let s = s.trim();
-        if let Some(rest) = s.strip_prefix("quietmd://").or_else(|| s.strip_prefix("QUIETMD://")) {
+        if let Some(rest) = s.strip_prefix("qingyumd://").or_else(|| s.strip_prefix("QINGYUMD://"))
+            .or_else(|| s.strip_prefix("quietmd://")).or_else(|| s.strip_prefix("QUIETMD://")) {
             let q = rest.split_once('?')?.1;
             let v = q.split('&').find_map(|p| p.strip_prefix("connect="))?;
             return Connection::parse(&unquery(v)?);
@@ -182,8 +183,8 @@ impl Connection {
 
     /// The link that carries it, to show or put in a QR code.
     pub fn link(&self) -> String { format!("{}/pair#{}", self.base, self.secret) }
-    /// The same as a `quietmd://` link: a phone's camera offers to open it in Quiet.
-    pub fn app_link(&self) -> String { format!("quietmd://open?view=sync&connect={}", query(&self.link()).replace('/', "%2F")) }
+    /// The same as a `qingyumd://` link: a phone's camera offers to open it in QingYu.
+    pub fn app_link(&self) -> String { format!("{SCHEME}://open?view=sync&connect={}", query(&self.link()).replace('/', "%2F")) }
 }
 
 /// `https://host[:port]` of an address someone pasted (`/pair` or other paths dropped); `http://`

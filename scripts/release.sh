@@ -54,8 +54,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <plist version="1.0"><dict>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <!-- Finder uses the localized display name when the bundle keeps its packaged name. -->
-<key>CFBundleName</key><string>Quiet</string>
-<key>CFBundleDisplayName</key><string>Quiet</string>
+<key>CFBundleName</key><string>QingYu</string>
+<key>CFBundleDisplayName</key><string>QingYu</string>
 <key>LSHasLocalizedDisplayName</key><true/>
 <key>CFBundleIdentifier</key><string>com.s1dashu.quietmd</string>
 <key>CFBundleExecutable</key><string>quiet_md</string>

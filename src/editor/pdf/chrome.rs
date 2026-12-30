@@ -221,7 +221,7 @@ impl Failure {
     fn said(&self) -> (&'static str, &'static str) {
         match self {
             Failure::Broken => (tr("打不开这个 PDF", "This PDF can’t be opened"), tr("文件不是 PDF，或者损坏得读不出来", "The file isn’t a PDF, or is too damaged to read")),
-            Failure::Encryption => (tr("打不开这个 PDF", "This PDF can’t be opened"), tr("它的加密方式这里还不支持", "It is encrypted in a way Quiet doesn’t support yet")),
+            Failure::Encryption => (tr("打不开这个 PDF", "This PDF can’t be opened"), tr("它的加密方式这里还不支持", "It is encrypted in a way QingYu doesn’t support yet")),
             Failure::TooBig => (tr("这个 PDF 太大了", "This PDF is too large"), tr("在这里打开会占用太多内存，可以用其他应用打开", "It would take too much memory here. You can open it in another app.")),
             Failure::Gone => (tr("找不到这个文件", "File not found"), tr("文件已移走或删除", "The file was moved or deleted")),
             Failure::Other => (tr("打不开这个 PDF", "This PDF can’t be opened"), tr("读取时出了问题", "Something went wrong while reading it")),

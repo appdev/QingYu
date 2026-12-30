@@ -1,13 +1,13 @@
-# Maintainer: Quiet <sidashu233@gmail.com>
+# Maintainer: QingYu <support@qynotes.com>
 # Contributor: carlos.quin
-# Kept in s1dashu/quiet-md under packaging/aur/quiet-md-bin; .github/workflows/aur.yml
+# Kept in appdev/QingYu under packaging/aur/quiet-md-bin; .github/workflows/aur.yml
 # rewrites pkgver and sha256sums with packaging/aur/update.sh on every release.
 pkgname=quiet-md-bin
 pkgver=0.2.1
 pkgrel=1
-pkgdesc='Quiet: local-first notes editor and command-line client (official binaries)'
+pkgdesc='QingYu: local-first notes editor and command-line client (official binaries)'
 arch=(x86_64)
-url='https://quiet.md'
+url='https://qynotes.com'
 license=(MIT)
 depends=(glibc libgcc fontconfig hicolor-icon-theme libx11 libxcb libxkbcommon libxkbcommon-x11 vulkan-icd-loader wayland xdg-utils)
 optdepends=('noto-fonts-cjk: CJK fonts'
@@ -15,8 +15,8 @@ optdepends=('noto-fonts-cjk: CJK fonts'
 provides=("quiet-md=$pkgver")
 conflicts=(quiet-md)
 options=(!strip !debug)
-_image="quiet-md-$pkgver-x86_64.AppImage"
-source=("$_image::https://github.com/s1dashu/quiet-md/releases/download/v$pkgver/$_image")
+_image="QingYu-$pkgver-x86_64.AppImage"
+source=("$_image::https://github.com/appdev/QingYu/releases/download/v$pkgver/$_image")
 noextract=("$_image")
 sha256sums=('cd48b857f1961e2b1bf7365b20bae5cac46a7d7d1021fd280f31b73cc346dd02')
 

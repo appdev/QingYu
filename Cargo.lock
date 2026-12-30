@@ -6497,6 +6497,7 @@ dependencies = [
  "jpeg-decoder",
  "js-sys",
  "katex-rs 0.4.1",
+ "libc",
  "libloading",
  "log",
  "lopdf",

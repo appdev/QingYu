@@ -136,7 +136,12 @@ pub(crate) fn prefs_changed(cx: &mut App) {
 fn refresh(ws: &mut Workspace, cx: &mut Context<Workspace>) {
     let filter = ws.settings.read(cx).settings_filter.clone();
     filter.update(cx, |f, cx| { f.placeholder_color = Theme::text_disabled(); f.set_placeholder(tr("搜索快捷键", "Search shortcuts"), cx) });
-    ws.search.update(cx, |f, _| f.placeholder_color = Theme::text_disabled());
+    // The window keeps its query field even when the search dialog is closed.
+    ws.search.update(cx, |f, cx| {
+        f.color = Theme::text();
+        f.placeholder_color = Theme::text_disabled();
+        cx.notify();
+    });
     if let Some(editor) = &ws.editor {
         editor.update(cx, |e, cx| { e.cache.borrow_mut().clear(); e.refresh_theme(); cx.notify(); });
     }

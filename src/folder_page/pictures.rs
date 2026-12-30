@@ -15,8 +15,10 @@ fn picture_names(dir: &std::path::Path, used: &std::collections::HashSet<PathBuf
     let mut out = vec![];
     for (i, e) in std::fs::read_dir(dir).ok()?.flatten().enumerate() {
         if i >= 4096 { return None }
-        let name = e.file_name().to_string_lossy().into_owned();
-        if !name.starts_with('.') && crate::masonry::scan::is_picture(&name) && !used.contains(&e.path()) { out.push((name, e.path())); }
+        let Ok(name) = e.file_name().into_string() else { continue };
+        if name.starts_with('.') || !scan::is_picture(&name) || used.contains(&e.path()) { continue }
+        // Match scan::walk before the first frame offers a folder like Album.PNG as a picture.
+        if e.file_type().is_ok_and(|kind| !kind.is_dir()) { out.push((name, e.path())); }
     }
     out.sort_by(|a, b| scan::natural(&a.0, &b.0));
     Some(out.into_iter().map(|(_, p)| p.into()).collect())
@@ -159,4 +161,27 @@ impl FolderPage {
 
     /// Whether the page shows the pictures of `folder`, an ordinary folder: its 「图片」 card opened.
     pub(crate) fn pictures_open(&self, folder: &str) -> bool { self.pics_open.as_deref() == Some(folder) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::picture_names;
+
+    #[test]
+    fn first_picture_list_matches_refresh_for_mixed_case_files_and_directories() {
+        let dir = fdl_core::vfs::TestDir::new("quiet-first-picture-list");
+        std::fs::create_dir_all(dir.join("Album.PNG")).unwrap();
+        for name in ["Album.PNG/inside.jpg", "Photo.PnG", ".hidden.JPG", "Read.PdF", "Notes.DocX", "Text.md"] {
+            std::fs::write(dir.join(name), b"fixture").unwrap();
+        }
+        let initial = picture_names(&dir, &Default::default()).unwrap();
+        let refreshed = crate::masonry::scan::scan(&dir, false).into_iter().map(|p| p.path).collect::<Vec<_>>();
+        assert_eq!(initial, refreshed);
+        assert_eq!(initial.len(), 1);
+        assert_eq!(&*initial[0], dir.join("Photo.PnG").as_path());
+        let used = std::collections::HashSet::from([dir.join("Photo.PnG")]);
+        assert!(picture_names(&dir, &used).unwrap().is_empty());
+        let nested = crate::masonry::scan::scan(&dir, true);
+        assert!(nested.iter().any(|p| p.name == "inside.jpg"));
+    }
 }

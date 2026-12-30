@@ -532,7 +532,7 @@ struct Parsed { title: String, icon: Option<String>, body: std::sync::Arc<str>, 
 /// outlives updates: a new version reading every document again made its first
 /// launch after 重启以更新 the slow one (2 s for 15,000 notes on a Mac, far longer on
 /// Windows).
-const PARSED_CACHE: u32 = 14;
+const PARSED_CACHE: u32 = 16;
 
 /// What `list` parsed, by id: (the file's modified time and length then, what it said).
 type ParsedMap = HashMap<String, (web_time::SystemTime, u64, Parsed)>;
@@ -4132,6 +4132,8 @@ impl Store {
             rendered = format!("{front}{}", crate::markdown::write_file_with(doc, "", &crate::markdown::Options { library_dir: Some(&self.top_dir), dir: file.parent(), tables: Some(crate::table::block_markdown), ..Default::default() }).text);
             &rendered
         };
+        // A copy is a new file. Keep explicit column sizes in its own index entry.
+        if let Some(m) = self.index.get_mut(&id) { m.table_widths = crate::markdown::table_widths(&doc.blocks); }
         if let Err(e) = self.write_file(&self.path(&id), text.as_bytes()).and_then(|_| self.save_index()) { self.index.remove(&id); return Err(e); }
         self.record_file_change(&id, None);
         drop(lock);
@@ -6300,6 +6302,26 @@ mod tests {
     }
 
     #[test]
+    fn markdown_duplicate_preserves_manual_table_widths() {
+        let lib = Lib::new("md-copy-widths");
+        drop(lib.open());
+        crate::vfs::write(lib.0.join("Table.md"), "| a | b |\n| --- | --- |\n| 1 | 2 |\n").unwrap();
+        let mut s = lib.open();
+        let id = s.list().into_iter().find(|e| e.title == "Table").unwrap().id;
+        let mut doc = s.load(&id).unwrap();
+        let crate::model::BlockKind::Table(t) = &mut doc.blocks[0].kind else { panic!() };
+        t.col_widths = vec![133., 217.];
+        s.save(&id, &doc).unwrap();
+        let copy = s.duplicate(&id, "Copy").unwrap();
+        drop(s);
+        let s = lib.open();
+        for page in [id, copy] {
+            let doc = s.load(&page).unwrap();
+            assert_eq!(crate::markdown::table_widths(&doc.blocks), vec![vec![133., 217.]]);
+        }
+    }
+
+    #[test]
     fn markdown_table_widths_survive_reopening() {
         let lib = Lib::new("md-widths");
         let text = "# 表\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n> | x | y | z |\n> | - | - | - |\n> | 1 | 2 | 3 |\n";
@@ -7668,7 +7690,7 @@ mod tests {
     /// `PARSED_CACHE`, then set `DIGEST` to what this test prints.
     #[test]
     fn parsed_cache_digest_follows_parsed_cache() {
-        const DIGEST: (u32, &str) = (14, "e5e0b2e12c04b44f492b1c84");
+        const DIGEST: (u32, &str) = (16, "e5e0b2e12c04b44f492b1c84");
         let lib = Lib::new("listcache-digest");
         let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
         crate::vfs::create_dir_all(lib.0.join("vault/Folder")).unwrap();

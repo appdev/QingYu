@@ -28,11 +28,11 @@ fn next() -> impl std::future::Future<Output = Request> {
 pub fn listen(cx: &mut App) {
     let served = fdl_core::control::serve(move |r| {
         let (tx, rx) = std::sync::mpsc::channel();
-        let Ok(mut q) = QUEUE.lock() else { return fail("gone", "Quiet is quitting") };
+        let Ok(mut q) = QUEUE.lock() else { return fail("gone", "QingYu is quitting") };
         q.push((r, tx));
         drop(q);
         if let Some(w) = WAKER.lock().ok().and_then(|mut w| w.take()) { w.wake(); }
-        rx.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| fail("busy", "Quiet did not answer in time"))
+        rx.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| fail("busy", "QingYu did not answer in time"))
     });
     if let Err(e) = served { crate::logging::write(&format!("quiet window: no control channel: {e}")); return; }
     cx.on_app_quit(|_| { fdl_core::control::stop(); async {} }).detach();
@@ -108,7 +108,7 @@ fn act(r: &Value, cx: &mut App) -> Result<Option<AnyWindowHandle>, Value> {
     if all.is_empty() && action == "front" { crate::open_main_window(false, None, cx); cx.activate(true); return Ok(windows(cx).first().copied()); }
     let target = match r["window"].as_str().filter(|s| !s.is_empty()) {
         None if action == "status" => return Ok(None),
-        None => all.first().copied().ok_or_else(|| fail("no_window", "Quiet has no window open").hint("quiet window front opens one"))?,
+        None => all.first().copied().ok_or_else(|| fail("no_window", "QingYu has no window open").hint("qingyu window front opens one"))?,
         Some(spec) => pick(spec, &all, cx)?,
     };
     if action == "status" { return Ok(Some(target)); }

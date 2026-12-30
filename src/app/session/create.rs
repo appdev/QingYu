@@ -192,7 +192,17 @@ impl Workspace {
         self.shut_create_menu(cx);
         if self.still_loading(cx) || crate::lock_ui::refuse_folder(&self.store, parent.as_deref(), self.window, cx) { return cx.notify() }
         let made = self.make_kind(crate::folder_page::untitled_gallery(), parent, tr("新建图库", "New gallery"), |m| m.gallery = Some(true), cx);
-        if let Some((id, _)) = made && self.open_in(&id, OpenIn::Here, window, cx) { self.start_rename(&id, window, cx); }
+        if let Some((id, step)) = made && self.open_new_kind(&id, step, window, cx) { self.start_rename(&id, window, cx); }
+    }
+
+    // Opening a gallery can number the newly created folder for manual sorting.
+    // Keep that placement in the creation step so undo still checks the actual final position.
+    pub(crate) fn open_new_kind(&mut self, id: &str, step: u64, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let journal = self.store.track_file_changes();
+        let opened = self.open_in(id, OpenIn::Here, window, cx);
+        let changes = journal.take();
+        if !changes.is_empty() { self.join_tree_history(step, changes); }
+        opened
     }
 
     /// A folder named `name` in `parent`, marked as its kind, and the step of the history that made it.

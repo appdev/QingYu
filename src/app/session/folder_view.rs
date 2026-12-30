@@ -3,6 +3,7 @@
 use crate::l10n::tr;
 use crate::app::Workspace;
 use crate::masonry::files::Pics;
+use crate::file_history::PictureFolder;
 use crate::folder_page::{fetch_card_grids, Order, PageSort, SortSpec, held_generation, hold};
 use crate::store::Entry;
 use gpui::{prelude::FluentBuilder, *};
@@ -298,15 +299,16 @@ impl Workspace {
         let id = id.to_string();
         let work = cx.background_executor().spawn(async move {
             use crate::masonry::files;
-            match pics { Pics::Files(p) => files::copy_in(&files::only_pictures(&p), &dir, &bin), Pics::Pasted(p) => files::write_in(&p, &dir, &bin) }
+            let (moves, failed) = match pics { Pics::Files(p) => files::copy_in(&files::only_pictures(&p), &dir, &bin), Pics::Pasted(p) => files::write_in(&p, &dir, &bin) };
+            (files::gallery_ids(&moves), moves, failed)
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (moves, failed) = work.await;
+            let (ids, moves, failed) = work.await;
             let _ = this.update_in(cx, |w, _, cx| {
                 let n = moves.len();
                 if n > 0 {
                     w.keep_gallery(&id);
-                    w.remember_pictures(0, moves, crate::folder_page::add_label());
+                    w.remember_pictures(0, Some(PictureFolder::AddedTo(id)), moves, ids, crate::folder_page::add_label());
                     w.pictures_changed(cx);
                 }
                 if failed > 0 { w.show_toast_kind(crate::ui::ToastKind::Error, &crate::localized_count!(failed, "{} 张图片没能放进来", "{} picture could not be added", "{} pictures could not be added", failed), cx); }
@@ -337,7 +339,10 @@ impl Workspace {
         let (moves, failed) = crate::masonry::files::move_into(&[path.to_path_buf()], &bin);
         if failed > 0 { return self.show_toast_kind(crate::ui::ToastKind::Error, tr("图片没能删除", "The picture could not be deleted"), cx) }
         self.keep_gallery(&id);
-        let step = self.remember_pictures(0, moves, tr("删除图片", "Delete Picture"));
+        let ids = crate::masonry::files::gallery_ids(&moves);
+        let folder = self.store.folder_dir(Some(&id)).and_then(|dir| path.parent()?.strip_prefix(dir).ok())
+            .map(|sub| PictureFolder::DeletedFrom(id, sub.to_path_buf()));
+        let step = self.remember_pictures(0, folder, moves, ids, tr("删除图片", "Delete Picture"));
         self.pictures_changed(cx);
         let ws = cx.entity().downgrade();
         self.show_toast_with(crate::design::Toast::new(crate::ui::ToastKind::Success, tr("已删除图片", "Picture deleted"))
@@ -356,10 +361,11 @@ impl Workspace {
         let Some(dir) = self.store.folder_dir(Some(&id)) else { return };
         let paths: Vec<_> = paths.iter().map(|p| p.to_path_buf()).collect();
         let (moves, failed) = crate::masonry::files::move_into(&paths, &dir);
-        self.remember_pictures(step, moves, label);
+        let ids = crate::masonry::files::gallery_ids(&moves);
+        self.remember_pictures(step, None, moves, ids, label);
         self.pictures_changed(cx);
         if failed > 0 { self.show_toast_kind(crate::ui::ToastKind::Error, &crate::localized_count!(failed, "{} 张图片没能移过去", "{} picture could not be moved", "{} pictures could not be moved", failed), cx); }
-        if self.open_in(&id, crate::shell::OpenIn::Here, window, cx) { self.start_rename(&id, window, cx); }
+        if self.open_new_kind(&id, step, window, cx) { self.start_rename(&id, window, cx); }
     }
 
     /// 转为图库 / 转回普通文件夹: folder `id`'s mark, no file moved.

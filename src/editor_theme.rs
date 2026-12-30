@@ -12,7 +12,10 @@ pub fn body_line() -> f32 {
     let line = if crate::themes::on_card() { (size * 1.6).round() } else { doc_len(style().num("page.line")) };
     crate::themes::body_line_for(size, line)
 }
-pub fn block_gap() -> f32 { if crate::themes::on_card() { return 6. } crate::themes::block_gap_for(style().num("p.gap"), body_size()) }
+pub fn block_gap() -> f32 {
+    let gap = if crate::themes::on_card() { 6. } else { style().num("p.gap") };
+    crate::themes::block_gap_for(gap, body_size())
+}
 fn h(level: u8) -> u8 { level.clamp(1, 9) }
 pub fn heading_metrics(level: u8) -> BlockMetrics {
     let (s, l) = (style(), h(level));

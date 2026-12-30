@@ -61,7 +61,7 @@ impl Actor {
     /// app translates the kind words; `label` is for logs and the CLI).
     pub fn label(&self) -> String {
         if !self.name.is_empty() { return self.name.clone() }
-        match self.kind { ActorKind::App => "Quiet", ActorKind::Cli => "quiet CLI", ActorKind::Mcp => "MCP", ActorKind::Script => "quiet run", ActorKind::Sync => "Sync", ActorKind::External => "another program" }.into()
+        match self.kind { ActorKind::App => "QingYu", ActorKind::Cli => "qingyu CLI", ActorKind::Mcp => "MCP", ActorKind::Script => "qingyu run", ActorKind::Sync => "Sync", ActorKind::External => "another program" }.into()
     }
 }
 

@@ -49,7 +49,7 @@ fn public_blocks(blocks: Vec<Block>, library: &Path, resolve: &markdown::ShareLi
                 let rows = grid.into_iter().map(|row| row.into_iter().map(|s| TableCell {
                     blocks: vec![Block::text(&s)], ..TableCell::empty()
                 }).collect()).collect();
-                b.kind = BlockKind::Table(Table { col_widths: vec![Table::DEFAULT_WIDTH; columns], header_rows: 1, header_col: false, caption: None, rows, nowrap: vec![] });
+                b.kind = BlockKind::Table(Table { markdown_widths: None, col_widths: vec![Table::DEFAULT_WIDTH; columns], header_rows: 1, header_col: false, caption: None, rows, nowrap: vec![] });
             }
             BlockKind::Raw { xml, .. } => {
                 let (text, href) = docxml::raw_summary(xml);

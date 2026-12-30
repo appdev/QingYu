@@ -84,7 +84,14 @@ struct Face { modified: u64, thumb: Thumb, used: u64 }
 
 /// A card's height at a width, and whether it was laid out or only guessed from its text.
 #[derive(Clone, Copy)]
-struct High { modified: u64, w: f32, h: f32, measured: bool }
+struct High { modified: u64, w: f32, h: f32, measured_at: Option<u64> }
+
+impl High {
+    // Keep an old height as an estimate offscreen, but remeasure in the current typography.
+    fn current(&self, modified: u64, width: f32, generation: u64) -> bool {
+        self.measured_at == Some(generation) && self.modified == modified && self.w == width
+    }
+}
 
 pub(crate) struct CardWall {
     store: SharedStore,
@@ -544,6 +551,7 @@ impl CardWall {
     fn wall(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(env) = self.env.clone() else { return div().into_any_element() };
         let (cols, col_w) = self.columns();
+        let generation = crate::themes::generation();
         let cards = self.cards.clone();
         let editing = self.edit.as_ref().filter(|_| !self.big).and_then(|e| e.id.clone());
         // ---- heights: laid out once a card's text is here and it is near the view, guessed before
@@ -563,8 +571,8 @@ impl CardWall {
                 if editing.as_ref() == Some(&e.id) { return self.edit.as_ref().map_or(BLANK_H, |w| w.h.max(CARD_H)) }
                 let (m, k) = (e.meta.modified, self.heights.get(&e.id));
                 // a card changed keeps its height until its new text is laid out
-                let h = k.filter(|k| k.w == col_w && (k.measured || k.modified == m)).copied().unwrap_or_else(|| {
-                    let h = High { modified: m, w: col_w, h: guess(&e.body, col_w), measured: false };
+                let h = k.filter(|k| k.w == col_w && (k.measured_at.is_some() || k.modified == m)).copied().unwrap_or_else(|| {
+                    let h = High { modified: m, w: col_w, h: guess(&e.body, col_w), measured_at: None };
                     self.heights.insert(e.id.clone(), h);
                     h
                 }).h;
@@ -573,12 +581,12 @@ impl CardWall {
             placed = if self.grid.is_some() { layout::grid(cards.len(), first, cols, col_w, GAP) } else { layout::rows(&hs, first, BLANK_H, cols, col_w, GAP) };
             let mut more = false;
             for (e, r) in cards.iter().zip(&placed.rects) {
-                if !near(r) || self.heights.get(&e.id).is_some_and(|k| k.measured && k.modified == e.meta.modified && k.w == col_w) { continue }
+                if !near(r) || self.heights.get(&e.id).is_some_and(|k| k.current(e.meta.modified, col_w, generation)) { continue }
                 if self.faces.get(&e.id).is_none_or(|f| f.modified != e.meta.modified) && is_card(e) { continue }
                 let Some(mut el) = self.inside(e, col_w) else { continue };
                 let h = f32::from(el.layout_as_root(size(AvailableSpace::Definite(px(col_w)), AvailableSpace::MinContent), window, cx).height);
                 let h = if is_card(e) && !self.pictures_only(&e.id) { h.max(CARD_H) } else { h };
-                self.heights.insert(e.id.clone(), High { modified: e.meta.modified, w: col_w, h, measured: true });
+                self.heights.insert(e.id.clone(), High { modified: e.meta.modified, w: col_w, h, measured_at: Some(generation) });
                 more = true;
             }
             rounds += 1;
@@ -759,6 +767,19 @@ impl Render for CardWall {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn spacing_changes_remeasure_an_unchanged_card() {
+        let mut card = High { modified: 5, w: 320., h: 180., measured_at: Some(7) };
+        assert!(card.current(5, 320., 7));
+        assert!(!card.current(5, 320., 8));
+        card.measured_at = Some(8);
+        assert!(card.current(5, 320., 8));
+        assert!(!card.current(6, 320., 8));
+        assert!(!card.current(5, 240., 8));
+        card.measured_at = None;
+        assert!(!card.current(5, 320., 8));
+    }
 
     #[test]
     fn arrows_go_to_the_card_beside() {

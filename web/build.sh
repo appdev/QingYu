@@ -53,6 +53,7 @@ cp "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$profile/guides.bin" "$ou
 cp "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$profile/"l10n-*.bin "$out/"
 mkdir -p "$out/fonts" "$out/libraries"
 cp "$here"/fonts/* "$out/fonts/"
+cp "$here/favicon.ico" "$here/favicon.png" "$here/apple-touch-icon.png" "$out/"
 cp "$here/index.html" "$out/"
 if [[ -n "$SELFHOST" ]]; then
   sed 's@<!-- self-host configuration -->@<script>window.QUIET_SELFHOST = true;</script>@' "$here/index.html" > "$out/index.html"

@@ -29,8 +29,8 @@ done
 command -v makepkg >/dev/null || { echo "makepkg not found: run this on Arch (or let aur.yml do it)" >&2; exit 1; }
 command -v minisign >/dev/null || { echo "minisign not found" >&2; exit 1; }
 
-image="quiet-md-$version-x86_64.AppImage"
-base="https://github.com/s1dashu/quiet-md/releases/download/v$version"
+image="QingYu-$version-x86_64.AppImage"
+base="https://github.com/appdev/QingYu/releases/download/v$version"
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 # A release's assets can land a little after it is published: retry for ~10 minutes.
 for i in $(seq 1 20); do
@@ -60,6 +60,6 @@ cp "$pkg/PKGBUILD" "$pkg/.SRCINFO" "$work/aur/"
 cd "$work/aur"
 git add PKGBUILD .SRCINFO
 if git diff --cached --quiet; then echo "AUR already has $version-$pkgrel"; exit 0; fi
-git -c user.name=Quiet -c user.email=sidashu233@gmail.com commit -qm "Update to $version-$pkgrel"
+git -c user.name=QingYu -c user.email=support@qynotes.com commit -qm "Update to $version-$pkgrel"
 git push -q origin HEAD:master
 echo "pushed quiet-md-bin $version-$pkgrel to the AUR"

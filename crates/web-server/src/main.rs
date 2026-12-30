@@ -346,6 +346,9 @@ const LOGIN_HTML: &str = r#"<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>QingYu · Sign in</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="icon" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
   :root { color-scheme: light dark; --bg: #f4f5f4; --card: #fff; --fg: #181a19; --muted: #6b716e; --border: #e1e3e2; --accent: #181a19; --accent-fg: #fff; --err: #c9372c; }
   @media (prefers-color-scheme: dark) {
@@ -379,7 +382,7 @@ const LOGIN_HTML: &str = r#"<!doctype html>
   const zh = (navigator.language || "").toLowerCase().startsWith("zh");
   if (zh) {
     document.title = "轻羽 · 登录";
-    document.getElementById("title").textContent = "轻羽笔记";
+    document.getElementById("title").textContent = "轻羽";
     document.getElementById("desc").textContent = "输入服务器访问密码以打开笔记库。";
     document.getElementById("lbl").textContent = "访问密码";
     document.getElementById("btn").textContent = "登录";

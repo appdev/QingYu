@@ -1152,7 +1152,7 @@ fn window_needs_quiet_running_and_reads_its_arguments() {
     for a in [&["status"][..], &["center"], &["size", "1280x800"], &["move", "10,20", "--screen", "2"], &["fullscreen", "--exit"]] {
         let (code, _, err) = run(a);
         assert_eq!(code, Some(1), "{a:?}: {err}");
-        assert!(err.contains("not_running") && err.contains("quiet window front"), "{a:?}: {err}");
+        assert!(err.contains("not_running") && err.contains("qingyu window front"), "{a:?}: {err}");
     }
     let (code, out, _) = run(&["--json", "--dry-run", "size", "1280×800"]);
     assert_eq!(code, Some(0));
@@ -1174,7 +1174,7 @@ fn options_given_for_nothing_are_named() {
     let lib = library(&[("Plan", "# Goals\nShip it.")]);
     let o = quiet(&lib, &["ls", "--to", "x"]);
     assert!(o.status.success());
-    assert!(String::from_utf8_lossy(&o.stderr).contains("note: --to was ignored: not an option of quiet ls"), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("note: --to was ignored: not an option of qingyu ls"), "{}", String::from_utf8_lossy(&o.stderr));
     let o = quiet(&lib, &["read", "Plan", "--depht", "2", "--seciton=x"]);
     assert!(String::from_utf8_lossy(&o.stderr).contains("--depht, --seciton were ignored"), "{}", String::from_utf8_lossy(&o.stderr));
     // what the command reads says nothing

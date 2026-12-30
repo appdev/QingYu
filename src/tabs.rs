@@ -41,7 +41,7 @@ pub(crate) const FOOT: f32 = STRIP_TOP + STRIP_H - crate::design::HEADER_H;
 /// The strip's own top padding, above the tabs: with `STRIP_H` it puts their middle (and its "+"'s, the
 /// sidebar button's) on the header's, `HEADER_H` / 2, where the traffic lights and the sidebar's and a
 /// one-tab page's header stand (user report, 2026-12-15: under a strip they sat 6pt above the lights).
-pub(crate) const STRIP_TOP: f32 = 6.;
+pub(crate) const STRIP_TOP: f32 = if crate::design::touch() { 6. } else { 4. };
 /// How near either end of the tabs a dragged tab scrolls them, and how far each frame.
 pub(crate) const EDGE: f32 = 32.;
 pub(crate) const EDGE_STEP: f32 = 8.;
@@ -294,6 +294,22 @@ impl Default for Layout {
 }
 
 impl Layout {
+    // Clicking the current page cancels a pending read without another visit.
+    // Don't let a later, ordinary click finish that abandoned Back or Forward.
+    pub(crate) fn cancel_other_read(&mut self, tab: &mut crate::nav_history::NavHistory, read: &mut Option<String>, id: &str) -> bool {
+        let Some(old) = read.take_if(|target| target.as_str() != id) else { return false };
+        tab.failed_step(&old, false);
+        self.visits.failed_step(&old, false);
+        true
+    }
+
+    // A parked pane can settle on its default folder while being drawn.
+    // It joins the window trail only when the pane actually comes forward.
+    pub(crate) fn visit_folder(&mut self, tab: &mut crate::nav_history::NavHistory, id: &str) {
+        tab.visit(id);
+        if !self.parked.get() { self.visits.visit(id); }
+    }
+
     pub(crate) fn id(&mut self) -> u64 { self.next += 1; self.next }
     /// The tab in front went on to another page since the last frame; the first frame only takes note.
     pub(crate) fn moved(&mut self, now: Option<String>) -> bool { let was = self.shown.replace(now); was.is_some() && was != self.shown }
@@ -760,6 +776,74 @@ mod tests {
         let mut want: Vec<(String, usize)> = ALLOWED.iter().map(|(f, n)| (f.to_string(), *n)).collect();
         want.sort();
         assert_eq!(found, want, "a page opened with `try_open` / `open_folder` would replace a pinned tab's: use `open_in`");
+    }
+
+    #[test]
+    fn cancelling_a_history_read_on_the_current_page_keeps_the_next_click_a_new_visit() {
+        use crate::nav_history::{Dir, NavHistory};
+        for dir in [Dir::Back, Dir::Forward] {
+            let mut layout = Layout::default();
+            let mut tab = NavHistory::default();
+            for trail in [&mut tab, &mut layout.visits] {
+                for id in ["folder", "A", "B", "C", "subfolder"] { trail.visit(id); }
+                for id in ["C", "B"] {
+                    assert_eq!(trail.target(Dir::Back, |_| true).as_deref(), Some(id));
+                    trail.visit(id);
+                }
+                trail.target(dir, |_| true).unwrap();
+            }
+            let target = if dir == Dir::Back { "A" } else { "C" };
+            let mut read = Some(target.to_string());
+            assert!(!layout.cancel_other_read(&mut tab, &mut read, target));
+            assert!(tab.going.is_some() && layout.visits.going.is_some());
+            assert!(layout.cancel_other_read(&mut tab, &mut read, "B"));
+            assert!(read.is_none());
+            for trail in [&mut tab, &mut layout.visits] {
+                assert!(trail.going.is_none());
+                assert_eq!(trail.at.as_deref(), Some("B"));
+                assert_eq!(trail.back, ["folder", "A"]);
+                assert_eq!(trail.forward, ["subfolder", "C"]);
+                trail.visit(target);
+                assert!(!trail.can_go(Dir::Forward));
+                assert_eq!(trail.target(Dir::Back, |_| true).as_deref(), Some("B"));
+            }
+        }
+    }
+
+    #[test]
+    fn abandoning_a_read_keeps_the_newer_history_step() {
+        use crate::nav_history::{Dir, NavHistory};
+        let mut layout = Layout::default();
+        let mut tab = NavHistory::default();
+        for id in ["folder", "B", "C"] { tab.visit(id); }
+        tab.target(Dir::Back, |_| true).unwrap();
+        tab.visit("B");
+        let mut read = tab.target(Dir::Back, |_| true);
+        let next = tab.target(Dir::Forward, |_| true).unwrap();
+        assert!(layout.cancel_other_read(&mut tab, &mut read, &next));
+        assert_eq!(tab.going, Some((Dir::Forward, next.clone())));
+        tab.visit(&next);
+        assert_eq!(tab.target(Dir::Back, |_| true).as_deref(), Some("B"));
+    }
+
+    #[test]
+    fn a_parked_folder_keeps_the_focused_panes_forward_history() {
+        use crate::nav_history::{Dir, NavHistory};
+        let mut layout = Layout::default();
+        let mut tab = NavHistory::default();
+        for id in ["first", "folder", "linked"] { layout.visits.visit(id); }
+        assert_eq!(layout.visits.target(Dir::Back, |_| true).as_deref(), Some("folder"));
+        layout.visits.visit("folder");
+        layout.parked.set(true);
+        layout.visit_folder(&mut tab, "default");
+        assert_eq!(tab.at.as_deref(), Some("default"));
+        assert_eq!(layout.visits.at.as_deref(), Some("folder"));
+        assert_eq!(layout.visits.target(Dir::Forward, |_| true).as_deref(), Some("linked"));
+        layout.visits.visit("linked");
+        layout.parked.set(false);
+        layout.visit_folder(&mut tab, "default");
+        assert_eq!(layout.visits.target(Dir::Back, |_| true).as_deref(), Some("linked"));
+        assert_eq!(tab.target(Dir::Back, |_| true), None);
     }
 
     /// #692: pages opened one after another in the same tab are each written down, 设置 left for one too.
