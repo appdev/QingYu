@@ -29,6 +29,7 @@ impl WebStyle<'_> {
 
 impl Appearance for WebStyle<'_> {
     fn feishu(&self) -> bool { self.style.feishu }
+    fn table_style(&self) -> &crate::theme::TableStyle { &self.style.table }
     fn num(&self, key: &str) -> f32 { self.style.num(key) }
     fn color(&self, key: &str) -> Option<Hsla> {
         let color = self.style.raw_color(key).unwrap_or_else(|| match self.style.def(key) {

@@ -214,6 +214,7 @@ impl Prefix {
             if self.left == 0 { self.omitted = true; break; }
             self.left -= 1;
             rows.push(row.iter().map(|cell| TableCell {
+                explicit_left: cell.explicit_left,
                 blocks: self.blocks(&cell.blocks), bg: cell.bg.clone(), valign: cell.valign.clone(),
                 colspan: cell.colspan, rowspan: cell.rowspan,
             }).collect());

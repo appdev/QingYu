@@ -119,7 +119,7 @@ impl Board {
     /// canvas). None for any other text, or JSON without elements.
     pub fn from_clipboard(text: &str) -> Option<Board> {
         use crate::board::consts::{EXPORT_DATA_TYPE_CLIPBOARD, EXPORT_DATA_TYPE_EXCALIDRAW};
-        let t = text.trim();
+        let t = text.trim().trim_start_matches('\u{feff}').trim_start();
         if !t.starts_with('{') { return None; }
         let v: serde_json::Value = serde_json::from_str(t).ok()?;
         let ty = v.get("type").and_then(serde_json::Value::as_str)?;
@@ -163,14 +163,42 @@ impl Default for ImageExport {
 /// A data URL's bytes and the file extension its type takes in `.assets`
 /// (`png`, `jpg`, `gif`, `webp`, `bmp`, `svg`); None for anything else.
 pub fn data_url_bytes(url: &str) -> Option<(Vec<u8>, &'static str)> {
-    use base64::Engine;
-    let (head, b64) = url.strip_prefix("data:")?.split_once(";base64,")?;
+    let (head, b64) = inline_parts(url)?;
     let ext = match head.split(';').next()?.trim().to_ascii_lowercase().as_str() {
         "image/png" => "png", "image/jpeg" | "image/jpg" => "jpg", "image/gif" => "gif", "image/webp" => "webp", "image/bmp" | "image/x-ms-bmp" => "bmp",
         "image/svg+xml" => "svg", _ => return None,
     };
-    let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()?;
-    Some((bytes, ext))
+    Some((inline_bytes(b64)?, ext))
+}
+
+/// Renderers sniff the bytes even for images without a known attachment extension.
+pub fn inline_picture_bytes(url: &str) -> Option<Vec<u8>> {
+    inline_bytes(inline_parts(url)?.1)
+}
+
+fn inline_parts(url: &str) -> Option<(&str, &str)> {
+    let (header, data) = url.trim().split_once(',')?;
+    let (scheme, meta) = header.split_once(':')?;
+    let (mime, encoding) = meta.rsplit_once(';')?;
+    (scheme.eq_ignore_ascii_case("data") && encoding.eq_ignore_ascii_case("base64")).then_some((mime, data))
+}
+
+fn inline_bytes(data: &str) -> Option<Vec<u8>> {
+    use base64::{Engine, engine::general_purpose::{STANDARD, STANDARD_NO_PAD}};
+    use std::borrow::Cow;
+    // Wrapping can even split a percent escape. Decode the URL once, preserving literal '+'.
+    let mut payload = Cow::Borrowed(data);
+    if data.bytes().any(|b| b.is_ascii_whitespace()) {
+        payload.to_mut().retain(|c| !c.is_ascii_whitespace());
+    }
+    if payload.contains('%') {
+        let mut decoded = crate::paste::percent_decode(&payload);
+        decoded.retain(|c| !c.is_ascii_whitespace());
+        payload = Cow::Owned(decoded);
+    }
+    if payload.is_empty() { return None }
+    let engine = if payload.ends_with('=') { &STANDARD } else { &STANDARD_NO_PAD };
+    engine.decode(payload.as_bytes()).ok()
 }
 
 /// A `.excalidraw` file as a document: titled by its file name, holding

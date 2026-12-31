@@ -146,6 +146,7 @@ pub static PROPS: LazyLock<Vec<Prop>> = LazyLock::new(|| {
         p("a", "text-decoration", "a.underline", Underline, B(false), B(false)),
         p("a", "text-decoration-color", "a.underline-color", Color, Inherit, Inherit),
         p("a:hover", "color", "a.hover", Color, Tok("link_hover"), Tok("link_hover")),
+        p(".mention-doc", "font-weight", "mention-doc.weight", Weight, N(500.), N(500.)),
         p("code", "color", "code.color", Color, Inherit, Inherit),
         p("code", "background-color", "code.bg", Color, Tok("code_chip"), Like("bg_overlay")),
         p("code", "border-color", "code.border", Color, Tok("code_chip_border"), Like("line_border")),
@@ -229,15 +230,61 @@ fn canon_sel(s: &str) -> String {
         "input[type=checkbox]" | "input[type=\"checkbox\"]" | ".todo" => ".task".into(),
         "input[type=checkbox]:checked" | "input[type=\"checkbox\"]:checked" | ".todo:checked" | ".task.checked" => ".task:checked".into(),
         ".todo-done" | ".task.done" => ".task-done".into(),
-        "td" | "th, td" => "table".into(),
         _ => s,
     }
 }
 
 // ---- a parsed theme
 
+#[derive(Default, Clone, Copy, Debug)]
+pub struct CellStyle {
+    pub weight: Option<f32>,
+    pub align: Option<fdl_document::model::Align>,
+    pub vertical: Option<&'static str>,
+}
+
+#[derive(Default, Clone, Debug)]
+pub struct TableStyle {
+    pub header: CellStyle,
+    pub body: CellStyle,
+    pub fill: bool,
+    pub equal: bool,
+    pub left_auto: bool,
+    pub right_auto: bool,
+}
+
+impl TableStyle {
+    fn declaration(&mut self, selector: &str, property: &str, value: &str) -> bool {
+        let v = value.trim();
+        if selector == "table" {
+            match (property, v) {
+                ("table-layout", "auto" | "fixed") => self.equal = v == "fixed",
+                ("width", "100%" | "auto") => self.fill = v == "100%",
+                ("margin-left", "auto" | "0" | "0px") => self.left_auto = v == "auto",
+                ("margin-right", "auto" | "0" | "0px") => self.right_auto = v == "auto",
+                _ => return false,
+            }
+            return true
+        }
+        let cell = match selector { "th" => &mut self.header, "td" => &mut self.body, _ => return false };
+        use fdl_document::model::Align;
+        match property {
+            "font-weight" => if let Some(w) = parse_weight(v) { cell.weight = Some(w) } else { return false },
+            "text-align" => cell.align = Some(match v { "left" => Align::Left, "center" => Align::Center, "right" => Align::Right, _ => return false }),
+            "vertical-align" => cell.vertical = Some(match v { "top" => "top", "middle" => "middle", "bottom" => "bottom", _ => return false }),
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn inset(&self, room: f32) -> f32 {
+        if !self.left_auto { 0. } else if self.right_auto { room.max(0.) / 2. } else { room.max(0.) }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Style<F = String> {
+    pub table: TableStyle,
     pub feishu: bool,
     pub tokens: Vec<Option<Hsla>>,
     values: HashMap<&'static str, Val<F>>,
@@ -248,7 +295,7 @@ pub struct Style<F = String> {
 enum Val<F> { N(f32), C(Hsla), F(F), B(bool), Line(LineStyle), Inherit }
 
 impl<F> Style<F> {
-    pub fn plain(feishu: bool) -> Self { Self { feishu, tokens: vec![None; TOKENS.len()], values: HashMap::new(), palette: HashMap::new() } }
+    pub fn plain(feishu: bool) -> Self { Self { table: TableStyle::default(), feishu, tokens: vec![None; TOKENS.len()], values: HashMap::new(), palette: HashMap::new() } }
     pub fn def(&self, key: &str) -> Def {
         BY_KEY.get(key).map(|&i| if self.feishu { PROPS[i].feishu } else { PROPS[i].craft }).unwrap_or(Def::Unused)
     }
@@ -553,8 +600,11 @@ pub fn parse_with_fonts<'a, F>(css: &str, fonts: &mut dyn FnMut() -> &'a [String
             if sel == ":root" { continue }
             for (n, v) in &r.decls {
                 let v = subst(v, &vars, 0);
+                if st.table.declaration(sel, n, &v) { continue }
+                // Keep td's historical alias for table border and text size.
+                let sel = if sel == "td" { "table" } else { sel.as_str() };
                 let mut set = |prop: &str, val: String| {
-                    let targets: Vec<&str> = if sel == "li::marker" { vec!["ul li::marker", "ol li::marker"] } else { vec![sel.as_str()] };
+                    let targets: Vec<&str> = if sel == "li::marker" { vec!["ul li::marker", "ol li::marker"] } else { vec![sel] };
                     let mut hit = false;
                     for t in targets {
                         if let Some(p) = PROPS.iter().find(|p| p.sel == t && p.prop == prop) { raw.push((p, val.clone())); hit = true; }
@@ -602,7 +652,7 @@ pub fn parse_with_fonts<'a, F>(css: &str, fonts: &mut dyn FnMut() -> &'a [String
     };
     for (p, v) in &raw {
         let el = p.key.split('.').next().unwrap_or("");
-        let em = match el { "page" | "p" | "list" | "quote" | "task" | "code" | "callout" | "hr" | "strong" | "em" | "a" | "done" | "bullet" | "number" | "selection" | "th" => body, e => size_of(e) };
+        let em = match el { "page" | "p" | "list" | "quote" | "task" | "code" | "callout" | "hr" | "strong" | "em" | "a" | "mention-doc" | "done" | "bullet" | "number" | "selection" | "th" => body, e => size_of(e) };
         let unitless = (p.prop == "line-height").then_some(em);
         let val = match p.kind {
             Kind::Len => parse_len(v, if p.prop == "font-size" { body } else { em }, unitless).filter(|n| (0. ..2000.).contains(n)).map(Val::N),

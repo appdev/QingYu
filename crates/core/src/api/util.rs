@@ -5,7 +5,7 @@ pub mod app_dirs { pub use crate::app_dirs::{cache, data_local, library_key, loc
 pub mod app_url { pub use crate::app_url::{Connection, Target, background, host, in_background, server_base}; }
 pub mod device { pub use crate::device::set_device_name; }
 pub mod natural { pub use crate::natural::{cmp, set_language}; }
-pub mod paths { pub use crate::paths::percent_decode; }
+pub mod paths { pub use crate::paths::{percent_decode, resolve_href}; }
 pub mod provenance { pub use crate::provenance::{Actor, ActorKind, actor, set_actor}; }
 #[cfg(not(target_family = "wasm"))]
 pub mod telemetry { pub use crate::telemetry::{STATE_VERSION, accepted, client_user, endpoint, post, signal, utc_day}; }

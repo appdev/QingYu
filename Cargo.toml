@@ -144,8 +144,13 @@ dioxus-devtools = { version = "0.7.10", optional = true }
 core-foundation = "=0.10.0"
 objc = "0.2"
 
-# editor::text::tests drives the macOS text system directly.
+[[test]]
+name = "accesskit_kvo"
+harness = false
+
 [target.'cfg(target_os = "macos")'.dev-dependencies]
+accesskit_macos = "=0.26.3"
+# editor::text::tests drives the macOS text system directly.
 lopdf = { version = "0.48", default-features = false }
 gpui_platform_apple = { version = "=0.3.0", features = ["font-kit"] }
 # The web's text system (cosmic-text, no system fonts) for the formula fonts test (src/editor/math.rs).
@@ -173,6 +178,9 @@ windows-future = "0.2"
 # UTF-8 and JIS, such as Rime's GB2312 through IBus (#465): our copy decodes
 # all of it and never fails (vendor/xim-ctext/README.md).
 [patch.crates-io]
+# #876: GPUI 0.3 uses AccessKit 0.24. Keep the matching adapter, with subclass.rs
+# from accesskit_macos 0.27.3 (6d0a5fef, AccessKit/accesskit#835) for AppKit KVO.
+accesskit_macos = { path = "vendor/accesskit_macos" }
 xim-ctext = { path = "vendor/xim-ctext" }
 # GPUI 0.3.0 (zed-industries/gpui) with our patch series: an upstream snapshot in
 # vendor/gpui, kept in sync by tools/vendor-sync (vendor/PATCHES.md).

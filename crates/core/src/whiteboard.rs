@@ -4,7 +4,7 @@ pub use fdl_document::whiteboard::*;
 /// A file's picture as a data URL: its own, else read from `.assets` under `root`.
 pub fn data_url_in(root: &std::path::Path, f: &crate::board::types::FileData) -> Option<String> {
     use base64::Engine;
-    if let Some(u) = &f.data_url { return Some(u.clone()); }
+    if let Some(u) = &f.data_url && (f.path.is_none() || inline_picture_bytes(u).is_some()) { return Some(u.clone()); }
     let p = crate::library_paths::export_path_in(root, f.path.as_deref()?)?;
     let bytes = crate::vfs::read_bounded(&p, crate::vfs::EXPORT_FILE_LIMIT).ok()?;
     Some(format!("data:{};base64,{}", f.mime_type, base64::engine::general_purpose::STANDARD.encode(bytes)))
@@ -18,7 +18,8 @@ pub fn svg_in(board: &Board, root: &std::path::Path) -> String { board.svg(&Appr
 pub fn with_inline_files(board: &Board, root: &std::path::Path, keep_path: bool) -> Board {
     let mut out = board.clone();
     for f in out.files.values_mut() {
-        if f.data_url.is_none() && let Some(u) = data_url_in(root, f) {
+        if f.path.is_none() { continue }
+        if let Some(u) = data_url_in(root, f) {
             f.data_url = Some(u);
             if !keep_path { f.path = None; }
         }

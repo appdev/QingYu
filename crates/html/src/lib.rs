@@ -24,6 +24,10 @@ pub trait Appearance {
     fn callout_border(&self, name: &str) -> Option<Hsla>;
     fn syntax(&self, key: &str) -> Hsla { self.color(key).unwrap_or_else(|| color::hex(0x8d9096)) }
     fn first_line_indent(&self) -> bool { false }
+    fn table_style(&self) -> &theme::TableStyle {
+        static DEFAULT: std::sync::LazyLock<theme::TableStyle> = std::sync::LazyLock::new(theme::TableStyle::default);
+        &DEFAULT
+    }
 }
 
 /// The asset resolver accepts an image (empty name), a named attachment, or a link (no name).
@@ -286,6 +290,12 @@ impl Values<'_> {
         }
         rule("strong", vec![("font-weight", (st.num("strong.weight") != 700.).then(|| css_num(st.num("strong.weight")))), ("color", color("strong.color"))]);
         rule("em", vec![("color", color("em.color"))]);
+        let ts = st.table_style();
+        for (sel, c) in [("th", ts.header), ("td", ts.body)] {
+            let align = c.align.map(|a| match a { Align::Center => "center", Align::Right => "right", _ => "left" }.to_string());
+            rule(sel, vec![("font-weight", c.weight.map(css_num)), ("text-align", align), ("vertical-align", c.vertical.map(str::to_string))]);
+        }
+        rule("table", vec![("margin-left", ts.left_auto.then(|| "auto".into())), ("margin-right", (ts.left_auto && ts.right_auto).then(|| "auto".into()))]);
         rule("code", vec![("color", color("code.color"))]);
         rule("a", vec![("text-decoration-color", color("a.underline-color"))]);
         rule(".quote", vec![("color", color("quote.color")), ("font-style", st.flag("quote.italic").then(|| "italic".into()))]);
@@ -582,9 +592,13 @@ impl<'a> Writer<'a> {
                 let _ = write!(out, "<col style=\"width:{:.4}%\">", 100. / t.ncols() as f32);
             }
         } else {
-            let _ = write!(out, "<table style=\"width:{total:.0}px\"><colgroup>");
+            // a Markdown table at the widths its text gives it follows a theme that fills the page
+            let css = self.opts.style.table_style();
+            let content_widths = t.markdown_widths.as_ref().is_some_and(|w| w.len() == t.col_widths.len() && w.iter().zip(&t.col_widths).all(|(a, b)| (a - b).abs() < 0.5));
+            let fill = css.fill && content_widths && total > 0.;
+            let _ = if fill { write!(out, "<table style=\"width:100%\"><colgroup>") } else { write!(out, "<table style=\"width:{total:.0}px\"><colgroup>") };
             for w in &t.col_widths {
-                let _ = write!(out, "<col style=\"width:{w:.0}px\">");
+                let _ = if fill { write!(out, "<col style=\"width:{:.4}%\">", if css.equal { 100. / t.ncols() as f32 } else { w * 100. / total }) } else { write!(out, "<col style=\"width:{w:.0}px\">") };
             }
         }
         out.push_str("</colgroup>");
@@ -601,6 +615,9 @@ impl<'a> Writer<'a> {
                 if !self.sharing() && let Some((_, color)) = bg { let _ = write!(style, "background:{};", css(color)); }
                 if let Some(v) = cell.valign.as_ref().filter(|v| matches!(v.as_str(), "top" | "center" | "middle" | "bottom")) {
                     let _ = write!(style, "vertical-align:{};", if v == "center" { "middle" } else { v.as_str() });
+                }
+                if cell.explicit_left && (if head { self.opts.style.table_style().header } else { self.opts.style.table_style().body }).align.is_some() {
+                    style.push_str("text-align:left;");
                 }
                 let _ = write!(out, "<{tag} dir=\"auto\"");
                 if self.sharing() && let Some((name, _)) = bg { let _ = write!(out, " class=\"bg-{}\"", esc(name)); }

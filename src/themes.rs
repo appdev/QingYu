@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicI32, AtomicPtr, AtomicU64, Ordering};
 use std::sync::{LazyLock, RwLock};
 
-pub use fdl_html::theme::{LineStyle, BUNDLED};
+pub use fdl_html::theme::{LineStyle, TableStyle, BUNDLED};
 use fdl_html::theme::Def;
 #[cfg(test)]
 use fdl_html::theme::{Kind, PROPS, SYSTEM, SYSTEM_MONO};

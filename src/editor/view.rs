@@ -2954,13 +2954,13 @@ impl Editor {
             None => None,
         };
         // The image writer makes the directory only after it validates the bytes.
-        let dir = cx.try_global::<crate::shared_store::SharedStore>().map_or_else(crate::store::Store::assets_dir, |s| s.assets_path_for(&self.doc_id));
+        let dir = self.files_dir(cx);
         let html = html.filter(|_| !plain && rich_target).map(|h| {
             let mut b = keep(crate::paste::html_to_blocks(&h));
             super::image::localize_images_in(&dir, &mut b);
             b
         });
-        let html = if plain || !rich_target { None } else { crate::paste::rich_paste(html, text.as_deref(), image.is_some()).map(keep).filter(|b| !b.is_empty()) };
+        let html = if plain || !rich_target { None } else { super::image::pasted_html(html, text.as_deref(), &dir, image.as_ref().map_or(0, Vec::len), originals).map(keep).filter(|b| !b.is_empty()) };
         // HTML that only restates the text (a lone link to it, or the text
         // itself) pastes as text, so Markdown in it still converts.
         let restates = |b: &Vec<Block>| match (b.as_slice(), &text) {
@@ -4305,6 +4305,8 @@ impl EntityInputHandler for Editor {
     }
 
     fn replace_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // A platform input handler can outlive the mode switch until the next frame.
+        if self.read_only { return }
         self.pointer_hidden = true;
         if self.core.in_block_mode() || self.menu_holds_keys() {
             return;
@@ -4338,6 +4340,7 @@ impl EntityInputHandler for Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only { return }
         self.pointer_hidden = true;
         if self.core.in_block_mode() {
             return;
